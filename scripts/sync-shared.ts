@@ -23,6 +23,7 @@ const COPIES: Copy[] = [
     vars: { MOD: mod },
   })),
   { source: 'shared/queue.ts', target: 'auto-claude/hooks/queue.ts' },
+  { source: 'shared/shell.ts', target: 'auto-claude/hooks/shell.ts' },
 ]
 
 export function render(copy: Copy, text: string): string {

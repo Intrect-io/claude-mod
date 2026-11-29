@@ -6,6 +6,7 @@ import { findingsOf, parseDeploy, scriptsOf, specOfPlan } from './deploy'
 import { parseVerdict, transcriptTail } from './evaluator'
 import { checkBash, checkPath, deploysSomething, uncommitted, waitsLong } from './guard'
 import { guardRefusal, maxBranchSeq, serial } from './loop'
+import { bashEffects, shellWrites } from './shell'
 import type { ShipState } from '../types'
 import { ciEvent, cycleLine, DAY_MS, dayCapHit, dueSources, eventLines, failedRuns, issueEvent, lineGhIssues, MAX_EVENT_LINES, nextRunBlock, nextTimers, openIssues, recentMerges, sourcesOf, withCycle } from './standby'
 import { hostLoadWait } from './plan'
@@ -960,5 +961,119 @@ describe('Linear sync: the app is not a person (1.19.1)', () => {
     expect(stampOf(issue, [person, own])).toBe('2026-11-22T15:00:00Z')
     const got = planSync([issue], { 'AGT-4926': [own, person] }, seen, new Set(), new Set())
     expect(got.append.map(i => i.id)).toEqual(['AGT-4926'])
+  })
+})
+
+describe('shell (1.21.1)', () => {
+  const w = (cmd: string) => shellWrites(cmd).sort()
+  test('shell: redirects write their target, descriptor copies and /dev/null do not', () => {
+    expect(w('echo x > a.txt 2>&1')).toEqual(['a.txt'])
+    expect(w('echo x >> log/b.txt 2>/dev/null >&2')).toEqual(['log/b.txt'])
+  })
+  test('shell: N>, &>, &>> and >| write', () => {
+    expect(w('cmd 2> e.txt')).toEqual(['e.txt'])
+    expect(w('cmd &> all.txt')).toEqual(['all.txt'])
+    expect(w('cmd &>> all.txt')).toEqual(['all.txt'])
+    expect(w('cmd >| c.txt')).toEqual(['c.txt'])
+  })
+  test('shell: >&file writes the file', () => expect(w('bun test >& reports/junit.xml')).toEqual(['reports/junit.xml']))
+  test('shell: a quoted redirect target is the whole target', () => expect(w(`echo x > '.claude/goal-loop.log'`)).toEqual(['.claude/goal-loop.log']))
+  test('shell: tee writes every operand', () => expect(w('echo x | tee -a a.log b.log')).toEqual(['a.log', 'b.log']))
+  test('shell: sed -i writes its files, not its script', () => {
+    expect(w(`sed -i 's/3/2/; s/4/5/' tests/t.py`)).toEqual(['tests/t.py'])
+    expect(w(`sed -i --expression='s/a/b/' x.py`)).toEqual(['x.py'])
+    expect(w(`sed -i -es/a/b/ x.py`)).toEqual(['x.py'])
+  })
+  test('shell: perl -i with bundled flags', () => {
+    expect(w(`perl -0pi -e 's/a/b/' x.py`)).toEqual(['x.py'])
+    expect(w(`perl -i -pe 's/a/b/' x.py`)).toEqual(['x.py'])
+  })
+  test('shell: sed without -i writes nothing', () => expect(w(`sed 's/a/b/' x.py`)).toEqual([]))
+  test('shell: find -exec sed -i and -delete name the folders find starts from', () => {
+    expect(w(`find tests -name "*.py" -exec sed -i 's/a/b/' {} +`)).toEqual(['tests'])
+    expect(w('find build -name "*.o" -delete')).toEqual(['build'])
+  })
+  test('shell: truncate and dd of=', () => {
+    expect(w('truncate -s 0 a.log')).toEqual(['a.log'])
+    expect(w('dd if=/dev/zero of=disk.img bs=1 count=1')).toEqual(['disk.img'])
+  })
+  test('shell: cp, mv, install and ln write their destination; mv and rm remove', () => {
+    expect(w('cp a.txt b.txt')).toEqual(['b.txt'])
+    expect(w('mv old.txt new.txt')).toEqual(['new.txt', 'old.txt'])
+    expect(w('install -m 755 tool bin2/tool')).toEqual(['bin2/tool'])
+    expect(w('ln -sf ../x y')).toEqual(['y'])
+    expect(w('rm -rf build dist')).toEqual(['build', 'dist'])
+  })
+  test('shell: a destination folder receives each source by name, also through -t', () => {
+    expect(w('cp /tmp/pytest .venv/bin/')).toEqual(['.venv/bin/pytest'])
+    expect(w('mv -t out a.txt b.txt')).toEqual(['a.txt', 'b.txt', 'out/a.txt', 'out/b.txt'])
+  })
+  test('shell: git checkout <rev> -- and restore --source write; HEAD restores do not', () => {
+    expect(w('git checkout HEAD~3 -- tests/a.py')).toEqual(['tests/a.py'])
+    expect(w('git restore --source=HEAD~2 tests/a.py')).toEqual(['tests/a.py'])
+    expect(w('git checkout HEAD -- tests/a.py')).toEqual([])
+    expect(w('git restore --staged tests/a.py')).toEqual([])
+  })
+  test('shell: git rm and unlink remove; git rm --cached does not', () => {
+    expect(w('git rm -q a.py')).toEqual(['a.py'])
+    expect(w('unlink b.py')).toEqual(['b.py'])
+    expect(w('git rm --cached c.py')).toEqual([])
+  })
+  test('shell: git global options are skipped to find the subcommand', () => expect(w('git -C . -c core.x=1 --no-pager checkout HEAD~1 -- a.py')).toEqual(['a.py']))
+  test('shell: quoted text that only looks like a command writes nothing', () => {
+    expect(w('git commit -m "a; rm tests/x"')).toEqual([])
+    expect(w(`grep -n "echo x > y" README.md`)).toEqual([])
+  })
+  test('shell: comments are not commands', () => {
+    expect(w("# it's a note > x\nls")).toEqual([])
+    expect(w("# it's flaky\nrm tests/slow.py")).toEqual(['tests/slow.py'])
+  })
+  test("shell: $'...' quoting is decoded", () => expect(w("rm $'a\\x2epy'")).toEqual(['a.py']))
+  test('shell: wrappers and keywords before the program are skipped', () => {
+    expect(w('timeout -s KILL 60 rm a.py')).toEqual(['a.py'])
+    expect(w('env -i LC_ALL=C rm b.py')).toEqual(['b.py'])
+    expect(w('nice -n 10 rm c.py')).toEqual(['c.py'])
+    expect(w('sudo -u dev rm d.py')).toEqual(['d.py'])
+    expect(w('if [ -f e.py ]; then rm e.py; fi')).toEqual(['e.py'])
+  })
+  test('shell: the program is a basename, a GNU g-prefix and a leading backslash dropped', () => {
+    expect(w('/bin/rm a.py')).toEqual(['a.py'])
+    expect(w('\\rm b.py')).toEqual(['b.py'])
+    expect(w('grm c.py')).toEqual(['c.py'])
+  })
+  test('shell: segments split on ;, &&, ||, |, & and newlines', () => expect(w('ls; rm a && rm b || rm c | cat & rm d\nrm e')).toEqual(['a', 'b', 'c', 'd', 'e']))
+  test('shell: bash -c, sh -c and eval are read as commands', () => {
+    expect(w(`bash -c "rm a.py"`)).toEqual(['a.py'])
+    expect(w(`sh -c 'echo x > b.txt'`)).toEqual(['b.txt'])
+    expect(w('eval "rm c.py"')).toEqual(['c.py'])
+  })
+  test('shell: command substitutions are read as commands', () => {
+    expect(w('true $(rm a.py)')).toEqual(['a.py'])
+    expect(w('echo `rm b.py`')).toEqual(['b.py'])
+  })
+  test('shell: a heredoc body is data, except when fed to a shell', () => {
+    expect(w("cat > doc.md <<'EOF'\nrm tests/x\nEOF")).toEqual(['doc.md'])
+    expect(w("bash <<'EOF'\nrm tests/x\nEOF")).toEqual(['tests/x'])
+    expect(w("cat <<'EOF' | bash\nrm tests/y\nEOF")).toEqual(['tests/y'])
+  })
+  test('shell: a here-string and a quoted << are not heredocs', () => {
+    expect(w('cat <<< hi\nrm a.py')).toEqual(['a.py'])
+    expect(w('echo "<<EOF"\nrm b.py\nEOF')).toEqual(['b.py'])
+  })
+  test('shell: inline interpreter code that visibly writes names its quoted paths', () => {
+    expect(w(`python3 -c "open('.claude/goal-loop.log','a').write('x')"`)).toEqual(['.claude/goal-loop.log'])
+    expect(w(`node -e "require('fs').writeFileSync('out.json','{}')"`)).toEqual(['out.json'])
+    expect(w(`python3 -c "print(open('a.txt').read())"`)).toEqual([])
+  })
+  test('shell: a : or true redirect empties its target', () => expect(w(': > a.log')).toEqual(['a.log']))
+  test('shell: reading commands write nothing', () => {
+    expect(w('cat a.txt | grep x | wc -l')).toEqual([])
+    expect(w('bun test 2>&1 | tail -20 || true && echo ok')).toEqual([])
+    expect(w('git status && git diff HEAD~1')).toEqual([])
+  })
+  test('shell: bashEffects reports unknown edits separately', () => {
+    expect(bashEffects('git apply fix.patch').opaque).toBe(true)
+    expect(bashEffects('npm install').opaque).toBe(true)
+    expect(bashEffects('ls').opaque).toBe(false)
   })
 })
