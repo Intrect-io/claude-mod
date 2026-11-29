@@ -313,6 +313,7 @@ function bashRefused(command: string, ctx: Ctx): string | undefined {
     const ops = args.filter(a => !a.startsWith('-') || a.includes('='))
     const whole = wholeOperands(prog, ops)
     const candidates: { word: string; whole: boolean; gitC: boolean }[] = [
+      ...(words.length > 0 ? [{ word: sub(words[0]!), whole: false, gitC: false }] : []),
       ...assigned.map(word => ({ word, whole: false, gitC: false })),
       ...ops.map((word, k) => ({ word: word.startsWith('-') ? word.slice(word.indexOf('=') + 1) : word, whole: whole.has(k), gitC: prog === 'git' && args[args.indexOf(word) - 1] === '-C' })),
     ]
@@ -540,6 +541,7 @@ function lex(cmd: string): Tok[] {
       if (cmd[i + 1] === '&') {
         op += '&'
         i++
+        while (i + 1 < cmd.length && /[\d-]/.test(cmd[i + 1]!)) op += cmd[++i]
       }
       toks.push({ op })
     } else {
@@ -559,7 +561,7 @@ function segmentsOf(cmd: string): Seg[] {
   let seg: Seg = { words: [], redirects: [], funcs: [] }
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i]!
-    if (t.op !== undefined && t.op.includes('>') && !t.op.endsWith('&')) {
+    if (t.op !== undefined && t.op.includes('>') && !/>&[\d-]*$/.test(t.op)) {
       const next = toks[i + 1]
       if (next?.word !== undefined) {
         seg.redirects.push({ op: t.op, target: next.word })
@@ -679,7 +681,12 @@ function bashEffects(cmd: string): BashEffects {
       else if (sub === 'checkout') {
         const dash = rest.indexOf('--')
         if (dash === -1) {
-          if (ops(rest).length > 0) fx.opaque = true
+          // git checkout <rev> <paths...>: the first operand is the revision, the rest are written paths
+          // (HEAD restores them); one operand alone switches branches, an unknown edit.
+          const g = ops(rest)
+          if (g.length >= 2) {
+            if (g[0] !== 'HEAD') fx.writes.push(...g.slice(1))
+          } else if (g.length === 1) fx.opaque = true
         } else {
           const rev = ops(rest.slice(0, dash))
           if (rev.length > 0 && rev[0] !== 'HEAD') fx.writes.push(...rest.slice(dash + 1))

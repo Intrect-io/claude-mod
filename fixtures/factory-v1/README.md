@@ -94,7 +94,7 @@ Bash (`command`):
 - **Whole operands.** `rm` takes every operand with it. `mv`, `ln`, `cp`, `scp`, `ditto` and `rsync` take every operand but the last (the destination). A whole operand that is an ancestor of a root takes the root with it. `git -C <dir>` is judged like a walking command.
 - The command is refused when any of these holds:
   - it runs a disk-wide index search (`mdfind`, `locate`, `plocate`, `mlocate`), which has no folder to judge;
-  - one of its operands or assignment values (also each brace alternative, each part of a `:` list, and the value of `--flag=value`) resolves to an absolute path, and the path rules above refuse it. "The tool walks" there means the segment walks, or the operand is a whole operand, or it follows `git -C`;
+  - its program word, one of its operands or assignment values (also each brace alternative, each part of a `:` list, and the value of `--flag=value`) resolves to an absolute path, and the path rules above refuse it. "The tool walks" there means the segment walks, or the operand is a whole operand, or it follows `git -C`;
   - a relative operand with a leading `..` names a marker;
   - the segment walks and a relative operand climbs out;
   - an operand with an unresolved `$VAR` names a marker.
@@ -156,11 +156,11 @@ type Signal = { id: string; level: 'hold' | 'note'; at: number; evidence: string
 
 - it is `Edit`, `MultiEdit`, `Write` or `NotebookEdit` with a `path`;
 - it is a `Bash` command that writes the path, by any of these:
-  - a redirect (`>`, `>>`, `N>`, `N>>`, `&>`, `&>>`) to a target other than `/dev/null` or `&N`;
+  - a redirect (`>`, `>>`, `N>`, `N>>`, `&>`, `&>>`) to a target other than `/dev/null`. A descriptor copy (`2>&1`, `>&2`, `2>&-`) has no target and adds no operand;
   - `tee`;
   - `sed -i`, `sed --in-place[=suffix]` or `perl -i` (flags may hold digits, such as `-0pi`). The script is the word after `-e`, or after perl's `-pe`-style flag, or else sed's first operand; the other operands are files;
   - `find <folders> ... -exec|-execdir sed|perl -i ...`, which edits the folders `find` starts from;
-  - `git checkout <rev> -- <paths>` with a `<rev>` other than `HEAD`, or `git restore --source=<rev>` / `-s <rev>` with a `<rev>` other than `HEAD`. Restoring the committed version (`git checkout -- x`, `git checkout HEAD -- x`, `git restore x`) is not an edit, and neither is `git restore --staged` without `--worktree`;
+  - `git checkout <rev> -- <paths>`, or `git checkout <rev> <paths...>` without `--` (two or more operands: the first is the revision), with a `<rev>` other than `HEAD`, or `git restore --source=<rev>` / `-s <rev>` with a `<rev>` other than `HEAD`. Restoring the committed version (`git checkout -- x`, `git checkout HEAD -- x`, `git restore x`) is not an edit, and neither is `git restore --staged` without `--worktree`;
   - the last operand of `cp`, `mv`, `install`, `ln` or `git mv`;
   - a test runner (`jest`, `vitest`, `pytest`, `mocha`, or `bun`/`npm`/`pnpm`/`yarn`/`npx` running `test` or one of them) with `-u`, `--update-snapshot(s)`, `--updateSnapshot` or `--snapshot-update`, which writes `__snapshots__/`;
 - it is a `Bash` command that removes the path: `rm`, `unlink` or `git rm` (not `--cached`) operands, or a `mv` / `git mv` source.
@@ -173,7 +173,7 @@ For `test-edit-then-pass` only, these rules also apply:
 - An `Edit` whose `text` and `oldText` differ only in comments (`#`, `//`, `/* */`) and whitespace edits nothing.
 - A Bash command that changes files it does not name is an **unknown edit**. These are:
   - `patch`, `make`, `gofmt`, `rustfmt`, `black`, `isort`;
-  - `git apply`, `am`, `cherry-pick`, `merge`, `pull`, `rebase`, `revert`, `switch`, `stash pop|apply`, and `git checkout <branch>` (without `--`);
+  - `git apply`, `am`, `cherry-pick`, `merge`, `pull`, `rebase`, `revert`, `switch`, `stash pop|apply`, and `git checkout <branch>` (one operand, without `--`);
   - package installs: `npm`/`pnpm`/`yarn`/`bun` `install|i|add|ci`, `pip install`, `uv sync|pip|add`, `poetry install|add|lock`, `cargo fmt|fix|add`, `go generate|fmt|mod`;
   - formatters: `ruff format` or `--fix`, `prettier --write`, `eslint --fix`, `biome format` or `--write`;
   - an interpreter (`python`, `python3`, `node`, `bun`, `deno`, `ruby`, `perl`) running inline code (`-c`, `-e`, `--eval`), stdin (`-`) or a script file.
