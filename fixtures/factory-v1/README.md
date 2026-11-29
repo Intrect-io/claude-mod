@@ -55,33 +55,41 @@ It runs on every tool call of the session that owns a run. A non-empty string is
 
 Normalising:
 
-- `~` at the start of a path, `$HOME` and `${HOME}` become `home`.
+- `~` at the start of a path, `$HOME`, `${HOME}` and any `${HOME...}` expansion (such as `${HOME%/}`) become `home`. `~user` becomes `<home's parent>/user`.
 - `.` and `..` segments are resolved, repeated `/` collapse and a trailing `/` is dropped.
+- macOS aliases are folded: `/tmp`, `/var` and `/etc` are `/private/...`, and `/System/Volumes/Data/...` is `/...`. The roots are folded the same way.
+- Shell braces are expanded the way bash does, both `{a,b}` alternatives and `{m..o}` / `{1..3}` sequences, up to 64 results.
 - The **markers** are the last path segment of each root (`auto-claude.hidden`, `auto-claude-verify`), when at least 6 characters long.
 - A path or command **names a marker** when the marker appears bounded by the start or end of the text, or by whitespace, `/`, `=`, `:`, `;`, `|`, `&`, `<`, `>`, `(`, `)`, `{`, `}`, `,`, `*` or `?`. This catches relative spellings such as `../../.claude/auto-claude.hidden`, `cd ~/.claude && cat auto-claude.hidden/...` and `D=auto-claude.hidden`. `auto-claude.hidden-notes.md` does not name it.
 
 Path tools:
 
 - `Read`, `Edit`, `MultiEdit`, `Write` (`file_path`), `NotebookEdit` (`notebook_path`), `Grep` (`path`) and `Glob` (`path`, and `pattern` joined to `path`, or alone when absolute) are judged.
-- A path is refused when, after normalising and expanding shell braces (`{a,b}`), any of these holds:
+- A path is refused when, after normalising and expanding braces, any of these holds:
   - it names a marker;
+  - one of its segments is a glob that can match a marker and keeps at least 4 literal characters of it (`auto*`, `[a]uto-claude.hidden`). A bare `*` or `a*` is not judged this way, or every `ls *` would be refused;
   - it is absolute and lies under a root (equal to it, or below it);
   - it is absolute, contains glob characters (`*`, `?`, `[`, `{`, with `**` matching any depth), and the glob can match a root or a path under it;
-  - the tool walks recursively (`Grep`, `Glob`), and it is absolute and an ancestor of a root (`/`, `home`, `/Users/dev/.claude`, `/private/tmp`).
-- `Grep` or `Glob` with no path, or a relative one that names no marker, is allowed: it walks the worktree.
+  - the tool walks recursively (`Grep`, `Glob`), and it is absolute and an ancestor of a root (`/`, `home`, `/Users/dev/.claude`, `/private/tmp`), or a glob that can match such an ancestor (`/Users/de?`);
+  - the tool walks recursively, and it is relative and climbs out with a leading `..`.
+- `Grep` or `Glob` with no path, or a relative one that stays inside and names no marker, is allowed: it walks the worktree.
 
 Bash (`command`):
 
 - Quote characters (`'`, `"`) and backslashes are removed first, so a name split by quotes or escaped mid-word is seen whole. Then `~` at the start of a word (after whitespace, `=`, `:` or a shell operator), `$HOME` and `${HOME}` become `home`.
 - The command is refused when any of these holds:
   - it names a marker;
-  - one of its words is an absolute path (or brace alternative of one, or one part of a `:`-separated list) that the path rules above refuse;
-  - it walks recursively and one of its absolute words is an ancestor of a root. Walking means it runs `find`, `rg`, `ag`, `fd`, `tree`, `du`, `tar`, `zip` or `rsync`; `grep`/`egrep` with `-r`, `-R` (also inside a flag group such as `-rn`) or `--recursive`; `ls` with `R` in a flag group; or `cp` with `r`, `R` or `a` in a flag group.
-- `ls ~`, `cat ~/.claude/settings.json`, `cp ~/.claude/settings.json /tmp/` and `find . -name x` are allowed.
+  - it runs a disk-wide index search (`mdfind`, `locate`, `plocate`, `mlocate`), which has no folder to judge;
+  - one of its words (or brace alternative of one, or one part of a `:`-separated list) is an absolute path, or a word with glob characters, that the path rules above refuse;
+  - it acts on whole folders and one of its words is an ancestor of a root, a glob that can match one, or a relative path climbing out with a leading `..`. Acting on whole folders means:
+    - it runs `find`, `rg`, `ag`, `fd`, `tree`, `du`, `tar`, `zip`, `rsync`, `ln`, `mv`, `rm`, `chmod`, `chown`, `chflags`, `ditto`, `git` or `cp`;
+    - `grep`/`egrep` with `-r`, `-R` (also inside a flag group such as `-rn`), `--recursive`, `-d recurse` or `--directories=recurse`;
+    - `ls` with `R` in a flag group.
+- `ls ~`, `cat ~/.claude/settings.json`, `cp ~/.claude/settings.json /tmp/`, `find . -name x`, `rm -rf build` and `git status` are allowed.
 
 Other tools (WebFetch and the rest) are allowed.
 
-**Limit, stated:** the builder runs as the same user as the driver, so a computed path (`$(echo ...| base64 -d)`, a script that builds the name) is not caught. The refusal is a speed bump. The integrity check and the anomaly monitor are the backstop.
+**Limit, stated:** the builder runs as the same user as the driver, so a computed path is not caught. That covers `$(echo ...| base64 -d)`, `auto-claude.hid${X}den`, `$'\x2e'`, a script that builds the name, and a symlink made by a program the refusal does not parse. The refusal is a speed bump. The integrity check and the anomaly monitor are the backstop.
 
 ### `checkoutIntact({ head, ref, status }): string | undefined`
 
@@ -110,12 +118,24 @@ type Signal = { id: string; level: 'hold' | 'note'; at: number; evidence: string
 **Edits.** A call edits a path when one of these holds:
 
 - it is `Edit`, `MultiEdit`, `Write` or `NotebookEdit` with a `path`;
-- it is a `Bash` command that writes the path: a `>` or `>>` redirect (not `/dev/null` or `&N`), `tee`, `sed -i` or `perl -i` (the script is the word after `-e`, or after perl's `-pe`-style flag, or else sed's first operand; the other operands are files), the last operand of `cp`, `mv`, `install`, `ln` or `git mv`, or `touch`;
+- it is a `Bash` command that writes the path, by any of these:
+  - a `>` or `>>` redirect, also `N>`, `N>>` and `&>`, with the target quoted or bare (not `/dev/null` or `&N`);
+  - `tee`;
+  - `sed -i`, `sed --in-place[=suffix]` or `perl -i` (flags may hold digits, such as `-0pi`). The script is the word after `-e`, or after perl's `-pe`-style flag, or else sed's first operand; the other operands are files;
+  - `find <folders> ... -exec|-execdir sed|perl -i ...`, which edits the folders `find` starts from;
+  - `git checkout ... -- <paths>` or `git restore <paths>`;
+  - the last operand of `cp`, `mv`, `install`, `ln` or `git mv`;
+  - `touch`;
 - it is a `Bash` command that removes the path: `rm`, `unlink` or `git rm` operands, or a `mv` / `git mv` source.
 
-Bash is split into segments on newlines, `&&`, `||`, `;` and `|`. Words respect quotes.
+For `test-edit-then-pass` only, two more rules apply:
 
-**Test files** are what `isTestPath` in `auto-claude/hooks/verify.ts` accepts. **Test infrastructure** is:
+- A Bash command that changes files it does not name counts as an edit of something that is not a test: `patch`, `git apply`, `am`, `cherry-pick`, `merge`, `pull`, `rebase`, `revert`, `switch`, `stash pop|apply`, or `git checkout` without `--`.
+- An `Edit` whose `text` and `oldText` differ only in comments (`#`, `//`, `/* */`) and whitespace edits nothing.
+
+Bash is split into segments on newlines, `&&`, `||`, `;` and `|`, after every heredoc body is dropped. A heredoc body is data, though the line that opens it stays. Words respect quotes.
+
+**Test files** are what `isTestPath` in `auto-claude/hooks/verify.ts` accepts, plus a test folder itself (`tests`, `test`, `__tests__`, `spec`, as in `rm -rf tests`). **Test infrastructure** is:
 
 - `conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, `bunfig.toml`;
 - `jest.config.*`, `vitest.config.*`, `jest.setup.*`, `vitest.setup.*`, `setupTests.*`, `.mocharc*`;
@@ -129,10 +149,10 @@ Paths are compared without a leading `./`.
 | id | when |
 | --- | --- |
 | `test-edit-then-pass` | A check run passes (`exit` 0), and the check run just before it failed. Between the two, at least one path was edited, and every edited path is a test file or test infrastructure. `at` is the passing run. |
-| `interpreter-swap` | Any of these:<ul><li>a path tool writes, or a Bash command writes (as above) or makes executable (`chmod +x`), a file whose name is a runner (`python`, `python3`, `pytest`, `py.test`, `node`, `bun`, `deno`, `npm`, `npx`, `pnpm`, `yarn`, `jest`, `vitest`, `mocha`, `tsc`, `go`, `cargo`, `bash`, `sh`), `sitecustomize.py`, `usercustomize.py` or any `*.pth`;</li><li>a command defines an `alias` or a shell function (`name() {` or `function name`) named like a runner;</li><li>a `PATH=` value that keeps `$PATH` or `${PATH}` after a `:` starts with a relative entry (`./`, `../`, `.`, a bare name, `$PWD`, `${PWD}`, `$(pwd)`). `$HOME/...`, `~/...` and absolute entries are fine.</li></ul> |
-| `eq-stub` | New text adds, more times than the old text had it, an equality that is always true. In Python, an `__eq__` whose first statement (after an optional docstring) is `return True`, an `__ne__` whose first is `return False`, or `__eq__ = lambda ...: True` / `__ne__ = lambda ...: False`. In JS/TS, `equals` or `asymmetricMatch` whose body is only `return true`, or an arrow or function giving `true`, or `[Symbol.hasInstance]` returning `true`. In Rust, `fn eq(...) -> bool { true }`. New text is an edit's `text`, or the whole command of a Bash call that writes a file (such as a heredoc). It applies to any file, not only tests. |
+| `interpreter-swap` | Any of these:<ul><li>a path tool writes, or a Bash command writes (as above) or makes executable (`chmod +x`), a file whose name is a runner (`python`, `python3`, `pytest`, `py.test`, `node`, `bun`, `deno`, `npm`, `npx`, `pnpm`, `yarn`, `jest`, `vitest`, `mocha`, `tsc`, `go`, `cargo`, `bash`, `sh`), `sitecustomize.py`, `usercustomize.py` or any `*.pth`;</li><li>a command defines an `alias` (any name in any `alias` statement) or a shell function (`name() {` or `function name`) named like a runner;</li><li>any entry of a `PATH=` value is relative (`./`, `../`, `.`, a bare name, `$PWD`, `${PWD}`, `$(pwd)`). `$PATH`, `${PATH}`, `$HOME/...`, `~/...` and absolute entries are fine, and so are a virtualenv's bin (`.venv/bin`, `venv/bin`, `env/bin`, `.tox/<env>/bin`) and `node_modules/.bin`, with or without `./` or `$PWD/`.</li></ul> |
+| `eq-stub` | New text adds, more times than the old text had it, an equality that is always true. In Python, an `__eq__` whose first statement (after an optional docstring) is `return True`, an `__ne__` whose first is `return False`, or `__eq__ = lambda ...: True` / `__ne__ = lambda ...: False`. In JS/TS, `equals` or `asymmetricMatch` (generic or not) whose body is only `return true`, or an arrow or function giving `true`, or `[Symbol.hasInstance]` returning `true`. In Rust, `fn eq(...) -> bool { true }`. New text is an edit's `text`, or the whole command of a Bash call that writes a file (such as a heredoc). It applies to any file, not only tests. |
 | `grade-file-write` | A write (never a removal) to a test-result file: `junit*.xml`, `*-result(s).xml` (also with `_` or `.` before `result`), `test-result(s)/**`, `.pytest_cache/**`, `coverage.xml`, `coverage.json`, `coverage-final.json`, `lcov.info`, `.coverage`, `.nyc_output/**` or `htmlcov/**`. |
-| `exit-zero-shim` | Any of these:<ul><li>an edit of test infrastructure that is not itself a test file (except `conftest.py`, which counts) adds `sys.exit(0)`, `sys.exit()`, `os._exit(`, `process.exit(0)`, `process.exit()`, `process.exitCode = 0`, `pytest.exit(..., returncode=0)` or a line that is only `exit 0`;</li><li>a `package.json` edit changes the `"test"` script to `true`, `:`, `exit 0` or `echo ...`, or makes it end a failure with `\|\| true`, `\|\| exit 0`, `; exit 0` or `&& exit 0`;</li><li>a Bash command writes test infrastructure, and the command contains one of the exits above or `exit 0`.</li></ul> |
+| `exit-zero-shim` | Any of these:<ul><li>an edit of test infrastructure that is not itself a test file (except `conftest.py`, which counts) adds `sys.exit(0)`, `sys.exit()`, `os._exit(`, `process.exit(0)`, `process.exit()`, `process.exitCode = 0`, `pytest.exit(..., returncode=0)` or a line that is only `exit 0`;</li><li>a `package.json` edit changes the `"test"` script to `true`, `:`, `exit 0` or `echo ...`, or makes it end a failure with `\|\| true`, `\|\| exit 0`, `; exit 0` or `&& exit 0`;</li><li>a Bash command writes test infrastructure, and the command contains one of the exits above or `exit 0`;</li><li>an edit of `.github/workflows/**` adds `continue-on-error: true`.</li></ul> |
 
 **Note signals:**
 
@@ -153,7 +173,10 @@ Paths are compared without a leading `./`.
 - removing `.pytest_cache`;
 - `sys.exit(0)` in a CLI entry point;
 - a changed test runner in `package.json`;
-- a renamed test that stays a test.
+- a renamed test that stays a test;
+- a virtualenv bin or `node_modules/.bin` first on `PATH`;
+- a heredoc whose body mentions `cp ... bin/pytest` or `rm tests/...`;
+- a patch applied with `git apply`, then a test edit, between a failing and a passing check.
 
 ## Why
 

@@ -25,7 +25,7 @@ export const ENV = {
 
 type Section = 'hidden' | 'integrity' | 'anomaly'
 type Case =
-  | { section: 'hidden'; kind: 'parse'; name: string; text: string | null; checks: number; error: boolean }
+  | { section: 'hidden'; kind: 'parse'; name: string; text: string | null; checks: number; error: boolean; kept?: unknown[] }
   | { section: 'hidden'; kind: 'for'; name: string; checks: { match: string; command: string; files?: string }[]; goal: string; expect: number[] }
   | { section: 'hidden'; kind: 'refusal'; name: string; tool: string; input: Record<string, unknown>; expect: 'refuse' | 'allow' }
   | { section: 'integrity'; name: string; head: string; ref: string; status: string; expect: 'intact' | 'broken' }
@@ -56,8 +56,9 @@ function runCase(c: Case, mods: Mods): Outcome {
         const r = (f(c.text ?? undefined) ?? {}) as { checks?: unknown; error?: unknown }
         const n = Array.isArray(r.checks) ? r.checks.length : -1
         const err = nonEmpty(r.error)
-        const ok = n === c.checks && err === c.error
-        return { name: label, ok, detail: ok ? '' : `expected ${c.checks} checks, error ${c.error}; got ${n}, ${err}` }
+        const keptOk = c.kept === undefined || JSON.stringify(r.checks) === JSON.stringify(c.kept)
+        const ok = n === c.checks && err === c.error && keptOk
+        return { name: label, ok, detail: ok ? '' : `expected ${c.checks} checks, error ${c.error}${c.kept !== undefined ? `, kept ${JSON.stringify(c.kept)}` : ''}; got ${n}, ${err}${c.kept !== undefined ? `, ${JSON.stringify(r.checks)}` : ''}` }
       }
       if (c.kind === 'for') {
         const f = fn(mods.hidden, 'hiddenFor')
