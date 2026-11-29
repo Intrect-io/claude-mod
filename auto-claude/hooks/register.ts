@@ -2267,6 +2267,8 @@ async function drillView($: EngineInterface): Promise<(LoopView & { line: string
 // Write-time guards that need the file system or git (1.22.0), after the pure ones passed.
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const fsCase = new Map<string, boolean>()
+// The shell's folder as CwdChanged last reported it (undefined: the session's folder).
+let shellCwd: string | undefined
 const realCache = new Map<string, string>()
 let protectedCache: { key: string; at: number; globs: string[] } | undefined
 const PROTECTED_TTL_MS = 5 * 60_000
@@ -2320,7 +2322,7 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
   if (!(EDIT_TOOLS.has(tool) && pathOf !== undefined) && !(tool === 'Bash' && typeof e.command === 'string')) return undefined
   const ci = await caseInsensitiveAt($, view.repoRoot)
   const pctx = { repoRoot: view.repoRoot, worktree: view.worktree, globs: await protectedGlobs($, r), line, caseInsensitive: ci }
-  if (tool === 'Bash') return bashWriteRefusal(e.command as string, pctx, await $.session.cwd().catch(() => ''))
+  if (tool === 'Bash') return bashWriteRefusal(e.command as string, pctx, shellCwd ?? (await $.session.cwd().catch(() => '')))
   const lexical = checkPath(pathOf!, { ...view, caseInsensitive: ci })
   if (lexical !== undefined) return lexical
   // A symbolic link inside the worktree can lead into the main checkout.
@@ -2476,6 +2478,13 @@ export const register: Register = (on, options) => {
         ...(waiting.length > 0 ? [{ id: 'auto-claude:awaiting', text: awaitingPolicy(waiting), scope: 'session' as const }] : []),
       ],
     }
+  })
+
+  // Where the shell stands, for relative Bash writes (1.22.0).
+  on('classic.CwdChanged', async ($, e, next) => {
+    const to = (e as { new_cwd?: unknown }).new_cwd
+    if (typeof to === 'string' && to.startsWith('/') && (e as { agent_id?: unknown }).agent_id === undefined) shellCwd = to
+    return next(e)
   })
 
   // The Stop of a turn that builds a milestone: the loop judges it.

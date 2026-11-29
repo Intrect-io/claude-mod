@@ -2,3 +2,5 @@ node_modules/
 **/.claude-plugin/types/
 trash/
 .DS_Store
+# Trial workspaces and raw transcripts of auto-claude/eval/inkblot-eval.sh (rows go to inkblot-runs.json)
+auto-claude/eval/inkblot/results/

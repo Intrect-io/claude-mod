@@ -149,6 +149,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
   on('session.cwd', () => ({ value: w.cwd }))
   on('prompt.compose', () => ({ sections: [] }))
   on('classic.Stop', () => ({}))
+  on('classic.CwdChanged', () => ({}))
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', (_, e) => ({ text: e.answer }) as never)
   on('tool.call', () => ({ result: 'ran' }))
@@ -3560,6 +3561,17 @@ describe('drill (integration)', () => {
     expect((await $.tool.call({ tool: 'Write', file_path: '/ws/worktrees/g1/src/app.py', content: 'print(1)' } as never)).deny).toBeUndefined()
     expect([...w.files.keys()].some(k => k.startsWith('/ws/.claude/'))).toBe(false)
     expect(w.pushes).toEqual([])
+  })
+
+  test('checkPath for Bash follows the shell folder CwdChanged reports: a relative write from the main checkout is refused, from the worktree allowed', async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_DRILL = 'worktrees/g1'
+    w.cwd = '/ws'
+    await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: true })
+    await $.classic.CwdChanged({ hook_event_name: 'CwdChanged', old_cwd: '/elsewhere', new_cwd: '/ws', session_id: 's', transcript_path: '/tmp/s.jsonl', cwd: '/ws' } as never)
+    expect((await $.tool.call({ tool: 'Bash', command: "printf 'fixed\\n' > notes.txt" } as never)).deny).toContain('worktree')
+    await $.classic.CwdChanged({ hook_event_name: 'CwdChanged', old_cwd: '/ws', new_cwd: '/ws/worktrees/g1', session_id: 's', transcript_path: '/tmp/s.jsonl', cwd: '/ws/worktrees/g1' } as never)
+    expect((await $.tool.call({ tool: 'Bash', command: "printf 'fixed\\n' > notes.txt" } as never)).deny).toBeUndefined()
   })
 
   test('drill: AUTO_CLAUDE_DRILL_LINE names the protected paths the drill may write; unset adds no refusal', async ($, on) => {

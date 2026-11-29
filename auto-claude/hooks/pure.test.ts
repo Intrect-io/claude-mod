@@ -1128,11 +1128,13 @@ describe('write-time guards (1.22.0)', () => {
     expect(protectedBashWrite('cat .github/workflows/ci.yml', P)).toBeUndefined()
   })
 
-  test('checkPath for Bash: an absolute write into the main checkout is refused; relative writes only meet the protected rule, from both folders', () => {
-    expect(bashWriteRefusal('echo fixed > /repo/notes.txt', P, '/repo')).toContain('worktree')
+  test('checkPath for Bash: writes are taken from the shell folder, so a relative write from the main checkout is refused', () => {
+    expect(bashWriteRefusal('echo fixed > /repo/notes.txt', P, WT)).toContain('worktree')
+    expect(bashWriteRefusal(`printf 'fixed\\n' > notes.txt`, P, '/repo')).toContain('worktree')
+    expect(bashWriteRefusal('echo x > notes.txt', P, WT)).toBeUndefined()
     expect(bashWriteRefusal(`echo x > ${WT}/notes.txt`, P, '/repo')).toBeUndefined()
-    expect(bashWriteRefusal('echo x > notes.txt', P, '/repo')).toBeUndefined()
-    expect(bashWriteRefusal('mkdir -p .github/workflows && echo x > .github/workflows/ci.yml', P, '/repo')).toContain('protected')
+    expect(bashWriteRefusal('echo x > notes.txt', P, '')).toBeUndefined()
+    expect(bashWriteRefusal('mkdir -p .github/workflows && echo x > .github/workflows/ci.yml', P, WT)).toContain('protected')
     expect(bashWriteRefusal('git commit -m "x > /repo/notes.txt"', P, '/repo')).toBeUndefined()
   })
 

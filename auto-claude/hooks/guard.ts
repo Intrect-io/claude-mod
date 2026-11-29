@@ -227,20 +227,18 @@ export function protectedBashWrite(command: string, ctx: ProtectedContext): stri
   return protectedWrite(shellWrites(command), ctx)
 }
 
-// Both write-time rules for a Bash command. The hook cannot see the shell's own
-// folder, so an absolute path is judged by checkPath, and a relative one only
-// by the protected rule, taken from the worktree and from the session's folder
-// (either may be where the shell stands).
-export function bashWriteRefusal(command: string, ctx: ProtectedContext, sessionCwd: string): string | undefined {
+// Both write-time rules for a Bash command. A relative path is taken from the
+// shell's folder (`shellCwd`: the folder CwdChanged last reported, else the
+// session's) and, for the protected rule, also from the worktree. A `cd` inside
+// the same command is not followed (a stated limit).
+export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCwd: string): string | undefined {
   const writes = shellWrites(command)
   const g: GuardContext = { repoRoot: ctx.repoRoot, worktree: ctx.worktree, extraDeny: [], caseInsensitive: ctx.caseInsensitive }
-  for (const p of writes) {
-    if (!p.startsWith('/')) continue
-    const why = checkPath(p, g)
-    if (why !== undefined) return `${why} (the command writes ${p})`
+  const base = shellCwd.startsWith('/') ? shellCwd : ctx.worktree
+  const landed = writes.map(p => lexicalPath(p, base))
+  for (let i = 0; i < writes.length; i++) {
+    const why = checkPath(landed[i]!, g)
+    if (why !== undefined) return `${why} (the command writes ${writes[i]})`
   }
-  const fromWorktree = protectedWrite(writes, ctx)
-  if (fromWorktree !== undefined) return fromWorktree
-  if (sessionCwd === '' || lexicalPath(sessionCwd, '/') === lexicalPath(ctx.worktree, '/')) return undefined
-  return protectedWrite(writes.filter(p => !p.startsWith('/')).map(p => lexicalPath(p, sessionCwd)), ctx)
+  return protectedWrite(landed, ctx) ?? protectedWrite(writes, ctx)
 }
