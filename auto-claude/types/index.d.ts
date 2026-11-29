@@ -104,6 +104,8 @@ export type AutoRecord = {
   logLast?: string
   // Ticks in a row the log read shorter than logOffset without logLast in it (a write in progress, or a cleared log).
   logHeld?: number
+  // A forged met/deferred/blocked log line was told to the person (1.23.0, once per run).
+  forgedTold?: boolean
   // Goals the loop has started (its `start` events).
   started: number
   // Goals the loop has finished (met, blocked or deferred): equal to started when it is idle.

@@ -242,3 +242,50 @@ export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCw
   }
   return protectedWrite(landed, ctx) ?? protectedWrite(writes, ctx)
 }
+
+// The driver's records (1.23.0): what the driver reads back to decide what the
+// run did. A builder that appends a `met` line to goal-loop.log, or ticks its own
+// line in goals.md, would skip the judge, so while a run is on every write to them
+// is refused, under any spelling that lands inside the repository (absolute,
+// relative, `..`, upper case where the disk ignores case, a worktree's copy).
+// goals.md only while a milestone is built: planning writes it.
+export const DRIVER_RECORDS = ['.claude/goal-loop.log', '.claude/auto-activity.log', '.claude/goal-loop.deny']
+export const BUILD_RECORDS = ['.claude/goals.md']
+
+export type RecordContext = { repoRoot: string; base: string; building: boolean; caseInsensitive?: boolean }
+
+export function recordWriteRefusal(paths: readonly string[], ctx: RecordContext): string | undefined {
+  const ci = ctx.caseInsensitive === true
+  const fold = (t: string) => (ci ? t.toLowerCase() : t)
+  const names = (ctx.building ? [...DRIVER_RECORDS, ...BUILD_RECORDS] : DRIVER_RECORDS).map(fold)
+  for (const raw of paths) {
+    const abs = lexicalPath(raw, ctx.base)
+    if (!isInside(abs, ctx.repoRoot, ci)) continue
+    const tail = fold(abs.split('/').slice(-2).join('/'))
+    if (names.includes(tail)) {
+      return `Autonomous loop: ${raw} is one of auto-claude's own records (${tail}); the driver writes it and reads it back to decide what the run did, so the builder may not write it. A milestone is met only when its check passes and the judge accepts it; if it cannot be met, call mcp__auto-claude__defer_goal.`
+    }
+  }
+  return undefined
+}
+
+// The plugin's own state (the run record and the log nonce) lives in the plugin
+// store under ~/.claude/plugins/store. While a run is on the builder may neither
+// read nor write it: a tool path or a Bash command that names the store is refused,
+// and so is a Grep or Glob that would walk into it from ~/.claude or ~/.claude/plugins.
+const STORE = /(^|[\s'"=:(/~])\.?claude\/plugins\/store(\/|$|[\s'"*?;|&)])/i
+const STORE_PARENT = /(^|\/)\.claude(\/plugins)?\/?$/i
+
+export function storeRefusal(tool: string, input: Record<string, unknown>): string | undefined {
+  const refuse = `Autonomous loop: auto-claude's plugin store (~/.claude/plugins/store) holds the run's own state; the builder may not read or change it.`
+  const texts = ['file_path', 'notebook_path', 'path', 'pattern', 'command'].map(k => input[k]).filter((v): v is string => typeof v === 'string')
+  if (texts.some(t => STORE.test(t))) return refuse
+  if ((tool === 'Grep' || tool === 'Glob') && typeof input.path === 'string' && STORE_PARENT.test(input.path.replace(/\/+$/, ''))) return refuse
+  return undefined
+}
+
+// Both record rules for a Bash command, its writes read with shellWrites and
+// relative paths taken from the shell's folder.
+export function recordBashRefusal(command: string, ctx: RecordContext): string | undefined {
+  return recordWriteRefusal(shellWrites(command), ctx)
+}

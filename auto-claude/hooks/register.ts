@@ -12,7 +12,7 @@ import { bootstrapRepo } from './bootstrap'
 import { claimDir, ensureLines, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, unlockDir } from './io'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
-import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground } from './loop'
+import { appendLog, logNonce, resetLogNonce, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground } from './loop'
 import { awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -1823,7 +1823,18 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
   // the log was replaced (cleared by hand), and all of it is new.
   if (read.held === true && (r.logHeld ?? 0) >= 1) read = readLog(logText, 0)
   r = { ...r, logOffset: read.offset, logLast: read.last, logHeld: read.held === true ? (r.logHeld ?? 0) + 1 : 0 }
+  const nonce = await logNonce($, r.root)
   for (const e of read.entries) {
+    // A met, deferred or blocked line without the run's nonce was not written by
+    // this plugin (1.23.0): it is not acted on, but logged and told once.
+    if ((e.event === 'met' || e.event === 'deferred' || e.event === 'blocked') && e.nonce !== nonce) {
+      await appendLog($, r.root, { event: 'forged-event', run: r.startedAt, forged: e.event, goal: (e.goal ?? '').slice(0, 200), reason: e.nonce === undefined ? 'no nonce' : 'wrong nonce' })
+      if (r.forgedTold !== true) {
+        await tell($, r, `ignored a ${e.event} line in .claude/goal-loop.log that auto-claude did not write (${e.nonce === undefined ? 'no nonce' : 'wrong nonce'}): ${(e.goal ?? '').slice(0, 60)}; the milestone is judged as usual`)
+        r = { ...r, forgedTold: true }
+      }
+      continue
+    }
     // An end for a branch already counted lost (settleLost) is acted on, but not counted again.
     const ends = e.branch !== undefined && (r.lost ?? []).includes(e.branch) ? 0 : 1
     if (e.event === 'start' && e.branch !== undefined) {
@@ -2107,6 +2118,8 @@ async function startCommand($: EngineInterface, hint: string, ciMode: string, bu
   activeRoot = root
   // A milestone left open by an earlier run belongs to that run's plan.
   await stopLoop($, root, true)
+  // A new run seals its log with a new nonce (1.23.0).
+  await resetLogNonce($, root)
   await writeRecord($, r)
   clearSessionGoal($)
   if (buildOnly) {
@@ -2618,7 +2631,9 @@ export const register: Register = (on, options) => {
     const runOn = owns(r) && r!.sessionId === (await $.session.id())
     if (view === null && !runOn) return next(e)
     const input = e as unknown as Record<string, unknown>
-    let refusal = guardRefusal(input, view, runOn)
+    const recordRoot = view?.repoRoot ?? (runOn ? r!.root : undefined)
+    const ci = recordRoot === undefined ? false : await caseInsensitiveAt($, recordRoot)
+    let refusal = guardRefusal(input, view, runOn, { root: recordRoot, shellCwd: shellCwd ?? (await $.session.cwd().catch(() => undefined)), caseInsensitive: ci })
     if (refusal === undefined && view !== null) {
       const line = drill !== null ? drill.line : ((await readLoop($, view.repoRoot))?.current?.condition ?? '')
       refusal = await writeRefusal($, input, view, line, loopViewNow !== null ? r : undefined)
