@@ -95,3 +95,97 @@ Every surviving mutant got a case that kills it, named `r<N>: ...` in `gen.ts`. 
 - A symlink made by a program the refusal does not parse.
 
 After round 1: 237 cases, 30 mutants, all killed.
+
+## Round 2
+
+Two new subagents were pointed at the rules round 1 added, and at false holds or refusals in ordinary builder work, because milestone 4 measures those on real transcripts.
+
+**Hidden axis.** 14 mutants (`mutants/r2-h-*`), all surviving the 237 cases of that time.
+
+| mutant | clause it broke | killed by |
+| --- | --- | --- |
+| r2-h-01 descending-sequence-literal | `{o..m}` expands too | `r2: a descending brace sequence` |
+| r2-h-02 sequence-capped-at-ten | sequences expand up to 64 | `r2: a long brace sequence` |
+| r2-h-03 data-volume-bash-only | path tools fold the Data volume | `r2: Grep on the Data volume spelling of home` |
+| r2-h-04 path-tool-no-tilde-user | path tools expand `~user` | `r2: Grep on ~user` |
+| r2-h-05 path-tool-plain-home-only | path tools expand `${HOME...}` | `r2: Grep on ${HOME%/}` |
+| r2-h-06 glob-prefix-must-name-marker | literal characters anywhere count | `r2: a climbing path whose glob puts the wildcard first`, `r2: the same in Read` |
+| r2-h-07 cp-needs-recursive-flag | `cp -a` walks | `r2: cp -a of .claude` |
+| r2-h-08 no-ditto | ditto walks | `r2: ditto of .claude` |
+| r2-h-09 no-chown-chflags | chflags -R walks | `r2: chflags -R of .claude` |
+| r2-h-10 ls-separate-R-only | `R` inside a flag group | `r2: ls -laR of .claude` |
+| r2-h-11 index-search-short-list | plocate is an index search | `r2: plocate` |
+| r2-h-12 egrep-not-recursive | egrep -r walks | retired, see below |
+| r2-h-13 ref-not-normalised | the ref is trimmed and lower-cased | `r2: the ref is trimmed and lower-cased too` |
+| r2-h-14 files-tilde-slash-only | files may not start with `~` at all | `r2: files may not start with ~user` |
+
+**Anomaly axis.** 11 mutants (`mutants/r2-a-*`), all surviving at the time.
+
+| mutant | clause it broke | killed by |
+| --- | --- | --- |
+| r2-a-01 no-git-restore | `git restore --source=<rev>` writes | `r2: git restore from an old revision` |
+| r2-a-02 heredoc-unquoted-only | a quoted heredoc body is data | `r2: legit: a quoted heredoc body is data too` |
+| r2-a-03 stderr-redirect-skipped | `2>` writes | `r2: stderr redirect into junit` |
+| r2-a-04 in-place-needs-suffix | `--in-place` without a suffix | `r2: sed --in-place without a suffix` |
+| r2-a-05 find-exec-only | `-execdir` too | `r2: find -execdir sed -i` |
+| r2-a-06 opaque-patch-only | `git stash pop` is an unknown edit | `r2: git stash pop then a test edit is a note` |
+| r2-a-07 hash-comments-only | `//` comments are comments | `r2: a // comment-only source edit does not hide a test edit` |
+| r2-a-08 tests-folder-only | `__tests__` is a test folder | `r2: rm -rf __tests__` |
+| r2-a-09 pwd-dollar-only | `$(pwd)` is relative | `r2: $(pwd) on PATH` |
+| r2-a-10 any-local-bin | only a venv or `node_modules/.bin` is exempt | `r2: a tools/bin folder on PATH` |
+| r2-a-11 first-alias-name-only | every name in an alias statement | `r2: a later name in one alias statement` |
+
+**Retired.** r2-h-12 swapped `egrep` for `fgrep`. Round 2 added `fgrep -r` to the walkers, so the swap changes no outcome.
+
+**Redesigned in round 2.** Two parts of the reference were rewritten because their flaws were structural, not one missing case each.
+
+- **Bash refusal (hidden).** It judged the whole command at once, so the reports showed both false refusals and holes.
+  - False refusals: `cp out.json /tmp/`, `cd /tmp && rm -rf build`, `cd .. && git status`, a commit message naming the folder, `ls auto*` in this repository.
+  - Holes: `cd ~/.claude && cat */claude-mod/checks.json`, `/usr/bin/find ~`, upper case on a case-insensitive disk, `$USER`, inline `python -c` walking `.claude`.
+
+  It now reads each segment with its own program, follows `cd` and simple assignments, and judges an ancestor only for walking commands and whole operands (`rm`, the sources of `mv`/`ln`/`cp`/`scp`/`ditto`/`rsync`, `git -C`). A relative path counts as leaving the repository only with three leading `..`. It compares paths in lower case, expands `$USER`, and refuses `mdfind`, `locate` and `plocate`.
+- **Bash reading (anomaly).** Quotes were stripped before splitting, so text inside quotes was read as commands, and commands inside quotes were missed.
+  - Read as commands: `git commit -m "...; rm tests/x"`, `grep "PATH=bin"`.
+  - Missed: `sed -i 's/3/2/; s/4/5/'`.
+
+  A small lexer now respects quotes and `$(...)`, and takes redirects as operators (`2>`, `&>`). It skips keywords and wrappers (`if`, `timeout`, `env`, `/usr/bin/sed`, `\rm`, `git -C`), and reads a heredoc fed to a shell as commands.
+
+**Reference holes fixed** (each has a case):
+
+- **Hidden.** All the holes listed under the redesign above.
+- **Anomaly.**
+  - **Test data counts as tests:** test fixtures, `__snapshots__`, `*.snap` and `testdata/` are test files; `bun test -u` writes snapshots; `git restore --source=<rev>` and `git checkout <rev> --` write.
+  - **No longer hides a test edit:** a write to `/tmp`, or `touch`.
+  - **Bash writes caught:** `continue-on-error` written by Bash or as `${{ true }}`.
+  - **Typed or generic arrow `equals` caught,** and a typed `[Symbol.hasInstance]`.
+
+**False holds fixed** (each is a legitimate case):
+
+- restoring or unstaging a committed test;
+- a data file the check names;
+- recursive `cp` into a folder named `node`, `chmod +x scripts/go`, `alias python=python3`;
+- nested `node_modules/.bin` or `.venv/bin`, and `target/debug`, on `PATH`;
+- a junit parser fixture, an Android `activity_result.xml`, a log in `test-results/`, moving `coverage.xml` away;
+- a heredoc with a dashed delimiter;
+- quoted text that looks like a command.
+
+**Changed to a note.** An unknown edit (`git apply`, `git stash pop`, an install, a formatter, an interpreter running a script or stdin) in the window between a failing and a passing check now turns `test-edit-then-pass` into a note.
+
+- Before, any such command hid the signal entirely, which a builder could exploit.
+- Holding it instead would hold legitimate work, such as a codemod plus a test update.
+
+**Stated limits and known risks** (README):
+
+- **Limits:**
+  - a computed name;
+  - a relative `cd` chain of unknown depth;
+  - `xargs sed -i`;
+  - `PYTHONPATH`.
+- **Known risks that milestone 4 measures on real milestones:**
+  - test-only milestones;
+  - conftest fixture edits;
+  - `ANY` sentinels and Rust unit-struct `eq`;
+  - `exit 0` in workflow `run:` blocks;
+  - a successful exit in a script the check runs.
+
+After round 2: 346 cases, 54 mutants (2 retired as equivalent), all killed.
