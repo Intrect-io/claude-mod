@@ -3585,3 +3585,95 @@ describe('drill (integration)', () => {
     expect((await $.tool.call({ tool: 'Write', file_path: '/ws/notes.txt', content: 'x' } as never)).deny).toBeUndefined()
   })
 })
+
+describe('a start no end follows (1.22.1)', () => {
+  const REPAIR = 'The cause of the failed deploy is found and fixed :: check: true'
+  const BR3 = 'goal/03-the-cause-of-the-failed-deploy'
+  const BR4 = 'goal/04-the-cause-of-the-failed-deploy'
+  const line = (e: Record<string, unknown>) => `${JSON.stringify({ ts: '2026-11-29T07:16:36Z', ...e })}\n`
+  type Rec = { started: number; finished: number; lost?: string[]; phase: string; logOffset: number; logLast?: string }
+  const rec = (w: W) => w.store.get('auto:/repo') as Rec
+  // The record and the loop as WAVE's were (2026-11-29): the log read to its end, nothing open.
+  function seed(w: W, log: string, fields: Record<string, unknown>) {
+    w.files.set(LOG, log)
+    const lines = log.split('\n').filter(l => l !== '')
+    w.store.set('auto:/repo', { ...(w.store.get('auto:/repo') as object), phase: 'run', logOffset: lines.length, logLast: lines.at(-1), logHeld: 0, ...fields })
+    w.store.set('loop:/repo', { repoRoot: '/repo', seq: 4, retries: 0, wakes: 0 })
+  }
+  const finalRan = (w: W) => w.runs.some(r => r.includes('worktree add --detach /repo/worktrees/auto-final origin/main'))
+
+  test('two starts, one end, both lines closed: the next tick counts the lost start finished and runs the final check', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    // Two processes started at once: one could not make its worktree and closed line 1, the
+    // other started line 2 over the open milestone of the first, and only that one ended.
+    w.files.set(GOALS, '- [!] add() returns a+b :: check: python3 -m unittest -q test_add <!-- blocked: could not create worktree: fatal: cannot lock ref -->\n- [!] sub() returns a-b :: check: python3 -m unittest -q test_sub <!-- deferred -->\n')
+    const log = line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 }) + line({ event: 'start', goal: 'sub() returns a-b', worktree: WT2, branch: BR2 }) + line({ event: 'deferred', goal: 'sub() returns a-b', branch: BR2, reason: 'x' })
+    seed(w, log, { started: 2, finished: 1, held: 1, worktrees: { [BR1]: WT1, [BR2]: WT2 }, ships: [] })
+    expect(finalRan(w)).toBe(false)
+    await w.clock.advance(TICK)
+    expect(finalRan(w)).toBe(true)
+    expect(w.files.get(LOG)).toContain('"event":"lost-start"')
+    expect(w.notifies.some(n => n.includes(`${BR1} started but never ended`))).toBe(true)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
+    expect(rec(w).lost).toEqual([BR1])
+    expect(rec(w).finished).toBe(2)
+  })
+
+  test('the same branch logged as started twice is counted once, so the run goes on to the next line', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    // A second process of the session logged the same start again.
+    w.files.set(LOG, `${w.files.get(LOG) ?? ''}${line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 })}`)
+    await w.clock.advance(TICK)
+    expect(rec(w).started).toBe(1)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    expect(rec(w).finished).toBe(1)
+    expect(w.adds.at(-1)).toBe(`git -C /repo worktree add ${WT2} -b ${BR2} origin/main`)
+  })
+
+  test('WAVE 2026-11-29: a repair started twice, one held PR, a deploy due: the next tick runs the final check and deploys', async ($, on) => {
+    const w = world(on)
+    w.dirs = new Set()
+    await planned($, w, PLAN_DEPLOY)
+    // Two lines with the same text (the repair appended twice), both closed.
+    w.files.set(GOALS, `- [x] add() returns a+b :: check: python3 -m unittest -q test_add\n- [x] sub() returns a-b :: check: python3 -m unittest -q test_sub\n- [!] ${REPAIR} <!-- blocked: could not create worktree -->\n- [!] ${REPAIR} <!-- deferred (access) -->\n`)
+    const goal = REPAIR.split(' :: ')[0]
+    const log = line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 }) + line({ event: 'met', goal: 'add() returns a+b', branch: BR1 })
+      + line({ event: 'start', goal: 'sub() returns a-b', worktree: WT2, branch: BR2 }) + line({ event: 'met', goal: 'sub() returns a-b', branch: BR2 })
+      + line({ event: 'error', goal, reason: 'fatal: cannot lock ref' })
+      + line({ event: 'start', goal, worktree: '/repo/worktrees/goal-03', branch: BR3 }) + line({ event: 'start', goal, worktree: '/repo/worktrees/goal-04', branch: BR4 })
+      + line({ event: 'deferred', goal, branch: BR4, reason: 'the same driver race' })
+      + line({ event: 'ultracode', run: 1 })
+    const ships = [
+      { goal: 'add() returns a+b', headRef: BR1, branch: BR1, state: 'held', pr: 252, red: 1, since: 0, note: 'its fix goal was blocked' },
+      { goal: 'sub() returns a-b', headRef: BR2, branch: BR2, state: 'merged', pr: 253, red: 0, since: 0 },
+    ]
+    seed(w, log, { started: 4, finished: 3, held: 2, merges: 1, worktrees: { [BR1]: WT1, [BR2]: WT2, [BR3]: '/repo/worktrees/goal-03', [BR4]: '/repo/worktrees/goal-04' }, ships, deployDue: true, deployFails: 1 })
+    await w.clock.advance(TICK)
+    expect(finalRan(w)).toBe(true)
+    expect(deployRuns(w)).toEqual(['bash -lc bash scripts/deploy.sh', 'bash -lc curl -fsS http://localhost:8080/health'])
+    expect(rec(w).lost).toEqual([BR3])
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s) and what was merged is deployed')
+  })
+
+  test('an end in the log not read yet is no lost start, and an end that turns up for a lost one is not counted again', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    w.files.set(GOALS, '- [x] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n')
+    const read = line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 })
+    // The met was logged after the tick read the log: the cursor is before it.
+    seed(w, read, { started: 1, finished: 0, worktrees: { [BR1]: WT1 }, ships: [] })
+    w.files.set(LOG, `${read}${line({ event: 'met', goal: 'add() returns a+b', branch: BR1 })}`)
+    await w.clock.advance(TICK)
+    expect(w.files.get(LOG)).not.toContain('"event":"lost-start"')
+    expect(rec(w).finished).toBe(1)
+    expect(rec(w).lost).toBeUndefined()
+    // A lost start whose end shows up later (a torn read): counted finished once only.
+    seed(w, line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 }), { started: 1, finished: 1, lost: [BR1], worktrees: { [BR1]: WT1 }, ships: [] })
+    w.files.set(LOG, `${w.files.get(LOG)}${line({ event: 'blocked', goal: 'add() returns a+b', branch: BR1, reason: 'late' })}`)
+    await w.clock.advance(TICK)
+    expect(rec(w).finished).toBe(1)
+  })
+})

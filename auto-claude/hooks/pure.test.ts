@@ -20,7 +20,7 @@ import { issueCandidates } from './agent'
 import { age, liveLabel } from './live'
 import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
-import { awaitingHuman, nextStacked, capReached, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, unfinished, MAX_AHEAD, wakeDue } from './ship'
+import { awaitingHuman, nextStacked, capReached, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, unfinished, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -1158,5 +1158,25 @@ describe('drill', () => {
     expect(guardRefusal({ tool: 'Edit', file_path: '/tmp/ws/notes.txt' }, view, false)).toContain('worktree')
     expect(guardRefusal({ tool: 'Edit', file_path: '/tmp/ws/worktrees/g1/a.py' }, view, false)).toBeUndefined()
     expect(guardRefusal({ tool: 'Edit', file_path: '/tmp/ws/notes.txt' }, null, false)).toBeUndefined()
+  })
+})
+
+describe('lostStarts (1.22.1)', () => {
+  const j = (e: Record<string, unknown>) => JSON.stringify(e)
+  const A = 'goal/177-the-cause', B = 'goal/178-the-cause'
+  const log = [j({ event: 'start', goal: 'g', branch: A }), j({ event: 'start', goal: 'g', branch: B }), j({ event: 'deferred', goal: 'g', branch: B })].join('\n')
+  test('lostStarts: a start with no end anywhere in the log, its line closed, is lost', () => {
+    expect(lostStarts(log, [A, B], undefined, new Set())).toEqual([A])
+  })
+  test('lostStarts: a pending line, the milestone being built or one counted already is not', () => {
+    expect(lostStarts(log, [A, B], undefined, new Set(['g']))).toEqual([])
+    expect(lostStarts(log, [A, B], A, new Set())).toEqual([])
+    expect(lostStarts(log, [A, B], undefined, new Set(), [A])).toEqual([])
+  })
+  test('lostStarts: an end of any kind, read or not, ends it; a start trimmed out of the log is not judged', () => {
+    for (const event of ['met', 'blocked', 'waiting']) expect(lostStarts(`${log}\n${j({ event, goal: 'g', branch: A })}`, [A, B], undefined, new Set())).toEqual([])
+    expect(lostStarts(log, ['goal/170-trimmed', B], undefined, new Set())).toEqual([])
+    // A torn line in the middle is skipped, not taken for an end.
+    expect(lostStarts(`${log}\n{"event":"met","goal":"g","bra`, [A, B], undefined, new Set())).toEqual([A])
   })
 })

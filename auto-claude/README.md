@@ -262,6 +262,19 @@ The cause was two Claude Code processes on one session: one started on 11-24, an
 - **When a claim or lock cannot be made** (no `.git` directory, a permission), the run goes on as before 1.20.4 and says so once.
 - **Every process needs 1.20.4 for this.** A process still on 1.20.3 ignores the beat and the locks. Reload every session of the repository (`/reload-plugins`), or close the extra process.
 
+## A start no end follows (1.22.1)
+
+The WAVE run of 2026-11-29 sat `idle-quiet` for hours after the two processes above were gone, with `started: 5` and `finished: 4` on its record. While two processes still drove it, both started the repair milestone at once. One could not lock the branch it chose (`fatal: cannot lock ref`), closed line 4 as blocked and started line 5 as `goal/178`. Meanwhile the other had made `goal/177` and logged its `start`. Then the loop's open milestone was overwritten with goal/178. Only goal/178 was ever judged and ended (deferred), so goal/177 had a `start` and no end. `nextOrFinish` runs the final check, and `startWanted` starts a line, only when every start has ended (`started <= finished`). Neither ever ran again, and the deploy due with the final check never ran either.
+
+- **A lost start is counted finished.** On a tick in which nothing is being built and the counts disagree, the driver re-reads the whole log. A branch this run started (the record's `worktrees`) is lost when:
+  - its `start` is still in the log;
+  - no end event for its branch (`met`, `blocked`, `deferred`, `waiting`) is anywhere in the log, read or not;
+  - no pending queue line has its text.
+  Each lost branch is counted finished once and kept in the record's `lost`. The driver logs a `lost-start` event and tells the person. The final check, or the next line, then goes ahead on the same tick. A record already in this state settles on its first tick after `/reload-plugins`.
+- **Why reading the loop first is safe.** The loop logs a milestone's end before it clears the open milestone, and the driver reads the open milestone before the log. So an end that happened is in the log the driver reads. An end not yet read by the cursor is left to the next tick, where it is counted as usual. The driver does not settle anything on a tick where the log read short (a rewrite in progress).
+- **Each start and each end counts once.** A `start` for a branch the record already has is not counted again (two processes, one session). An end that turns up later for a branch already counted lost is acted on, but not counted.
+- **Every process needs 1.20.4 or later.** A process still on 1.20.3 ignores the beat and the locks. Once a lost start is settled, it would run the same final check and deploy as the driving process, at the same time. Close the extra process, or reload it, before the driving one is reloaded.
+
 ## Linear
 
 A run keeps the repository's Linear project in step, through the session's own `linear-server` MCP connection (no API key is read). Only a repository mapped to a project syncs: `repo_mapping.<folder name>.projectId` or `projectName` in `~/.claude/linear.json`. A team alone is shared by many repositories, so it is not enough. An unmapped repository syncs nothing, and `status` says `linear: off`.

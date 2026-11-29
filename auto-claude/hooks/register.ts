@@ -13,7 +13,7 @@ import { claimDir, ensureLines, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, 
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground } from './loop'
-import { awaitingHuman, nextStacked, capReached, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
+import { awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
@@ -1773,7 +1773,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
     // is written at once, so a later throw in this tick cannot replay the replies it applied.
     const synced = await agentSync($, r, await $.clock.now())
     if (synced.agent !== r.agent || synced.bridge !== r.bridge) await writeRecord($, synced)
-    r = await shipSteps($, await readEvents($, synced))
+    r = await shipSteps($, await settleLost($, await readEvents($, synced)))
     if (tickLost || !r.on || (await superseded($, r))) return
     if ((r.holdStreak ?? 0) >= MAX_HOLD_STREAK) {
       const last = [...r.ships].reverse().find(s => s.state === 'held')
@@ -1824,7 +1824,11 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
   if (read.held === true && (r.logHeld ?? 0) >= 1) read = readLog(logText, 0)
   r = { ...r, logOffset: read.offset, logLast: read.last, logHeld: read.held === true ? (r.logHeld ?? 0) + 1 : 0 }
   for (const e of read.entries) {
+    // An end for a branch already counted lost (settleLost) is acted on, but not counted again.
+    const ends = e.branch !== undefined && (r.lost ?? []).includes(e.branch) ? 0 : 1
     if (e.event === 'start' && e.branch !== undefined) {
+      // The same branch logged as started twice (two processes, one session): counted once.
+      if (Object.hasOwn(r.worktrees, e.branch)) continue
       r = { ...r, started: r.started + 1, worktrees: { ...r.worktrees, [e.branch]: e.worktree ?? '' } }
       // A line that waited has started: its wait is over.
       if (e.goal !== undefined && r.waits?.[e.goal] !== undefined) {
@@ -1841,7 +1845,7 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
       if (r.linear !== undefined && r.buildOnly !== true && ids.length > 0) r = { ...r, linear: await onStart($, r.linear, ids) }
       if (e.goal !== undefined && r.buildOnly !== true) r = await agentMoment($, r, { kind: 'start', goal: e.goal })
     } else if (e.event === 'met' && e.goal !== undefined && e.branch !== undefined) {
-      r = { ...r, finished: r.finished + 1 }
+      r = { ...r, finished: r.finished + ends }
       await logTokens($, r, e.goal)
       // Stopped in its Linear session while it was built: not shipped.
       if (r.buildOnly !== true && stoppedGoal(r, e.goal)) {
@@ -1849,7 +1853,7 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
         await tell($, r, `met but not shipped: ${e.goal.slice(0, 80)} was stopped in its Linear session`)
       } else if (r.buildOnly !== true) r = await metToShip($, r, e.goal, e.branch)
     } else if (e.event === 'blocked' || e.event === 'deferred') {
-      r = { ...r, held: r.held + 1, finished: r.finished + 1 }
+      r = { ...r, held: r.held + 1, finished: r.finished + ends }
       await logTokens($, r, e.goal)
       // A repair that could not be built: the stacked milestones go on, and their deploys count toward the stop.
       if (e.goal !== undefined && e.goal === r.repair) r = { ...r, repair: undefined }
@@ -1861,7 +1865,7 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
       if (e.goal !== undefined && r.buildOnly !== true) r = await agentMoment($, r, { kind: e.event === 'deferred' ? 'deferred' : 'held', goal: e.goal, ...(e.reason !== undefined ? { reason: e.reason } : {}) })
     } else if (e.event === 'waiting') {
       // Back in the queue, waiting on its command: finished as a build, not held.
-      r = { ...r, finished: r.finished + 1 }
+      r = { ...r, finished: r.finished + ends }
       const sha = e.branch === undefined ? undefined : r.onto?.[e.branch]
       if (e.goal !== undefined && e.branch !== undefined && sha !== undefined) {
         const { [e.branch]: _left, ...rest } = r.onto ?? {}
@@ -1872,6 +1876,34 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
       r = { ...r, queueEmpty: true }
     }
   }
+  return r
+}
+
+// Starts no end will follow are counted finished (1.22.1; ship.ts lostStarts),
+// so a run that two processes once drove at the same time does not sit idle
+// for good with `started` above `finished`: nextOrFinish would never run its
+// final check, nor startWanted start another line. Run on every tick while the
+// counts disagree and nothing is being built, so a record already in that
+// state settles on the first tick after a reload.
+async function settleLost($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
+  if (r.phase !== 'run' || r.started <= r.finished || (r.logHeld ?? 0) > 0) return r
+  // The loop record before the log: a milestone's end is logged before its
+  // `current` is cleared, so with none open now, every end there is in the log.
+  if ((await readLoop($, r.root))?.current !== undefined) return r
+  const logText = (await readText($, FILES(r.root).log)) ?? ''
+  // A read in the middle of the loop's whole-file rewrite: the next tick looks again.
+  if (r.logLast !== undefined && !logText.includes(r.logLast)) return r
+  const pending = new Set(parseQueue((await readText($, FILES(r.root).queue)) ?? '').filter(i => i.mark === ' ').map(i => i.condition))
+  // Read again: a milestone started meanwhile is being built, not lost.
+  const current = (await readLoop($, r.root))?.current
+  if (current !== undefined) return r
+  const found = lostStarts(logText, Object.keys(r.worktrees), undefined, pending, r.lost ?? [])
+  if (found.length === 0) return r
+  const counted = Math.min(found.length, r.started - r.finished)
+  r = { ...r, finished: r.finished + counted, lost: [...(r.lost ?? []), ...found] }
+  await appendLog($, r.root, { event: 'lost-start', run: r.startedAt, branches: found })
+  await tell($, r, `${found.join(', ')} started but never ended (two processes started milestones at once), and ${found.length === 1 ? 'its line is' : 'their lines are'} closed: counted as finished, so the run goes on`)
+  await writeRecord($, r)
   return r
 }
 

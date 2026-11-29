@@ -108,6 +108,11 @@ export type AutoRecord = {
   started: number
   // Goals the loop has finished (met, blocked or deferred): equal to started when it is idle.
   finished: number
+  // Branches whose `start` no end will ever follow (1.22.1): two processes started
+  // milestones at once and one overwrote the other's open milestone, so its line was
+  // closed with no met, blocked, deferred or waiting event. Each was counted finished
+  // once (ship.ts lostStarts); an end event that turns up for one later is not counted again.
+  lost?: string[]
   // /auto-claude start --queue: build the queue's lines into branches; nothing is pushed, merged or deployed.
   buildOnly?: boolean
   // Last tick of the owning session: a run whose owner went quiet is shown as
