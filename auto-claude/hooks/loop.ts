@@ -13,7 +13,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Goal, LoopCurrent, LoopRecord, LoopView } from '../types'
 import { clip, evaluate } from './evaluator'
 import type { StopFields } from './evaluator'
-import { checkBash, checkPath, stripProse, uncommitted, WAIT_MAX_S, waitsLong } from './guard'
+import { checkBash, checkPath, recordBashRefusal, recordWriteRefusal, storeRefusal, stripProse, uncommitted, WAIT_MAX_S, waitsLong } from './guard'
 import { HOST_LOAD_HINT, hostLoadWait, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, waitingItems } from './queue'
 import type { QueueItem } from './queue'
@@ -493,7 +493,12 @@ export async function deferCall($: EngineInterface, reasonRaw: unknown, category
 const WAIT_TOOLS: ReadonlySet<string> = new Set(['CronCreate', 'ScheduleWakeup', 'Monitor'])
 const WAIT_REFUSAL = `auto-claude run: do not wait or schedule a wake-up inside a turn. auto-claude watches CI, merges and deploys by itself. To wait on a training run, a cache build or another job, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done, then end the turn: the driver polls it and prompts this session again. Otherwise keep working on the milestone, or end the turn if it is done (sleeps under ${WAIT_MAX_S} s are fine).`
 
-export function guardRefusal(e: Record<string, unknown>, view: LoopView | null, runOn: boolean): string | undefined {
+// What the record guard needs besides the view (1.23.0): the run's repository
+// (also while planning, when there is no view), where the shell stands, and
+// whether the disk ignores case.
+export type RecordGuard = { root?: string; shellCwd?: string; caseInsensitive?: boolean }
+
+export function guardRefusal(e: Record<string, unknown>, view: LoopView | null, runOn: boolean, records: RecordGuard = {}): string | undefined {
   const tool = String(e.tool)
   const agent = e.agentId !== undefined
   if (agent && (runOn || view !== null)) {
@@ -512,6 +517,22 @@ export function guardRefusal(e: Record<string, unknown>, view: LoopView | null, 
     // Typed into the session's own terminal (tmux send-keys), the command would
     // reach the plugin as the person's own (composer origin) and pass its check.
     if (tool === 'Bash' && typeof e.command === 'string' && /auto-claude\s+approve\b/.test(e.command)) return 'auto-claude run: /auto-claude approve is the person\'s word alone; tell them the PR waits for it, and never send it yourself.'
+    // The driver's records and the plugin's own state (1.23.0).
+    const store = storeRefusal(tool, e)
+    if (store !== undefined) return store
+    const root = view?.repoRoot ?? records.root
+    if (root !== undefined) {
+      const rctx = { repoRoot: root, base: view?.worktree ?? root, building: view !== null, caseInsensitive: records.caseInsensitive }
+      const path = typeof e.file_path === 'string' ? e.file_path : typeof e.notebook_path === 'string' ? e.notebook_path : undefined
+      if ((tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit') && path !== undefined) {
+        const why = recordWriteRefusal([path], rctx)
+        if (why !== undefined) return why
+      }
+      if (tool === 'Bash' && typeof e.command === 'string') {
+        const why = recordBashRefusal(e.command, { ...rctx, base: records.shellCwd ?? rctx.base })
+        if (why !== undefined) return why
+      }
+    }
   }
   if (view === null) return undefined
   if (tool === 'Bash' && typeof e.command === 'string') return checkBash(e.command, view)
@@ -598,9 +619,46 @@ export function serial(): <T>(job: () => Promise<T>) => Promise<T> {
 
 const logQueue = serial()
 
+// The log's nonce (1.23.0): a random value held in the plugin store only, stamped
+// with a sequence number on every line the plugin appends. The driver acts on a
+// met, deferred or blocked line only when it carries the nonce, so a line the
+// builder appended by hand is ignored. A new run gets a new nonce.
+export type LogSeal = { nonce: string; seq: number }
+const SEAL = (root: string) => `lognonce:${root}`
+
+function newNonce(): string {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+// The current nonce, made on first use.
+export async function logNonce($: EngineInterface, root: string): Promise<string> {
+  const seal = (await $.store.get(SEAL(root)).catch(() => undefined)) as LogSeal | undefined
+  if (seal !== undefined && typeof seal.nonce === 'string' && seal.nonce !== '') return seal.nonce
+  const made = { nonce: newNonce(), seq: 0 }
+  await $.store.set(SEAL(root), made)
+  return made.nonce
+}
+
+// A fresh nonce for a new run: lines of an earlier run carry the old one.
+export async function resetLogNonce($: EngineInterface, root: string): Promise<void> {
+  await $.store.set(SEAL(root), { nonce: newNonce(), seq: 0 })
+}
+
+async function nextSeal($: EngineInterface, root: string): Promise<LogSeal> {
+  const nonce = await logNonce($, root)
+  const seal = (await $.store.get(SEAL(root)).catch(() => undefined)) as LogSeal | undefined
+  const seq = (seal?.nonce === nonce ? seal.seq : 0) + 1
+  await $.store.set(SEAL(root), { nonce, seq })
+  return { nonce, seq }
+}
+
 export function appendLog($: EngineInterface, root: string, entry: Record<string, unknown>): Promise<void> {
-  const line = JSON.stringify({ ts: isoNow(), ...entry })
+  const ts = isoNow()
   return logQueue(async () => {
+    const seal = await nextSeal($, root).catch(() => undefined)
+    const line = JSON.stringify({ ts, ...entry, ...(seal !== undefined ? { nonce: seal.nonce, seq: seal.seq } : {}) })
     try {
       const text = (await readText($, logPath(root))) ?? ''
       const lines = text.split('\n').filter(l => l !== '')

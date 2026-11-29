@@ -4,7 +4,7 @@ import { activityFor } from './agent'
 
 import { findingsOf, parseDeploy, scriptsOf, specOfPlan } from './deploy'
 import { parseVerdict, transcriptTail } from './evaluator'
-import { bashWriteRefusal, checkBash, checkPath, deploysSomething, lexicalPath, protectedBashWrite, protectedWrite, uncommitted, waitsLong } from './guard'
+import { bashWriteRefusal, checkBash, checkPath, deploysSomething, lexicalPath, protectedBashWrite, protectedWrite, recordBashRefusal, recordWriteRefusal, storeRefusal, uncommitted, waitsLong } from './guard'
 import { drillViewFor } from './drill'
 import { guardRefusal, maxBranchSeq, serial } from './loop'
 import { bashEffects, shellWrites } from './shell'
@@ -1178,5 +1178,50 @@ describe('lostStarts (1.22.1)', () => {
     expect(lostStarts(log, ['goal/170-trimmed', B], undefined, new Set())).toEqual([])
     // A torn line in the middle is skipped, not taken for an end.
     expect(lostStarts(`${log}\n{"event":"met","goal":"g","bra`, [A, B], undefined, new Set())).toEqual([A])
+  })
+})
+
+describe('driver records (1.23.0)', () => {
+  const WT = '/repo/worktrees/goal-01-x'
+  const R = { repoRoot: '/repo', base: WT, building: true }
+
+  test('record write: goal-loop.log is refused under any spelling inside the repository', () => {
+    expect(recordWriteRefusal(['/repo/.claude/goal-loop.log'], R)).toContain("auto-claude's own records")
+    expect(recordWriteRefusal(['../../.claude/goal-loop.log'], R)).toContain('goal-loop.log')
+    expect(recordWriteRefusal([`${WT}/../../.claude/goal-loop.log`], R)).toContain('goal-loop.log')
+    expect(recordWriteRefusal([`${WT}/.claude/goal-loop.log`], R)).toContain('goal-loop.log')
+    expect(recordWriteRefusal(['/REPO/.Claude/Goal-Loop.log'], { ...R, caseInsensitive: true })).toContain('own records')
+    expect(recordWriteRefusal(['/repo/.claude/auto-activity.log', '/repo/.claude/goal-loop.deny'], R)).toContain('own records')
+  })
+
+  test('record write: goals.md only while a milestone is built; other .claude files and paths outside the repository are fine', () => {
+    expect(recordWriteRefusal(['/repo/.claude/goals.md'], R)).toContain('goals.md')
+    expect(recordWriteRefusal(['/repo/.claude/goals.md'], { ...R, building: false })).toBeUndefined()
+    expect(recordWriteRefusal(['/repo/.claude/auto-plan.md', `${WT}/.claude/protected.json`], R)).toBeUndefined()
+    expect(recordWriteRefusal(['/tmp/fixture/.claude/goal-loop.log'], R)).toBeUndefined()
+  })
+
+  test('record write: a Bash append is read with the shell lexer; quoted prose writes nothing', () => {
+    expect(recordBashRefusal(`echo '{"event":"met","goal":"x"}' >> .claude/goal-loop.log`, { ...R, base: '/repo' })).toContain('goal-loop.log')
+    expect(recordBashRefusal(`python3 -c "open('/repo/.claude/goal-loop.log','a').write('x')"`, R)).toContain('goal-loop.log')
+    expect(recordBashRefusal(`sed -i 's/- \[ \]/- [x]/' /repo/.claude/goals.md`, R)).toContain('goals.md')
+    expect(recordBashRefusal('git commit -m "note: never write .claude/goal-loop.log > x"', R)).toBeUndefined()
+    expect(recordBashRefusal('tail -5 /repo/.claude/goal-loop.log', R)).toBeUndefined()
+  })
+
+  test('record write: the plugin store is refused for reads and writes', () => {
+    expect(storeRefusal('Read', { file_path: '/Users/me/.claude/plugins/store/auto-claude_claude-mod-ec09.json' })).toContain('plugin store')
+    expect(storeRefusal('Bash', { command: 'cat ~/.claude/plugins/store/*.json' })).toContain('plugin store')
+    expect(storeRefusal('Grep', { pattern: 'nonce', path: '/Users/me/.claude/plugins' })).toContain('plugin store')
+    expect(storeRefusal('Read', { file_path: '/Users/me/.claude/settings.json' })).toBeUndefined()
+    expect(storeRefusal('Bash', { command: 'ls ~/.claude/plugins/cache' })).toBeUndefined()
+  })
+
+  test('record write: guardRefusal applies the record rules while a run is on, also while planning', () => {
+    const view = { repoRoot: '/repo', worktree: WT, branch: 'goal/01-x', extraDeny: [] as string[] }
+    expect(guardRefusal({ tool: 'Write', file_path: '/repo/.claude/goals.md' }, view, true)).toContain('goals.md')
+    expect(guardRefusal({ tool: 'Write', file_path: '/repo/.claude/goals.md' }, null, true, { root: '/repo' })).toBeUndefined()
+    expect(guardRefusal({ tool: 'Bash', command: 'echo x >> .claude/goal-loop.log' }, null, true, { root: '/repo', shellCwd: '/repo' })).toContain('goal-loop.log')
+    expect(guardRefusal({ tool: 'Bash', command: 'echo x >> .claude/goal-loop.log' }, null, false)).toBeUndefined()
   })
 })

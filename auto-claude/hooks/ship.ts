@@ -6,7 +6,7 @@ import type { AutoRecord, ShipItem, ShipState } from '../types'
 // nothing new, ever. The cursor is the last line read (each carries a ts),
 // looked for backwards from where it was; `offset` alone is the fallback for
 // a record from before `last`.
-export type LogEntry = { event: string; goal?: string; branch?: string; worktree?: string; reason?: string }
+export type LogEntry = { event: string; goal?: string; branch?: string; worktree?: string; reason?: string; nonce?: string; seq?: number }
 
 // The loop events that end a started milestone: the line is closed (met,
 // blocked, deferred) or back in the queue waiting on its command.

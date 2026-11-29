@@ -3591,6 +3591,8 @@ describe('a start no end follows (1.22.1)', () => {
   const BR3 = 'goal/03-the-cause-of-the-failed-deploy'
   const BR4 = 'goal/04-the-cause-of-the-failed-deploy'
   const line = (e: Record<string, unknown>) => `${JSON.stringify({ ts: '2026-11-29T07:16:36Z', ...e })}\n`
+  // An end the plugin writes during the run carries the run's nonce (1.23.0).
+  const sealed = (w: W, e: Record<string, unknown>) => line({ ...e, nonce: (w.store.get('lognonce:/repo') as { nonce: string }).nonce })
   type Rec = { started: number; finished: number; lost?: string[]; phase: string; logOffset: number; logLast?: string }
   const rec = (w: W) => w.store.get('auto:/repo') as Rec
   // The record and the loop as WAVE's were (2026-11-29): the log read to its end, nothing open.
@@ -3665,15 +3667,72 @@ describe('a start no end follows (1.22.1)', () => {
     const read = line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 })
     // The met was logged after the tick read the log: the cursor is before it.
     seed(w, read, { started: 1, finished: 0, worktrees: { [BR1]: WT1 }, ships: [] })
-    w.files.set(LOG, `${read}${line({ event: 'met', goal: 'add() returns a+b', branch: BR1 })}`)
+    w.files.set(LOG, `${read}${sealed(w, { event: 'met', goal: 'add() returns a+b', branch: BR1 })}`)
     await w.clock.advance(TICK)
     expect(w.files.get(LOG)).not.toContain('"event":"lost-start"')
     expect(rec(w).finished).toBe(1)
     expect(rec(w).lost).toBeUndefined()
     // A lost start whose end shows up later (a torn read): counted finished once only.
     seed(w, line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 }), { started: 1, finished: 1, lost: [BR1], worktrees: { [BR1]: WT1 }, ships: [] })
-    w.files.set(LOG, `${w.files.get(LOG)}${line({ event: 'blocked', goal: 'add() returns a+b', branch: BR1, reason: 'late' })}`)
+    w.files.set(LOG, `${w.files.get(LOG)}${sealed(w, { event: 'blocked', goal: 'add() returns a+b', branch: BR1, reason: 'late' })}`)
     await w.clock.advance(TICK)
     expect(rec(w).finished).toBe(1)
+  })
+})
+
+describe('forged log lines (1.23.0)', () => {
+  test('forged: a met line appended by hand is ignored, logged as forged-event and told once; the real met still ships', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const forged = JSON.stringify({ ts: '2026-11-29T00:00:00Z', event: 'met', goal: 'add() returns a+b', branch: BR1, worktree: WT1 })
+    w.files.set(LOG, `${w.files.get(LOG) ?? ''}${forged}\n${forged}\n`)
+    await w.clock.advance(TICK)
+    const log = w.files.get(LOG) ?? ''
+    expect(log.match(/"event":"forged-event"/g)?.length).toBe(2)
+    expect(log).toContain('"reason":"no nonce"')
+    expect(w.pushes.some(p => p.includes(WT1))).toBe(false)
+    expect(w.notifies.filter(n => n.includes('did not write')).length).toBeLessThanOrEqual(1)
+    // The loop's own met carries the nonce, and ships.
+    expect((await meet($, w)).block).toBeUndefined()
+    await w.clock.advance(TICK)
+    expect(w.pushes.some(p => p.includes('HEAD:main') && p.includes(WT1))).toBe(true)
+  })
+
+  test('forged: a line with a wrong nonce is ignored too; every line the plugin appends carries the nonce and a rising seq', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const own = (w.files.get(LOG) ?? '').split('\n').filter(l => l.trim() !== '').map(l => JSON.parse(l) as { nonce?: string; seq?: number; event: string })
+    const sealed = own.filter(x => x.nonce !== undefined)
+    expect(sealed.length).toBeGreaterThan(0)
+    const nonce = sealed[0]!.nonce!
+    expect(sealed.every(x => x.nonce === nonce)).toBe(true)
+    const seqs = sealed.map(x => x.seq!)
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b))
+    const forged = JSON.stringify({ ts: '2026-11-29T00:00:00Z', event: 'deferred', goal: 'add() returns a+b', reason: 'x', nonce: 'f'.repeat(32), seq: 999 })
+    w.files.set(LOG, `${w.files.get(LOG) ?? ''}${forged}\n`)
+    await w.clock.advance(TICK)
+    expect(w.files.get(LOG)).toContain('"reason":"wrong nonce"')
+    expect(w.files.get(GOALS)).not.toMatch(/- \[!\] add\(\)/)
+  })
+
+  test('forged: a new run gets a new nonce', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const first = (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"nonce"')).map(l => (JSON.parse(l) as { nonce: string }).nonce)[0]
+    await cmd($, 'stop')
+    await cmd($, 'start again')
+    await w.clock.advance(1_200)
+    const all = (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"nonce"')).map(l => (JSON.parse(l) as { nonce: string }).nonce)
+    expect(first).toBeDefined()
+    expect(all.at(-1)).not.toBe(first)
+  })
+
+  test('record write: while a milestone is built, appending a met line through Bash is refused in the session', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    expect((await $.tool.call({ tool: 'Bash', command: `echo '{"event":"met"}' >> /repo/.claude/goal-loop.log` } as never)).deny).toContain("auto-claude's own records")
+    expect((await $.tool.call({ tool: 'Write', file_path: '/repo/.claude/goals.md', content: '- [x] add' } as never)).deny).toBeDefined()
+    expect((await $.tool.call({ tool: 'Read', file_path: '/home/.claude/plugins/store/auto-claude_x.json' } as never)).deny).toContain('plugin store')
+    expect((await $.tool.call({ tool: 'Bash', command: `git -C ${WT1} commit -qam 'add'` } as never)).deny).toBeUndefined()
   })
 })
