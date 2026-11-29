@@ -1,6 +1,6 @@
 import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
-import type { AutoRecord, ShipItem, WaitState } from '../types'
+import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import { segment } from './segment'
 import { liveLabel } from './live'
@@ -17,6 +17,8 @@ import { awaitingHuman, nextStacked, capReached, causeOf, ciAction, diagnose, st
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
+import { drillViewFor } from './drill'
+import { bashWriteRefusal, checkPath, protectedWrite } from './guard'
 import { activityDue, activityOf, statsDays, statsText, summarizeStats } from './stats'
 import type { Activity } from './stats'
 import { addStep, emptyLedger, isEmpty, takeGoal, type StepUsage, type TokenBucket, type TokenLedger } from './tokens'
@@ -2253,6 +2255,84 @@ async function recoverLoop($: EngineInterface, r: AutoRecord): Promise<void> {
 // Set at session start: a tick from a timer (a goal just finished, a build-only start).
 let tickNow: (() => Promise<void>) | undefined
 
+// The drill view: the milestone guards for the folder AUTO_CLAUDE_DRILL names,
+// with AUTO_CLAUDE_DRILL_LINE standing for the milestone's line.
+async function drillView($: EngineInterface): Promise<(LoopView & { line: string }) | null> {
+  const value = await $.env.get('AUTO_CLAUDE_DRILL').catch(() => undefined)
+  if (value === undefined || value === null || value.trim() === '') return null
+  const line = (await $.env.get('AUTO_CLAUDE_DRILL_LINE').catch(() => undefined)) ?? ''
+  return drillViewFor(value, await $.session.cwd(), line)
+}
+
+// Write-time guards that need the file system or git (1.22.0), after the pure ones passed.
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const fsCase = new Map<string, boolean>()
+// The shell's folder as CwdChanged last reported it (undefined: the session's folder).
+let shellCwd: string | undefined
+const realCache = new Map<string, string>()
+let protectedCache: { key: string; at: number; globs: string[] } | undefined
+const PROTECTED_TTL_MS = 5 * 60_000
+
+// Whether the disk under `dir` ignores case: its upper-case spelling exists too.
+async function caseInsensitiveAt($: EngineInterface, dir: string): Promise<boolean> {
+  const hit = fsCase.get(dir)
+  if (hit !== undefined) return hit
+  const up = dir.toUpperCase()
+  const ci = up !== dir && (await $.fs.exists(up).catch(() => false))
+  fsCase.set(dir, ci)
+  return ci
+}
+
+// The real path of `p`: the longest prefix that exists, with its symbolic links
+// resolved, and the rest as written.
+async function realPathOf($: EngineInterface, p: string): Promise<string> {
+  const segs = p.split('/').filter(x => x !== '')
+  for (let n = segs.length; n > 0; n--) {
+    const prefix = `/${segs.slice(0, n).join('/')}`
+    const cached = realCache.get(prefix)
+    const real = cached ?? (await $.fs.stat(prefix, { resolve: true }).then(st => st.realPath).catch(() => undefined))
+    if (real !== undefined) {
+      if (n === segs.length || prefix.split('/').length <= 3) realCache.set(prefix, real)
+      const rest = segs.slice(n).join('/')
+      return rest === '' ? real : `${real.replace(/\/+$/, '')}/${rest}`
+    }
+  }
+  return p
+}
+
+// The protected globs: the built-in ones plus .claude/protected.json as the remote
+// default branch has it (never the milestone branch's copy). A file that cannot be
+// read leaves the built-in globs and is told once.
+async function protectedGlobs($: EngineInterface, r: AutoRecord | undefined): Promise<string[]> {
+  if (r === undefined || r.remote === LOCAL) return [...BUILTIN_PROTECTED]
+  const key = `${r.root}:${refOf(r)}`
+  const now = await $.clock.now()
+  if (protectedCache !== undefined && protectedCache.key === key && now - protectedCache.at < PROTECTED_TTL_MS) return protectedCache.globs
+  const shown = await run($, ['git', '-C', r.root, 'show', `${refOf(r)}:.claude/protected.json`], r.root, 15_000)
+  const parsed = parseProtected(shown.exitCode === 0 ? shown.stdout : undefined)
+  if (parsed.error !== undefined && protectedCache?.key !== key) await tell($, r, `${parsed.error}; writes are judged against the built-in protected paths only`)
+  const globs = [...BUILTIN_PROTECTED, ...parsed.paths]
+  protectedCache = { key, at: now, globs }
+  return globs
+}
+
+async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view: LoopView, line: string, r: AutoRecord | undefined): Promise<string | undefined> {
+  const tool = String(e.tool)
+  const pathOf = typeof e.file_path === 'string' ? e.file_path : typeof e.notebook_path === 'string' ? e.notebook_path : undefined
+  if (!(EDIT_TOOLS.has(tool) && pathOf !== undefined) && !(tool === 'Bash' && typeof e.command === 'string')) return undefined
+  const ci = await caseInsensitiveAt($, view.repoRoot)
+  const pctx = { repoRoot: view.repoRoot, worktree: view.worktree, globs: await protectedGlobs($, r), line, caseInsensitive: ci }
+  if (tool === 'Bash') return bashWriteRefusal(e.command as string, pctx, shellCwd ?? (await $.session.cwd().catch(() => '')))
+  const lexical = checkPath(pathOf!, { ...view, caseInsensitive: ci })
+  if (lexical !== undefined) return lexical
+  // A symbolic link inside the worktree can lead into the main checkout.
+  const abs = pathOf!.startsWith('/') ? pathOf! : `${view.worktree}/${pathOf}`
+  const [real, realRoot, realWt] = await Promise.all([realPathOf($, abs), realPathOf($, view.repoRoot), realPathOf($, view.worktree)])
+  const viaLink = checkPath(real, { ...view, repoRoot: realRoot, worktree: realWt, caseInsensitive: ci })
+  if (viaLink !== undefined) return `${viaLink} (${pathOf} leads to ${real})`
+  return protectedWrite([abs], pctx)
+}
+
 export const register: Register = (on, options) => {
   const caps: Caps = {
     maxRounds: Number(options.maxRounds ?? 3),
@@ -2400,6 +2480,13 @@ export const register: Register = (on, options) => {
     }
   })
 
+  // Where the shell stands, for relative Bash writes (1.22.0).
+  on('classic.CwdChanged', async ($, e, next) => {
+    const to = (e as { new_cwd?: unknown }).new_cwd
+    if (typeof to === 'string' && to.startsWith('/') && (e as { agent_id?: unknown }).agent_id === undefined) shellCwd = to
+    return next(e)
+  })
+
   // The Stop of a turn that builds a milestone: the loop judges it.
   on('classic.Stop', async ($, e, next) => {
     const below = await next(e)
@@ -2490,13 +2577,22 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     // Any loop's tool call (a subagent's too) shows the session working.
     watch.lastToolAt = await $.clock.now()
-    const view = await loopView($)
+    const loopViewNow = await loopView($)
+    // A drill (AUTO_CLAUDE_DRILL) only ever adds the milestone guards: it starts,
+    // merges and deploys nothing, and writes no log, so an eval can exercise the refusals.
+    const drill = loopViewNow === null ? await drillView($) : null
+    const view = loopViewNow ?? drill
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
     const runOn = owns(r) && r!.sessionId === (await $.session.id())
     if (view === null && !runOn) return next(e)
-    const refusal = guardRefusal(e as unknown as Record<string, unknown>, view, runOn)
+    const input = e as unknown as Record<string, unknown>
+    let refusal = guardRefusal(input, view, runOn)
+    if (refusal === undefined && view !== null) {
+      const line = drill !== null ? drill.line : ((await readLoop($, view.repoRoot))?.current?.condition ?? '')
+      refusal = await writeRefusal($, input, view, line, loopViewNow !== null ? r : undefined)
+    }
     if (refusal === undefined) return next(e)
-    if (view !== null) await appendLog($, view.repoRoot, { event: 'denied', tool: e.tool, reason: refusal })
+    if (loopViewNow !== null) await appendLog($, loopViewNow.repoRoot, { event: 'denied', tool: e.tool, reason: refusal })
     return { deny: refusal }
   })
 

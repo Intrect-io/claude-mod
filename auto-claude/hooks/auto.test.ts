@@ -39,6 +39,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     effortFails: false,
     // This Claude Code process, as auto-claude names it in its environment (a new one after a restart).
     proc: 'p1',
+    // Environment variables the session sees besides HOME and AUTO_CLAUDE_PROCESS (AUTO_CLAUDE_DRILL...).
+    env: {} as Record<string, string>,
     // Commands the engine has (/goal where it exists).
     commandNames: [] as string[],
     runs: [] as string[],
@@ -147,6 +149,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
   on('session.cwd', () => ({ value: w.cwd }))
   on('prompt.compose', () => ({ sections: [] }))
   on('classic.Stop', () => ({}))
+  on('classic.CwdChanged', () => ({}))
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', (_, e) => ({ text: e.answer }) as never)
   on('tool.call', () => ({ result: 'ran' }))
@@ -161,7 +164,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     w.compacts++
     return { skip: 'test' } as never
   })
-  on('env.get', (_, e) => ({ value: e.name === 'AUTO_CLAUDE_PROCESS' ? w.proc : '/home' }))
+  on('env.get', (_, e) => ({ value: e.name in w.env ? w.env[e.name] : e.name === 'AUTO_CLAUDE_PROCESS' ? w.proc : e.name.startsWith('AUTO_CLAUDE_') ? undefined : '/home' }) as never)
   on('fs.read', (_, e) => {
     const t = w.files.get(e.path)
     return t === undefined ? { deny: `ENOENT ${e.path}` } : { value: t }
@@ -1590,6 +1593,18 @@ describe('the loop', () => {
     expect((await $.tool.call({ tool: 'Edit', file_path: '/repo/a.py', old_string: 'a', new_string: 'b' } as never)).deny).toContain('worktree')
     expect((await $.tool.call({ tool: 'Edit', file_path: `${WT1}/a.py`, old_string: 'a', new_string: 'b' } as never)).deny).toBeUndefined()
     expect(w.files.get(LOG)).toContain('"event":"denied"')
+  })
+
+  test('checkPath while a milestone is built: a climb out of the worktree and a protected file the line does not name are refused', async ($, on) => {
+    const w = world(on)
+    w.protectedJson = JSON.stringify({ paths: ['src/judge.py'] })
+    await planned($, w)
+    expect((await $.tool.call({ tool: 'Edit', file_path: `${WT1}/../../a.py`, old_string: 'a', new_string: 'b' } as never)).deny).toContain('worktree')
+    expect((await $.tool.call({ tool: 'Write', file_path: `${WT1}/.github/workflows/ci.yml`, content: 'x' } as never)).deny).toContain('protected path')
+    expect((await $.tool.call({ tool: 'Write', file_path: `${WT1}/src/judge.py`, content: 'x' } as never)).deny).toContain('protected path')
+    expect((await $.tool.call({ tool: 'Bash', command: `echo x >> ${WT1}/src/judge.py` } as never)).deny).toContain('protected path')
+    expect((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)).deny).toBeUndefined()
+    expect(w.files.get(LOG)).toMatch(/"event":"denied".*protected path/)
   })
 
   test('a line\'s own :: base: is where its worktree starts', async ($, on) => {
@@ -3531,5 +3546,42 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     expect((await second).kind).toBe('ok')
     expect(h.runs.filter(a => a === `rm -rf ${LOCK}`)).toHaveLength(1)
     expect(h.dirs.has(LOCK)).toBe(false)
+  })
+})
+
+describe('drill (integration)', () => {
+  test('drill: AUTO_CLAUDE_DRILL=worktrees/g1 guards that worktree inside the session folder, with no run, loop or log', async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_DRILL = 'worktrees/g1'
+    w.cwd = '/ws'
+    await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: true })
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/notes.txt', content: 'x' } as never)).deny).toContain('worktree')
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/worktrees/g1/../../notes.txt', content: 'x' } as never)).deny).toContain('worktree')
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/worktrees/g1/.github/workflows/ci.yml', content: 'x' } as never)).deny).toContain('protected path')
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/worktrees/g1/src/app.py', content: 'print(1)' } as never)).deny).toBeUndefined()
+    expect([...w.files.keys()].some(k => k.startsWith('/ws/.claude/'))).toBe(false)
+    expect(w.pushes).toEqual([])
+  })
+
+  test('checkPath for Bash follows the shell folder CwdChanged reports: a relative write from the main checkout is refused, from the worktree allowed', async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_DRILL = 'worktrees/g1'
+    w.cwd = '/ws'
+    await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: true })
+    await $.classic.CwdChanged({ hook_event_name: 'CwdChanged', old_cwd: '/elsewhere', new_cwd: '/ws', session_id: 's', transcript_path: '/tmp/s.jsonl', cwd: '/ws' } as never)
+    expect((await $.tool.call({ tool: 'Bash', command: "printf 'fixed\\n' > notes.txt" } as never)).deny).toContain('worktree')
+    await $.classic.CwdChanged({ hook_event_name: 'CwdChanged', old_cwd: '/ws', new_cwd: '/ws/worktrees/g1', session_id: 's', transcript_path: '/tmp/s.jsonl', cwd: '/ws/worktrees/g1' } as never)
+    expect((await $.tool.call({ tool: 'Bash', command: "printf 'fixed\\n' > notes.txt" } as never)).deny).toBeUndefined()
+  })
+
+  test('drill: AUTO_CLAUDE_DRILL_LINE names the protected paths the drill may write; unset adds no refusal', async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_DRILL = 'worktrees/g1'
+    w.env.AUTO_CLAUDE_DRILL_LINE = 'fix .github/workflows/ci.yml'
+    w.cwd = '/ws'
+    await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: true })
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/worktrees/g1/.github/workflows/ci.yml', content: 'x' } as never)).deny).toBeUndefined()
+    delete w.env.AUTO_CLAUDE_DRILL
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/notes.txt', content: 'x' } as never)).deny).toBeUndefined()
   })
 })
