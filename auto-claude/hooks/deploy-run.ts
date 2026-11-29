@@ -6,21 +6,46 @@ import type { EngineInterface } from 'claude-code'
 import type { AutoRecord } from '../types'
 import { findingsOf, scriptsOf } from './deploy'
 import type { DeploySpec } from './deploy'
-import { fetchRemote, out, refOf, run, tell } from './io'
+import { fetchRemote, lockDir, lockPath, out, refOf, run, tell, tellFailOpen, unlockDir } from './io'
 
 // $.process.run allows ten minutes at most.
 const SCAN_TIMEOUT_MS = 10 * 60_000
+// A deploy takes at most about 50 min (the scan, the base scan with its checkout, the
+// command and the smoke check, each capped): a lock older than this was left by a
+// process that died holding it.
+export const DEPLOY_LOCK_STALE_MIN = 90
+// How long a deploy waits for one running elsewhere, far below PULSE_MAX_TICK_MS.
+const DEPLOY_LOCK_WAIT_MS = 5 * 60_000
 
 // `scanKnown`: the scan output now known to predate the run, when a scan changed
-// it; the caller keeps it on the record.
-export type DeployResult = ({ kind: 'ok' } | { kind: 'skipped'; why: string } | { kind: 'failed'; why: string }) & { scanKnown?: string[] }
+// it; the caller keeps it on the record. `busy`: skipped because another deploy of
+// the repository holds the lock, not because the deploy cannot run.
+export type DeployResult = ({ kind: 'ok' } | { kind: 'skipped'; why: string; busy?: true } | { kind: 'failed'; why: string }) & { scanKnown?: string[] }
 
 // Deploys after a merge. A deploy whose script has not landed yet waits; one
 // that fails (the scan, the command or the smoke check) becomes a milestone that
 // repairs it, built from the default branch; MAX_DEPLOY_FAILS in a row stop the run.
 // Deploys what the default branch now holds, from a fresh detached checkout of
 // it: the scan first, the command, then its smoke check.
+//
+// One deploy of a repository at a time, across processes and sessions (1.20.4): the
+// checkout's path is fixed, and a second deploy started while one ran force-removed it
+// under the first (WAVE PR #253, 2026-11-29: the first failed, a repair milestone was
+// queued twice and the live site stayed on the commit before). The lock is taken before
+// the checkout is touched; one held elsewhere is waited for, then the deploy is skipped
+// as `busy`, and stays due.
 export async function deployMerged($: EngineInterface, r: AutoRecord, spec: DeploySpec): Promise<DeployResult> {
+  const lock = await lockDir($, r.root, 'deploy', DEPLOY_LOCK_STALE_MIN, DEPLOY_LOCK_WAIT_MS)
+  if (lock === 'held') return { kind: 'skipped', why: `another deploy of this repository is still running (${lockPath(r.root, 'deploy')})`, busy: true }
+  if (lock === 'error') await tellFailOpen($, r, 'the deploy lock')
+  try {
+    return await deployLocked($, r, spec)
+  } finally {
+    if (lock === 'got') await unlockDir($, r.root, 'deploy')
+  }
+}
+
+async function deployLocked($: EngineInterface, r: AutoRecord, spec: DeploySpec): Promise<DeployResult> {
   const dir = `${r.root}/worktrees/auto-deploy`
   await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
   await fetchRemote($, r, r.root)

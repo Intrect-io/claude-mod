@@ -32,6 +32,55 @@ export async function fetchRemote($: EngineInterface, r: { remote: string }, cwd
   if (r.remote !== LOCAL) await run($, ['git', '-C', cwd, 'fetch', '-q', r.remote], cwd)
 }
 
+// Claims and locks shared by every Claude Code process on this machine, kept under the
+// repository's .git (no checkout carries it). `mkdir` is atomic: of two processes, or two
+// sessions, making one directory at once, exactly one succeeds. The plugin store has no
+// compare-and-set, so it cannot decide such a race.
+export const LOCKS = (root: string) => `${root}/.git/auto-claude`
+
+// 'got': this call made `dir`. 'held': it was there already. 'error': neither (no .git,
+// a permission): callers then go on as they did before the claim existed (fail open).
+export type Claim = 'got' | 'held' | 'error'
+
+export async function claimDir($: EngineInterface, root: string, dir: string): Promise<Claim> {
+  await run($, ['mkdir', '-p', dir.slice(0, dir.lastIndexOf('/'))], root, 15_000)
+  if ((await run($, ['mkdir', dir], root, 15_000)).exitCode === 0) return 'got'
+  return (await run($, ['test', '-d', dir], root, 15_000)).exitCode === 0 ? 'held' : 'error'
+}
+
+// A lock directory, LOCKS/<name>.lock. One older than `staleMin` minutes belongs to a
+// process that died holding it, and is taken over. `waitMs`: how long a lock held by
+// someone else is waited for, polled every LOCK_POLL_MS.
+const LOCK_POLL_MS = 10_000
+export const lockPath = (root: string, name: string) => `${LOCKS(root)}/${name}.lock`
+export async function lockDir($: EngineInterface, root: string, name: string, staleMin: number, waitMs = 0): Promise<Claim> {
+  const dir = lockPath(root, name)
+  const until = (await $.clock.now()) + waitMs
+  for (;;) {
+    let got = await claimDir($, root, dir)
+    if (got === 'held') {
+      const old = await run($, ['find', dir, '-maxdepth', '0', '-mmin', `+${staleMin}`], root, 15_000)
+      if (old.exitCode === 0 && old.stdout.trim() !== '') {
+        await run($, ['rm', '-rf', dir], root, 15_000)
+        got = await claimDir($, root, dir)
+      }
+    }
+    if (got !== 'held' || (await $.clock.now()) + LOCK_POLL_MS > until) return got
+    await $.clock.sleep(LOCK_POLL_MS)
+  }
+}
+export async function unlockDir($: EngineInterface, root: string, name: string): Promise<void> {
+  await run($, ['rm', '-rf', lockPath(root, name)], root, 15_000)
+}
+
+// A claim or lock that could not be made is told once per process and repository, not on every merge.
+const failOpenTold = new Set<string>()
+export async function tellFailOpen($: EngineInterface, r: Pick<AutoRecord, 'root'>, what: string): Promise<void> {
+  if (failOpenTold.has(`${r.root}\n${what}`)) return
+  failOpenTold.add(`${r.root}\n${what}`)
+  await tell($, r, `could not make ${what} under ${LOCKS(r.root)}, so it goes on without it`)
+}
+
 export async function readText($: EngineInterface, path: string): Promise<string | undefined> {
   try {
     return await $.fs.read(path)

@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { HookStream, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
 
+import { deployMerged } from './deploy-run'
 import { parseQueue } from './plan'
 
 type On = Parameters<TestBody>[1]
@@ -81,6 +82,12 @@ function world(on: On, store: Record<string, unknown> = {}) {
     midRun: undefined as { match: string; go: ($: Engine) => void; fired?: boolean } | undefined,
     // How many times each path was written.
     writes: new Map<string, number>(),
+    // Directories made by `mkdir <dir>` (not -p) and removed by `rm -rf`, as atomically as a
+    // file system makes them; undefined: every mkdir succeeds. Opt-in, as `gh pr create` names
+    // every PR #7 here and the landed claim would read a second #7 as landed already.
+    dirs: undefined as Set<string> | undefined,
+    // The deploy command (bash in the deploy checkout) answers once this resolves.
+    deployHold: undefined as Promise<void> | undefined,
     // A process whose argv starts with this never returns: the tick that ran it hangs.
     hang: undefined as string | undefined,
     origin: true,
@@ -114,11 +121,24 @@ function world(on: On, store: Record<string, unknown> = {}) {
     patch: '',
     // The linear-agent Worker behind curl: events served once each, every call, and whether it is down.
     agent: { events: [] as unknown[], calls: [] as Array<{ method: string; path: string; body: any }>, down: false, failPosts: false, nextIssue: 101, fingerprints: [] as string[], issueFails: 0, triaged: true, closed: [] as string[], issueReadFails: false },
+    store: new Map<string, unknown>(),
     clock: mock.clock(on, { now: 1_000 }),
   }
   const removed = (path: string) => [...w.gone].some(g => path === g || path.startsWith(`${g}/`))
   const exists = (path: string) => w.files.has(path) || (!path.includes('/.claude/') && !removed(path))
-  mock.store(on, store)
+  // The plugin store, as the engine keeps it (JSON in, JSON out), where a test can read and set it.
+  const clone = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+  for (const [k, v] of Object.entries(store)) w.store.set(k, clone(v))
+  on('store.get', (_, e) => ({ value: clone(w.store.get(e.key)) }))
+  on('store.set', (_, e) => {
+    w.store.set(e.key, clone(e.value))
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    w.store.delete(e.key)
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: [...w.store.keys()] }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__auto-claude__${e.name}` } }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('command.list', () => ({ value: w.commandNames.map(name => ({ name })) as never }))
@@ -183,6 +203,13 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // git cannot start in a directory that is gone (Bun: posix_spawn ENOENT).
     if (cwd !== '' && removed(cwd)) return ok('', -1)
     if (a.includes('--git-common-dir')) return w.repo ? ok('/repo/.git\n') : ok('', 128)
+    if (w.dirs !== undefined && e.argv[0] === 'mkdir' && e.argv[1] !== '-p') {
+      const dir = String(e.argv[1])
+      if (w.dirs.has(dir)) return ok('', 1, `mkdir: ${dir}: File exists`)
+      w.dirs.add(dir)
+      return ok()
+    }
+    if (w.dirs !== undefined && e.argv[0] === 'rm') w.dirs.delete(String(e.argv.at(-1)))
     if (e.argv[0] === 'curl') {
       const url = String(e.argv.at(-1))
       const at = e.argv.indexOf('--data-binary')
@@ -270,7 +297,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
       return ok(s.out, s.code)
     }
     if (e.argv[0] === 'bash' && w.cmdExit.has(String(e.argv[2]))) return ok('', w.cmdExit.get(String(e.argv[2]))!)
-    if (e.argv[0] === 'bash' && cwd.endsWith('/worktrees/auto-deploy')) return ok('', String(e.argv[2]).startsWith('curl') ? w.smokeExit : w.deployExit)
+    if (e.argv[0] === 'bash' && cwd.endsWith('/worktrees/auto-deploy')) {
+      const done = ok('', String(e.argv[2]).startsWith('curl') ? w.smokeExit : w.deployExit)
+      return w.deployHold === undefined ? done : w.deployHold.then(() => done)
+    }
     if (e.argv[0] === 'bash') return ok('', cwd.endsWith('/worktrees/auto-verify') && w.freshExit !== undefined ? w.freshExit : w.checkExit)
     if (a.includes('status --porcelain') && !a.includes('--untracked-files')) return ok(w.dirty)
     if (w.gitGone && a.includes(' push -u ')) return ok('', -1, "posix_spawn 'git' ENOENT")
@@ -3304,5 +3334,158 @@ describe('token use per milestone (1.20.0)', () => {
     await w.clock.advance(TICK)
     const first = tokenEvents(w).find(e => e.goal === 'add() returns a+b')
     expect(first?.main).toEqual({ steps: 1, input: 10, output: 10, cacheRead: 10, cacheWrite: 10 })
+  })
+})
+
+describe('one landing, one deploy at a time (1.20.4)', () => {
+  const ACTIVITY = '/repo/.claude/auto-activity.log'
+  const mergedEvents = (w: W) => (w.files.get(ACTIVITY) ?? '').split('\n').filter(l => l.includes('"event":"merged"')).length
+  const DEPLOYED = ['bash -lc bash scripts/deploy.sh', 'bash -lc curl -fsS http://localhost:8080/health']
+
+  test('the same merge reached by a second tick (WAVE #250, #253) is booked, deployed and repaired once', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.dirs = new Set()
+    await planned($, w, PLAN_DEPLOY)
+    // What a second process of the session read at the start of its tick: the record before the merge.
+    const before = JSON.parse(JSON.stringify(w.store.get('auto:/repo')))
+    await meet($, w)
+    expect(w.merged).toHaveLength(1)
+    expect(mergedEvents(w)).toBe(1)
+    expect(deployRuns(w)).toEqual(DEPLOYED)
+    // That tick reaches the same PR, which GitHub now reports merged.
+    w.prState = 'MERGED'
+    w.store.set('auto:/repo', before)
+    await w.clock.advance(TICK)
+    expect(mergedEvents(w)).toBe(1)
+    expect(deployRuns(w)).toEqual(DEPLOYED)
+    expect(w.files.get(GOALS)).not.toContain('The cause of the failed deploy')
+    // The landing stays booked: later ticks do not reach it again.
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(mergedEvents(w)).toBe(1)
+    expect(deployRuns(w)).toEqual(DEPLOYED)
+  })
+
+  test('a PR another tick already booked is not booked or deployed again: it is merged on the record and its deploy stays due', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.dirs = new Set(['/repo/.git/auto-claude/landed/pr-7'])
+    await planned($, w, PLAN_DEPLOY)
+    await meet($, w)
+    expect(mergedEvents(w)).toBe(0)
+    expect(deployRuns(w)).toEqual([])
+    const rec = (w.store.get('auto:/repo')) as { ships: Array<{ pr?: number; state: string }>; deployDue?: boolean; merges: number }
+    expect(rec.ships.find(s => s.pr === 7)?.state).toBe('merged')
+    expect(rec.deployDue).toBe(true)
+    expect(rec.merges).toBe(0)
+    // The run goes on with the next milestone.
+    await w.clock.advance(TICK)
+    expect(w.adds.at(-1)).toContain(WT2)
+  })
+
+  test('a second Claude Code process of the session stands aside while the driving one beats, and takes over once it is gone', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await planned($, w)
+    await meet($, w)
+    expect(w.merged).toHaveLength(0)
+    // `claude -c` in another terminal: process p0 drives the same session now; this one is p1.
+    w.store.set('beat:/repo', { sessionId: 'me', at: w.clock.now(), process: 'p0' })
+    w.checks = '[{"bucket":"pass"}]'
+    for (let i = 0; i < 2; i++) {
+      w.store.set('beat:/repo', { sessionId: 'me', at: w.clock.now(), process: 'p0' })
+      await w.clock.advance(TICK)
+    }
+    expect(w.merged).toHaveLength(0)
+    expect(w.notifies.filter(n => n.includes('another Claude Code process of this session drives the run'))).toHaveLength(1)
+    expect(((w.store.get('beat:/repo')) as { process?: string }).process).toBe('p0')
+    // p0 exits: its beat ages, and this process drives again.
+    for (let i = 0; i < 5; i++) await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(1)
+    expect(((w.store.get('beat:/repo')) as { process?: string }).process).toBe('p1')
+  })
+
+  // deployMerged on a host of its own: atomic mkdir, a deploy command that answers when let
+  // go, and a clock whose sleeps resolve only when the test moves it.
+  function host() {
+    const h = { now: 0, runs: [] as string[], dirs: new Set<string>(), sleeps: [] as Array<{ at: number; go: () => void }>, release: () => {} }
+    const hold = new Promise<void>(resolve => {
+      h.release = resolve
+    })
+    const res = (exitCode: number) => ({ exitCode, stdout: '', stderr: exitCode === 0 ? '' : 'File exists' })
+    const $ = {
+      clock: { now: async () => h.now, sleep: (ms: number) => new Promise<void>(go => void h.sleeps.push({ at: h.now + ms, go })) },
+      ui: { toast: () => {}, notify: async () => ({}) },
+      process: {
+        run: async (argv: string[], init: { cwd: string }) => {
+          h.runs.push(argv.join(' '))
+          const [cmd, arg] = argv
+          if (cmd === 'mkdir' && arg !== '-p') {
+            if (h.dirs.has(String(arg))) return res(1)
+            h.dirs.add(String(arg))
+            return res(0)
+          }
+          if (cmd === 'rm') h.dirs.delete(String(argv.at(-1)))
+          if (cmd === 'test' && arg === '-d') return res(h.dirs.has(String(argv[2])) ? 0 : 1)
+          if (cmd === 'bash' && init.cwd.endsWith('/worktrees/auto-deploy')) await hold
+          return res(0)
+        },
+      },
+    }
+    const flush = async () => {
+      for (let i = 0; i < 200; i++) await Promise.resolve()
+    }
+    const advance = async (ms: number) => {
+      const until = h.now + ms
+      for (;;) {
+        await flush()
+        const due = h.sleeps.filter(s => s.at <= until).sort((a, b) => a.at - b.at)[0]
+        if (due === undefined) break
+        h.sleeps.splice(h.sleeps.indexOf(due), 1)
+        h.now = due.at
+        due.go()
+      }
+      h.now = until
+      await flush()
+    }
+    return { h, $: $ as never, advance }
+  }
+  const R = { root: '/repo', remote: 'origin', defaultBranch: 'main' } as never
+  const SPEC = { command: 'bash scripts/deploy.sh', timeoutMs: 600_000, source: 'file' } as never
+  const REMOVE = 'git -C /repo worktree remove --force /repo/worktrees/auto-deploy'
+  const ADD = 'git -C /repo worktree add --detach /repo/worktrees/auto-deploy origin/main'
+  const RUN = 'bash -lc bash scripts/deploy.sh'
+
+  test('two deploys at once (WAVE #253): the second waits for the first instead of removing its checkout', async () => {
+    const { h, $, advance } = host()
+    const first = deployMerged($, R, SPEC)
+    await advance(0)
+    expect(h.runs.filter(a => a === RUN)).toHaveLength(1)
+    const second = deployMerged($, R, SPEC)
+    await advance(30_000)
+    // The first deploy still runs in its checkout: the second neither removed it nor made one.
+    expect(h.runs.filter(a => a === REMOVE)).toHaveLength(1)
+    expect(h.runs.filter(a => a === ADD)).toHaveLength(1)
+    h.release()
+    await advance(0)
+    expect((await first).kind).toBe('ok')
+    await advance(10_000)
+    expect((await second).kind).toBe('ok')
+    expect(h.runs.filter(a => a === RUN)).toHaveLength(2)
+    // In order: the first's checkout was removed after its deploy, then the second made its own.
+    const firstDone = h.runs.indexOf(REMOVE, h.runs.indexOf(RUN))
+    expect(h.runs.lastIndexOf(ADD)).toBeGreaterThan(firstDone)
+    expect(h.dirs.has('/repo/.git/auto-claude/deploy.lock')).toBe(false)
+  })
+
+  test('a deploy that cannot get the lock in 5 min is skipped as busy, and leaves the other one\'s checkout and lock alone', async () => {
+    const { h, $, advance } = host()
+    h.dirs.add('/repo/.git/auto-claude/deploy.lock')
+    const got = deployMerged($, R, SPEC)
+    await advance(6 * MIN)
+    expect(await got).toMatchObject({ kind: 'skipped', busy: true })
+    expect(h.runs.some(a => a.includes('/repo/worktrees/auto-deploy'))).toBe(false)
+    expect(h.dirs.has('/repo/.git/auto-claude/deploy.lock')).toBe(true)
   })
 })

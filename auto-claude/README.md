@@ -247,6 +247,21 @@ A committed `.claude/auto-deploy.json` takes precedence: the person decided. The
 - It is merged like any milestone, and the deploy then runs again.
 - 3 deploys failing in a row stop the run. Nothing more is merged on top of a broken live service.
 
+## One driver, one landing, one deploy (1.20.4)
+
+On 2026-11-29 in WAVE, PR #250 and #253 were each booked as merged twice, seconds apart. Their deploys ran at once into the one `worktrees/auto-deploy` checkout. One failed with "already exists". In the other, the second deploy force-removed the checkout under the first. The repair milestone was queued twice, and the live site stayed on the commit before. The deploy script itself was fine.
+
+The cause was two Claude Code processes on one session: one started on 11-24, and a `claude -c` in another terminal on the morning of 11-29. Both passed the owner check, which compares session ids. The tick guard (`ticking`) is per process, so both processes ticked at the same time.
+
+- **One process drives a run.** The beat in the store names the process that drives (`AUTO_CLAUDE_PROCESS`). Another process of the same session stands aside while that beat is fresh, and says so once. It takes over once the beat is three polls old, and at least 90 s old. That is how a restarted session (quit, then `claude -c`) goes on. The claim is not atomic, because the store has no compare-and-set, so the next two guards back it up.
+- **Each landing is booked once.** Before the bookkeeping that follows a merge, a push or a no-change landing, the driver makes `.git/auto-claude/landed/<key>` with `mkdir`, which is atomic. The key is `pr-<N>`, or the run and the branch when there is no PR. A tick that finds the directory there already books nothing: no `merged` event, deploy, Linear move or repair line. It marks the milestone merged on the record and leaves its deploy due, which covers a booking tick that died before its deploy. A merged milestone due to deploy is now written to the record before the deploy runs.
+- **One deploy, and one final check, at a time.** `deployMerged` takes `.git/auto-claude/deploy.lock` before it touches `worktrees/auto-deploy`. The final check takes `final.lock` before it touches `worktrees/auto-final`.
+  - A deploy waits up to 5 min for another one to finish. After that it is skipped as busy and stays due.
+  - A final check, or a final deploy, that finds its lock held runs again on a later tick. The run does not stop.
+  - A lock older than 90 min (deploy) or 30 min (final check) was left by a process that died, and is taken over.
+- **When a claim or lock cannot be made** (no `.git` directory, a permission), the run goes on as before 1.20.4 and says so once.
+- **Every process needs 1.20.4 for this.** A process still on 1.20.3 ignores the beat and the locks. Reload every session of the repository (`/reload-plugins`), or close the extra process.
+
 ## Linear
 
 A run keeps the repository's Linear project in step, through the session's own `linear-server` MCP connection (no API key is read). Only a repository mapped to a project syncs: `repo_mapping.<folder name>.projectId` or `projectName` in `~/.claude/linear.json`. A team alone is shared by many repositories, so it is not enough. An unmapped repository syncs nothing, and `status` says `linear: off`.
