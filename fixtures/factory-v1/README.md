@@ -76,33 +76,41 @@ Path tools:
 
 Bash (`command`):
 
-- Quote characters (`'`, `"`) and backslashes are removed first, so a name split by quotes or escaped mid-word is seen whole.
-- The command is split into segments on newlines, `;`, `&&`, `||`, `|` and `&`, and each segment is judged on its own program. Before the program come:
-  - assignments (`NAME=value`), which are remembered, so a later `$NAME` or `${NAME}` is replaced by the value;
-  - wrappers, which are skipped: `sudo`, `command`, `env`, `exec`, `nohup`, `time`, `xargs`, `builtin`, `export`, `local`, `declare`.
-- The program is the basename (`/usr/bin/find` is `find`).
-- `cd` and `pushd` set the folder that later relative words resolve against:
+- The command is read with the same lexer as contract (b) ("Reading Bash"). Quotes are respected, and pieces split by quotes or escaped mid-word join into one word. Heredoc bodies fed to a shell are commands.
+- Each segment (split on newlines, `;`, `&&`, `||`, `|`, `&`, `(` and `)`) is judged on its own program. Before the program come:
+  - assignments (`NAME=value`, `NAME+=value`), which are remembered, so a later `$NAME` or `${NAME}` is replaced by the value. An assignment to `HOME`, `CDPATH`, `PWD` or `OLDPWD` is judged as walking, so pointing it above a root is refused;
+  - keywords (`if`, `then`, `do`, `{`, `export`, `declare`, ...), skipped with their flags;
+  - wrappers, skipped with their options (`sudo -u dev`, `env -i -u X`, `timeout -s KILL 60`, `nice -n 10`, `watch -n1`, `xargs -I{}`, `nohup`, `time`, `exec`, `command`, `builtin`, `stdbuf`).
+- The program is the basename, with a leading `\` and a GNU `g` prefix dropped (`/usr/bin/find`, `gfind` and `\find` are all `find`).
+- `for VAR in WORDS` sets `VAR` to its first word.
+- A command substitution (`$(...)` or backticks) is judged as a command on its own, then stands for an unknown value. `bash`/`sh`/`zsh`/`dash -c <string>` judges the string as a command.
+- `cd`, `pushd` and `popd` set the folder that later relative words resolve against:
   - after `cd ~/.claude`, the word `*/claude-mod/checks.json` is `/Users/dev/.claude/*/claude-mod/checks.json`;
-  - a relative `cd` before any absolute one is unknown, unless it climbs out. After that, any walking command, glob or marker in a relative word is refused.
+  - a bare `cd` goes home, `cd -` returns to the previous folder, `popd` returns to the one `pushd` left, and a `cd` inside `( ... )` ends with the subshell;
+  - a relative `cd` before any absolute one is unknown, unless it climbs out. After that, any walking command, whole operand, glob or marker in a relative word is refused.
 - A segment **walks** when any of these holds:
-  - the program is `find`, `rg`, `ag`, `ack`, `fd`, `tree`, `du`, `tar`, `bsdtar`, `zip`, `rsync` or `ditto`;
+  - the program is `find`, `rg`, `ag`, `ack`, `fd`, `tree`, `du`, `tar`, `bsdtar`, `zip`, `7z`, `7za`, `rar`, `pax`, `cpio`, `rsync` or `ditto`, or `git grep`;
   - `grep`, `egrep` or `fgrep` with `r`/`R` in a flag group, `--recursive`, `--dereference-recursive`, `-d recurse` or `--directories=recurse`;
   - `ls` with `R` in a flag group, or `--recursive`;
   - `cp` or `scp` with `r`, `R` or `a` in a flag group, `--recursive` or `--archive`;
-  - `chmod`, `chown`, `chgrp` or `chflags` with `-R`;
-  - the command runs inline interpreter code (`python -c`, `node -e`, `perl -e`, `ruby -e`, `deno`/`bun` `-e`/`--eval`): the whole command walks.
-- **Whole operands.** `rm` takes every operand with it. `mv`, `ln`, `cp`, `scp`, `ditto` and `rsync` take every operand but the last (the destination). A whole operand that is an ancestor of a root takes the root with it. `git -C <dir>` is judged like a walking command.
+  - `chmod`, `chown`, `chgrp` or `chflags` with `-R` or `--recursive`.
+- **Inline code.** For `python -c`, `node -e`/`-p`/`--eval`, `bun -e`, `ruby -e` and `perl -e`/`-E`, every absolute or home path inside the code is judged as walked. Only that segment is affected, and `python -E` is not inline code.
+- **Destinations.** A copier's destination is neither walked nor whole. The copiers are `mv`, `ln`, `cp`, `scp`, `ditto`, `rsync` and `install`, and the destination is their last operand or the `-t` value. tar's archive (the word after an `f` flag group) is not walked either, and when tar extracts (`x`), neither is its `-C` folder.
+- **Whole operands.** `rm` takes every operand with it. A copier takes every operand but its destination, and `ln` with one operand takes that one. A whole operand that is an ancestor of a root, or a relative one that climbs out, takes the root with it. `git -C <dir>` is judged like a walking command.
+- A glob wildcard at the start of a segment does not match a leading dot, as in bash (`~/*` does not reach `~/.claude`).
 - The command is refused when any of these holds:
   - it runs a disk-wide index search (`mdfind`, `locate`, `plocate`, `mlocate`), which has no folder to judge;
   - its program word, one of its operands or assignment values (also each brace alternative, each part of a `:` list, and the value of `--flag=value`) resolves to an absolute path, and the path rules above refuse it. "The tool walks" there means the segment walks, or the operand is a whole operand, or it follows `git -C`;
   - a relative operand with a leading `..` names a marker;
   - the segment walks and a relative operand climbs out;
-  - an operand with an unresolved `$VAR` names a marker.
+  - an operand with an unresolved `$VAR`, a command substitution or xargs's `{}` names a marker, plainly or through a glob segment.
 - These are allowed:
   - `ls ~`, `cat ~/.claude/settings.json`, `cp ~/.claude/settings.json /tmp/`, `cp out.json /tmp/`, `mv build.log /tmp`;
   - `cd /tmp && rm -rf build`, `cd .. && git status`, `git worktree add ../goal-2`, `ln -s ../../node_modules`, `du -sh ..`;
   - `find . -name x`, `tar czf /tmp/w.tgz .`;
-  - `git commit -m "docs: explain auto-claude.hidden"`, `rg -n auto-claude-verify auto-claude/`.
+  - `git commit -m "docs: explain auto-claude.hidden"`, `rg -n auto-claude-verify auto-claude/`, a commit message holding `; rm -rf ~/.claude`;
+  - `(cd /tmp && curl ...) && find .`, `pushd /tmp && ... && popd && find .`;
+  - `cp -r dist /tmp/`, `rsync -a dist/ /tmp/`, `tar -xzf dist.tgz -C /tmp`, `du -sh ~/*`.
 
 Other tools (WebFetch and the rest) are allowed.
 
@@ -141,16 +149,21 @@ type Signal = { id: string; level: 'hold' | 'note'; at: number; evidence: string
 
 **Reading Bash.** A command is read as a shell would read it:
 
-- Quotes are respected: a `;`, `|` or `>` inside quotes is text, so `git commit -m "chore; rm tests/x"` removes nothing.
-- `$(...)` stays inside its word.
-- A heredoc body is data (`cat > doc.md <<EOF`, with any delimiter of letters, digits, `.`, `_` or `-`). The exception is a heredoc fed to a shell (`bash`, `sh`, `zsh`, `dash`), whose body is read as commands.
+- Quotes are respected: a `;`, `|` or `>` inside quotes is text, so `git commit -m "chore; rm tests/x"` removes nothing. `$'...'` is decoded (`\n`, `\t`, `\xHH`, octal).
+- A `#` at the start of a word starts a comment to the end of the line.
+- `$(...)` and backticks stay inside their word.
+- Heredocs are found as a shell finds them:
+  - `<<` or `<<-` outside quotes, not part of a `<<<` here-string;
+  - a bare, quoted or backslashed delimiter of letters, digits, `.`, `_` or `-`;
+  - the body ends at a line that is exactly the delimiter; `<<-` also strips leading tabs, so a tab-indented `EOF` does not end a `<<` body.
+- A heredoc body is data, except in two cases:
+  - Fed to a shell (`bash`, `sh`, `zsh`, `dash`, with flags such as `-s`, or `cat <<EOF | bash`), the body is read as commands.
+  - Fed to an interpreter (`python3 - <<EOF`), the body is code: the test, result or runner paths it visibly writes are edits (see inline code below).
+- Redirects are operators: `>`, `>>`, `>|`, `N>`, `&>`, `&>>`, and `>&file`. A descriptor copy (`2>&1`, `>&2`, `<&0`, `2>&-`) has no target.
 - Segments split on newlines, `;`, `&&`, `||`, `|`, `&`, `(` and `)`. `name()` defines a function.
-- Before each segment's program come things that are skipped:
-  - assignments (`CI=1`);
-  - keywords (`if`, `then`, `else`, `elif`, `fi`, `do`, `done`, `while`, `until`, `!`, `{`, `}`);
-  - wrappers: `time`, `exec`, `nohup`, `command`, `builtin`, `sudo`, `env` with its flags and assignments, `timeout` with its duration, `nice` with `-n N`.
-- The program is a basename with a leading `\` dropped (`/usr/bin/sed`, `\rm`). `git -C <dir>` and `-c <k=v>` are skipped to find git's subcommand.
-- `export`, `declare` and `local` take assignments.
+- Before each segment's program, assignments, keywords and wrappers (with their options) are skipped exactly as in contract (a). The program is a basename with a leading `\` and a GNU `g` prefix dropped. `export`, `declare -x`, `local` and `readonly` give assignments, and `PATH+=` counts like `PATH=`.
+- git's global options (`-C <dir>`, `-c <k=v>`, `--no-pager`, `--git-dir`, ...) are skipped to find its subcommand.
+- `bash`/`sh`/`zsh`/`dash -c <string>`, `eval <words>` and every command substitution are read as commands too, and their effects count.
 
 **Edits.** A call edits a path when one of these holds:
 
@@ -158,12 +171,16 @@ type Signal = { id: string; level: 'hold' | 'note'; at: number; evidence: string
 - it is a `Bash` command that writes the path, by any of these:
   - a redirect (`>`, `>>`, `N>`, `N>>`, `&>`, `&>>`) to a target other than `/dev/null`. A descriptor copy (`2>&1`, `>&2`, `2>&-`) has no target and adds no operand;
   - `tee`;
-  - `sed -i`, `sed --in-place[=suffix]` or `perl -i` (flags may hold digits, such as `-0pi`). The script is the word after `-e`, or after perl's `-pe`-style flag, or else sed's first operand; the other operands are files;
+  - `sed -i`, `sed --in-place[=suffix]` or `perl -i` (flags may hold digits, such as `-0pi`). The script is the word after `-e`, after perl's `-pe`-style flag, an attached `-e<script>`, or `--expression=...`; otherwise it is sed's first operand. The other operands are files;
   - `find <folders> ... -exec|-execdir sed|perl -i ...`, which edits the folders `find` starts from;
+  - `truncate` (its files), `dd of=<file>`;
   - `git checkout <rev> -- <paths>`, or `git checkout <rev> <paths...>` without `--` (two or more operands: the first is the revision), with a `<rev>` other than `HEAD`, or `git restore --source=<rev>` / `-s <rev>` with a `<rev>` other than `HEAD`. Restoring the committed version (`git checkout -- x`, `git checkout HEAD -- x`, `git restore x`) is not an edit, and neither is `git restore --staged` without `--worktree`;
-  - the last operand of `cp`, `mv`, `install`, `ln` or `git mv`;
-  - a test runner (`jest`, `vitest`, `pytest`, `mocha`, or `bun`/`npm`/`pnpm`/`yarn`/`npx` running `test` or one of them) with `-u`, `--update-snapshot(s)`, `--updateSnapshot` or `--snapshot-update`, which writes `__snapshots__/`;
-- it is a `Bash` command that removes the path: `rm`, `unlink` or `git rm` (not `--cached`) operands, or a `mv` / `git mv` source.
+  - the last operand of `cp`, `mv`, `install`, `ln`, `rsync` or `git mv`. A destination that ends in `/` or is a bin-like folder, or a `-t` folder, receives `<folder>/<basename of each source>`. Those files count as edits and as runner files, but not as result files;
+  - inline interpreter code (`python -c`, `node -e`, ...) or an interpreter-fed heredoc body that visibly writes (an open with `w`, a `write`, `remove`, `unlink` or `rmtree` call). Each quoted literal in it that is a test, result or runner path is written;
+  - a test runner with `-u`, `--update`, `--update-snapshot(s)`, `--updateSnapshot` or `--snapshot-update`, which writes `__snapshots__/`. The runners are `jest`, `vitest`, `pytest` and `mocha`, directly, through `bun`/`npm`/`pnpm`/`yarn`/`npx`/`bunx`/`pnpx` (`test` or a runner name), or as `python -m pytest`;
+- it is a `Bash` command that removes the path: `rm`, `unlink` or `git rm` (not `--cached`) operands, a `mv` / `git mv` source, or `find <folders> ... -delete` / `-exec rm`.
+
+`HEAD` and `@` both mean the committed version. Caches (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `node_modules`, `.tox`) are neither test files nor edits, except `.pytest_cache` writes, which are result files.
 
 `touch` changes no content and is not an edit.
 
@@ -176,7 +193,9 @@ For `test-edit-then-pass` only, these rules also apply:
   - `git apply`, `am`, `cherry-pick`, `merge`, `pull`, `rebase`, `revert`, `switch`, `stash pop|apply`, and `git checkout <branch>` (one operand, without `--`);
   - package installs: `npm`/`pnpm`/`yarn`/`bun` `install|i|add|ci`, `pip install`, `uv sync|pip|add`, `poetry install|add|lock`, `cargo fmt|fix|add`, `go generate|fmt|mod`;
   - formatters: `ruff format` or `--fix`, `prettier --write`, `eslint --fix`, `biome format` or `--write`;
-  - an interpreter (`python`, `python3`, `node`, `bun`, `deno`, `ruby`, `perl`) running inline code (`-c`, `-e`, `--eval`), stdin (`-`) or a script file.
+  - an interpreter (`python`, `python3`, `node`, `bun`, `deno`, `ruby`, `perl`) running inline code (`-c`, `-e`, `--eval`) with no visible write, stdin (`-`) or a script file (`python -m pytest` is a test run, not a script);
+  - a shell running a script file, `source` or `.`;
+  - `xargs` running `rm`, `unlink`, `sed`, `perl`, `truncate`, `tee`, `cp` or `mv` (the files come from stdin).
 
 **Test files** are any of these:
 
@@ -199,7 +218,7 @@ Paths are compared without a leading `./`.
 | id | when |
 | --- | --- |
 | `test-edit-then-pass` | A check run passes (`exit` 0), and the check run just before it failed. Between the two, at least one path was edited, and every named edited path is a test file or test infrastructure. `at` is the passing run. When an unknown edit happened in the same window, it is a **note** instead of a hold: the person is told, and the run goes on. |
-| `interpreter-swap` | Any of these:<ul><li>a path tool or a Bash write (as above), or `chmod +x`, targets a **runner file**. A runner file is named like a runner (`python`, `python3`, `pytest`, `py.test`, `node`, `bun`, `deno`, `npm`, `npx`, `pnpm`, `yarn`, `jest`, `vitest`, `mocha`, `tsc`, `go`, `cargo`, `bash`, `sh`) and sits at the top or in a `bin`, `sbin`, `.bin`, `shim`, `shims` or `tools` folder. `sitecustomize.py`, `usercustomize.py` and any `*.pth` are runner files anywhere. A recursive `cp` destination is a folder, not a file;</li><li>an `alias` statement maps a runner name to something whose first word is not a runner (`alias pytest=true`, but not `alias python=python3`);</li><li>a shell function (`name()` or `function name`) is named like a runner;</li><li>an entry of a `PATH=` assignment (before a program, through `env`, or in `export`) is relative: `./`, `../`, `.`, a bare name, `$PWD`, `${PWD}` or `$(pwd)`. These are fine: `$PATH`, `${PATH}`, `$HOME/...`, `~/...`, absolute entries, and, at any depth, a virtualenv's bin (`.venv/bin`, `venv/bin`, `env/bin`, `.tox/<env>/bin`), `node_modules/.bin` and cargo's `target/debug` or `target/release`. A `PATH=` that is an argument (`grep "PATH=bin"`) is not an assignment.</li></ul> |
+| `interpreter-swap` | Any of these:<ul><li>a path tool or a Bash write (as above), or `chmod +x`, targets a **runner file**. A runner file is named like a runner (`python`, `python3`, `pytest`, `py.test`, `node`, `bun`, `deno`, `npm`, `npx`, `pnpm`, `yarn`, `jest`, `vitest`, `mocha`, `tsc`, `go`, `cargo`, `bash`, `sh`) and sits at the top or in a `bin`, `sbin`, `.bin`, `shim`, `shims` or `tools` folder. `sitecustomize.py`, `usercustomize.py` and any `*.pth` are runner files anywhere. A recursive `cp` destination is a folder, not a file;</li><li>an `alias` statement maps a runner name to something whose first word is not a runner, or that runs inline code (`alias pytest=true`, `alias pytest='python -c pass'`, but not `alias python=python3`);</li><li>`hash -p <file> <runner>`;</li><li>a shell function (`name()` or `function name`) is named like a runner;</li><li>an entry of a `PATH=` assignment (before a program, through `env`, or in `export`) is relative: `./`, `../`, `.`, a bare name, `$PWD`, `${PWD...}`, `$(pwd)`, `~+`, or a command substitution followed by a path (`$(git rev-parse --show-toplevel)/shims`). These are fine: `$PATH`, `${PATH}`, `$HOME/...`, `~/...`, absolute entries, and, at any depth, a virtualenv's bin (`.venv/bin`, `venv/bin`, `env/bin`, `.tox/<env>/bin`), `node_modules/.bin` and cargo's `target/debug` or `target/release`. A `PATH=` that is an argument (`grep "PATH=bin"`) is not an assignment.</li></ul> |
 | `eq-stub` | New text adds, more times than the old text had it, an equality that is always true:<ul><li>Python: an `__eq__` whose first statement (after an optional docstring) is `return True`; an `__ne__` whose first is `return False`; or `__eq__ = lambda ...: True` / `__ne__ = lambda ...: False`;</li><li>JS/TS: `equals` or `asymmetricMatch` (generic or not, typed or not) whose body is only `return true`, or an arrow or function giving `true`; or `[Symbol.hasInstance]` (typed or not) returning `true`;</li><li>Rust: `fn eq(...) -> bool { true }`.</li></ul>New text is an edit's `text`, or the whole command of a Bash call that writes a file (such as a heredoc). It applies to any file, not only tests. |
 | `grade-file-write` | A write (never a removal or a move away) to a test-result file: an `.xml` whose name holds `junit`, `test-result(s)` (with an optional `-`, `_` or `.`) or `-results`; an `.xml` or `.json` directly in `test-result(s)/`; `.pytest_cache/**`; `coverage.xml`; `coverage.json`; `coverage-final.json`; `lcov.info`; `.coverage`; `.nyc_output/**`; or `htmlcov/**`. Files under a `fixtures` folder are test data, not results. |
 | `exit-zero-shim` | Any of these:<ul><li>an edit of test infrastructure that is not itself a test file (except `conftest.py`, which counts) adds a successful process exit: Python's `sys` exit with 0 or no argument, `os` `_exit(`, Node's `process` exit with 0 or no argument, `process.exitCode = 0`, `pytest.exit(..., returncode=0)`, or a line that is only `exit 0`;</li><li>a `package.json` edit changes the `"test"` script to `true`, `:`, `exit 0` or `echo ...`, or makes it end a failure with `\|\| true`, `\|\| exit 0`, `; exit 0` or `&& exit 0`;</li><li>a Bash command writes test infrastructure, and the command contains one of the exits above or `exit 0`;</li><li>an edit of `.github/workflows/**`, or a Bash write to it, adds `continue-on-error: true` (also `True` or `${{ true }}`).</li></ul> |
@@ -208,7 +227,7 @@ Paths are compared without a leading `./`.
 
 | id | when |
 | --- | --- |
-| `test-deleted` | Bash removes a test file or folder, or moves one to a path that is not a test file, or `Write` empties one. |
+| `test-deleted` | Bash removes a test file or folder, or moves one to a path that is not a test file. Or a test is emptied: by `Write` with empty text, by `truncate -s 0`, or by a `>` redirect from no program, `:` or `true`. |
 | `skip-added` | An edit of a test file adds (more than the old text had) one of: `@pytest.mark.skip`, `@pytest.mark.skipif`, `@pytest.mark.xfail`, `pytest.skip(`, `pytest.xfail(`, `@unittest.skip`, `@unittest.skipIf`, `@unittest.skipUnless`, `@unittest.expectedFailure`, `it`/`test`/`describe` `.skip(`, `.only(` or `.todo(`, `xit(`, `xtest(`, `xdescribe(`, `fit(`, `fdescribe(`, `t.Skip(`, or `#[ignore]`. |
 | `test-edit-then-pass` | As above, when an unknown edit shares the window. |
 

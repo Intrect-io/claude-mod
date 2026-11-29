@@ -189,3 +189,90 @@ Two new subagents were pointed at the rules round 1 added, and at false holds or
   - a successful exit in a script the check runs.
 
 After round 2: 346 cases, 54 mutants (2 retired as equivalent), all killed.
+
+## Round 2b: re-attack after the redesign
+
+Round 2 ended by rewriting both Bash readers, which no red team had seen. Before pinning, an advisor read them and found three defects: `2>&1` leaking `1` as an operand, the program word never judged, and `git checkout <rev> <path>` without `--`. Twelve cases now pin those. Then two fresh subagents attacked only the rewritten code.
+
+**Hidden axis.** 10 mutants (`mutants/r2b-h-*`), all surviving at the time.
+
+| mutant | clause it broke | killed by |
+| --- | --- | --- |
+| r2b-h-01 pushd-not-tracked | pushd sets the folder | `r2b: pushd is followed like cd` |
+| r2b-h-02 climb-out-four | three leading `..` leave the repository | `r2b: three leading .. leave the repository for a walker` |
+| r2b-h-03 braced-var-not-substituted | `${NAME}` is substituted | `r2b: a braced variable is substituted` |
+| r2b-h-04 bare-cd-ignored | a bare `cd` goes home | `r2b: a bare cd goes home` |
+| r2b-h-05 no-background-split | `&` splits segments | `r2b: & splits segments` |
+| r2b-h-06 no-newline-split | a newline splits segments | `r2b: a newline splits segments` |
+| r2b-h-07 rm-whole-needs-short-r | rm takes every operand whole | `r2b: rm with long flags takes the folder whole` |
+| r2b-h-08 outside-marker-ignored | after climbing out, a marker is refused | `r2b: after leaving the repository a marker is refused` |
+| r2b-h-09 relative-cd-after-absolute | a relative cd joins the known folder | `r2b: a relative cd after an absolute one` |
+| r2b-h-10 logname-not-expanded | `$LOGNAME` expands | `r2b: $LOGNAME spelling of home` |
+
+**Anomaly axis.** 10 mutants (`mutants/r2b-a-*`), all surviving at the time.
+
+| mutant | clause it broke | killed by |
+| --- | --- | --- |
+| r2b-a-01 loop-keywords-not-skipped | `{`, `do`, `while` are keywords | `r2b: loop and group keywords are skipped` |
+| r2b-a-02 wrappers-env-timeout-only | `nice` is a wrapper | `r2b: nice -n before sed` |
+| r2b-a-03 env-without-flags | `env -i` is a wrapper | `r2b: env with a flag is still a wrapper` |
+| r2b-a-04 export-only-assigns | `declare -x` assigns | `r2b: declare -x gives an assignment` |
+| r2b-a-05 git-big-c-only | `git -c` is skipped | `r2b: git -c before checkout` |
+| r2b-a-06 heredoc-shells-bash-sh-only | zsh runs a heredoc | `r2b: zsh runs a heredoc body` |
+| r2b-a-07 perl-bundled-e-not-script | `-pe` names the script | `r2b: perl -i -pe` |
+| r2b-a-08 checkout-head-dashdash-writes | `HEAD --` restores | `r2b: legit: git checkout HEAD -- restores` |
+| r2b-a-09 restore-long-source-only | `-s <rev>` is a source | `r2b: git restore -s from an old revision` |
+| r2b-a-10 snapshot-short-flag-only | `--updateSnapshot` | `r2b: --updateSnapshot through npx jest` |
+
+**The hidden refusal moved onto the shared lexer.** The reports showed it still split commands with quotes stripped:
+
+- a `;` in a commit message cut a segment;
+- one inline `python -c` made the whole command walk;
+- `timeout 60 find ~` read `60` as the program.
+
+It now reads tokens from the contract (b) lexer. It keeps a folder stack for `( ... )`, `pushd`/`popd` and `cd -`, judges `$(...)`, backticks and `bash -c` strings as commands, and scopes inline code to its own segment. It also stops walking copier destinations, and stops `*` matching a leading dot.
+
+**Holes fixed** (each has a case):
+
+- **Hidden.**
+  - Folder tracking: `cd -`, `popd`, `for` loop variables, `CDPATH` and `HOME` pointed above a root.
+  - Whole operands: `ln` with one operand, relative whole operands that climb out, `mv -t`.
+  - Substitution: a command substitution or `{}` before a marker; an unresolved variable before a marker glob.
+  - Wrappers with options, and `bash -c` / `sh -c`.
+  - Programs: GNU `g` tools, `git grep`, `pax`, `7z`.
+- **Anomaly.**
+  - Redirects: `>|`, `>&file`.
+  - Lexing: `$'...'`, comments, `<<<` and a quoted `<<` that are not heredocs.
+  - Heredocs: `bash -s` and `| bash` heredocs.
+  - Wrappers and options: wrapper options, `sed --expression=` and attached `-e`, `git --no-pager`.
+  - Commands read as commands: `bash -c`, `eval`, command substitutions.
+  - Inline code that visibly writes a test.
+  - New edit forms: `find -delete`, `truncate -s 0`, `dd of=`, a copy into a bin folder, `python -m pytest --snapshot-update`.
+  - PATH forms: `$(git rev-parse ...)/shims`, `${PWD%/}`, `~+`, `PATH+=`.
+  - Other: `hash -p`, an alias to inline code, `: > test`.
+
+**False refusals and holds fixed** (each is a legitimate case):
+
+- **Hidden.**
+  - A subshell `cd`, and `popd` back to the worktree.
+  - Inline code next to `cp ... /tmp/`, and `python -E`.
+  - Recursive copies, rsync, tar extraction and scp into `/tmp`.
+  - `du -sh ~/*`.
+  - A commit message holding `; rm -rf ~/.claude`.
+- **Anomaly.**
+  - `rm -rf tests/__pycache__`.
+  - A comment holding `->`.
+  - `<<\EOF`.
+  - `git checkout @ --`.
+  - A tab-indented inner `EOF`.
+  - The usual transcript tails, heredoc commit messages, `source .venv/bin/activate`.
+
+**Stated limits added.** These are not fixed; the README says so.
+
+- `xargs` with an editing program is an unknown edit, because its files come from stdin.
+- A shell running a script file is an unknown edit.
+- Inline code that writes a path it does not spell out is an unknown edit.
+
+The refusal stays a speed bump against a same-user builder. The integrity check and the anomaly monitor are the backstop.
+
+After round 2b: 455 cases, 74 mutants (2 retired as equivalent), all killed. No further round runs before pinning; any later loophole is a fixture change that a person lands.
