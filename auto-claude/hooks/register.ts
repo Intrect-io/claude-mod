@@ -9,7 +9,8 @@ import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
 import { bootstrapRepo } from './bootstrap'
-import { ensureLines, FILES, fetchRemote, LOCAL, out, readText, refOf, repoRoot, run, tell } from './io'
+import { claimDir, ensureLines, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, unlockDir } from './io'
+import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground } from './loop'
 import { awaitingHuman, nextStacked, capReached, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
@@ -118,6 +119,9 @@ const WAIT_PROBE_MS = 30_000
 // 17 s after its last merge, 19 min before that CI passed).
 const FINAL_CI_RECHECK_MS = 3 * 60_000
 const FINAL_CI_WAIT_MS = 2 * 3_600_000
+// The final check runs ten minutes at most, with its checkout: a lock older than this was left
+// by a process that died holding it.
+const FINAL_LOCK_STALE_MIN = 30
 const ALIVE_FAILS = 2
 // A wait with no `within` of its own still goes to the model after this long,
 // so a job that died, or a condition that cannot pass, is not waited on in
@@ -385,12 +389,57 @@ async function pulse($: EngineInterface): Promise<void> {
     }
     const r = await readRecord($, activeRoot)
     const me = await $.session.id()
-    if (r?.on === true && r.sessionId === me) await $.store.set(BEAT(r.root), { sessionId: me, at: now })
+    // Only the process that drives the run beats for it; the tick claims (drives).
+    if (r?.on === true && r.sessionId === me) {
+      const proc = await processToken($)
+      const by = beatProcess(await $.store.get(BEAT(r.root)).catch(() => undefined))
+      if (by !== undefined && by !== proc) return
+      await $.store.set(BEAT(r.root), { sessionId: me, at: now, process: proc })
+    }
     // The piece is redrawn between ticks too: its ages move, and a quiet session shows.
     if (r?.on === true && r.sessionId === me && r.root === activeRoot) await show($, r)
   } catch {
     // A missed pulse only makes the owner look quieter.
   }
+}
+
+// One Claude Code process drives a run (1.20.4). Two processes can hold one session (`claude
+// -c` or `--resume` of a session still open in another terminal: WAVE, 2026-11-29, a process
+// from 11-24 and one from that morning on one transcript). Each passed the owner check, and
+// `ticking` is per process, so their ticks ran at once: PR #250 and #253 were booked as merged
+// twice, deployed twice into one checkout (the second removed it under the first) and their
+// repair milestone started twice. The beat names the process that drives; another process
+// of the session stands aside while that beat is fresh, and takes over once it is not (the
+// driving process exited). The claim is not atomic (the store has no compare-and-set): two
+// processes claiming in the same instant both go on for that tick, and the landed claim and
+// the deploy and final locks (mkdir, atomic) keep it from booking or deploying anything twice.
+const beatProcess = (b: unknown): string | undefined => {
+  const p = (b as { process?: unknown } | undefined)?.process
+  return typeof p === 'string' && p !== '' ? p : undefined
+}
+// A driving process beats every poll (pulse): three polls, and at least 90 s, without one, it is gone.
+let pollEvery = 30_000
+const processGoneMs = () => Math.max(3 * pollEvery, 90_000)
+// Told once per process: this one stands aside for another.
+let asideTold: string | undefined
+
+async function drives($: EngineInterface, r: AutoRecord): Promise<boolean> {
+  const proc = await processToken($)
+  const beat = (await $.store.get(BEAT(r.root)).catch(() => undefined)) as { sessionId?: unknown; at?: unknown } | undefined
+  const by = beatProcess(beat)
+  const now = await $.clock.now()
+  if (by === proc) return true
+  const fresh = beat?.sessionId === r.sessionId && typeof beat?.at === 'number' && now - beat.at < processGoneMs()
+  if (by !== undefined && fresh) {
+    if (asideTold !== by) {
+      asideTold = by
+      await tell($, r, 'another Claude Code process of this session drives the run, so this one stands aside (close one of them; this one takes over once the other is gone)')
+    }
+    return false
+  }
+  asideTold = undefined
+  await $.store.set(BEAT(r.root), { sessionId: r.sessionId, at: now, process: proc })
+  return true
 }
 
 // When the owner last showed life: its record's beat or its pulse, whichever is later.
@@ -772,6 +821,33 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
   return 'merged'
 }
 
+// What names a landing in LOCKS/landed: its PR (numbers are never reused in a repository),
+// else its branch in this run (a push into the default branch, or a milestone met with no change).
+const landedKey = (r: AutoRecord, item: ShipItem, noChange: boolean): string =>
+  item.pr !== undefined ? `pr-${item.pr}` : `${noChange ? 'none' : 'push'}-${r.startedAt}-${item.headRef.replace(/[^A-Za-z0-9._-]+/g, '_')}`
+
+// Set when this tick reached a landing another tick had booked: it ends without writing its
+// record, which was read before that tick's and would undo it.
+let tickLost = false
+
+// A landing another tick booked. Unless the stored record has it merged already, the item
+// is written merged, and due to deploy (the booking tick may have died before its deploy;
+// the final check then deploys it): onto the stored record when that has the item, else
+// onto this tick's (the booking tick read the met milestone in the same tick and wrote
+// nothing yet; if it is still running, its own write comes after this one and wins).
+async function landedElsewhere($: EngineInterface, r: AutoRecord, item: ShipItem, deployable: boolean): Promise<{ r: AutoRecord; item: ShipItem }> {
+  tickLost = true
+  const stored = await readRecord($, r.root)
+  const there = stored?.ships.find(s => s.headRef === item.headRef)
+  if (there?.state !== 'merged') {
+    const base = stored !== undefined && there !== undefined ? stored : r
+    const ships = base.ships.map(s => (s.headRef === item.headRef ? { ...s, state: 'merged' as const, note: undefined } : s))
+    await writeRecord($, { ...base, ships, ...(deployable && base.deploy !== undefined ? { deployDue: true } : {}) })
+  }
+  $.ui.log(`auto-claude: ${item.pr !== undefined ? `PR #${item.pr}` : item.headRef} was already booked as landed by another tick; not booked or deployed again`, { to: 'debug' })
+  return { r, item: { ...item, state: 'merged', note: undefined } }
+}
+
 // One step of a milestone through push, CI and merge.
 async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promise<{ r: AutoRecord; item: ShipItem }> {
   const update = (patch: Partial<ShipItem>) => ({ ...item, ...patch })
@@ -913,6 +989,12 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   }
 
   if (failure === undefined) {
+    // Each landing is booked once (1.20.4): a second tick that reached it (another process of
+    // the session, or a tick replaying one that threw) books nothing, deploys nothing and
+    // queues nothing.
+    const landedClaim = await claimDir($, r.root, `${LOCKS(r.root)}/landed/${landedKey(r, item, noChange)}`)
+    if (landedClaim === 'held') return landedElsewhere($, r, item, !noChange)
+    if (landedClaim === 'error') await tellFailOpen($, r, 'the record of landed milestones')
     // The milestone's worktrees go; a dirty one stays for a look.
     for (const path of new Set([item.worktree, r.worktrees[item.headRef]].filter((p): p is string => p !== undefined))) {
       await run($, ['git', '-C', r.root, 'worktree', 'remove', path], r.root)
@@ -952,7 +1034,13 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     }
     const merged = update({ state: 'merged', note: undefined })
     // Nothing changed, so there is nothing to deploy.
-    if (!noChange && r.deploy !== undefined && !(await superseded($, r))) next = await deployAfter($, next, r.deploy, landed)
+    if (!noChange && r.deploy !== undefined && !(await superseded($, r))) {
+      // Merged and due to deploy is on the record before the deploy runs: a tick that dies in
+      // it leaves the landing booked, and the final check deploys what it missed.
+      next = { ...next, deployDue: true }
+      await writeRecord($, { ...next, ships: next.ships.map(s => (s.headRef === item.headRef ? merged : s)) })
+      next = await deployAfter($, next, r.deploy, landed)
+    }
     return { r: next, item: merged }
   }
 
@@ -1004,18 +1092,34 @@ async function mergedCiPending($: EngineInterface, r: AutoRecord): Promise<boole
   return ran.exitCode === 0 && Number.parseInt(ran.stdout.trim(), 10) > 0
 }
 
+// The final check, judged on what was merged: a fresh detached checkout of the default
+// branch. Its path is fixed, so it is locked like the deploy's (1.20.4); 'busy' while
+// another process or session holds it.
+async function finalRun($: EngineInterface, r: AutoRecord, check: string): Promise<Run | 'busy'> {
+  const lock = await lockDir($, r.root, 'final', FINAL_LOCK_STALE_MIN)
+  if (lock.claim === 'held') return 'busy'
+  if (lock.claim === 'error') await tellFailOpen($, r, 'the final check lock')
+  const dir = `${r.root}/worktrees/auto-final`
+  try {
+    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+    await fetchRemote($, r, r.root)
+    const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
+    const ran = made.exitCode === 0 ? await run($, ['bash', '-lc', check], dir, 600_000) : made
+    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+    return ran
+  } finally {
+    await unlockDir($, r.root, 'final', lock)
+  }
+}
+
 async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promise<AutoRecord> {
   if (r.buildOnly === true) return stopRun($, r, `the queue is built (${r.finished} goal(s)); branches are left for review`, 'done')
   const plan = await readText($, FILES(r.root).plan)
   const check = plan === undefined ? undefined : finalCheckOf(plan)
   if (check === undefined) return stopRun($, r, 'auto-plan.md lost its final check')
-  // Judged on what was merged: a fresh detached checkout of the default branch.
-  const dir = `${r.root}/worktrees/auto-final`
-  await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
-  await fetchRemote($, r, r.root)
-  const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
-  const ran = made.exitCode === 0 ? await run($, ['bash', '-lc', check], dir, 600_000) : made
-  await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+  const ran = await finalRun($, r, check)
+  // Held elsewhere: the record, not written here, still says run, so the next tick judges again.
+  if (ran === 'busy') return r
   if (ran.exitCode === 0) {
     r = { ...r, finalCiSince: undefined, finalCiAt: undefined }
     // Done means live: a merge whose deploy was skipped or failed deploys now.
@@ -1023,6 +1127,8 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
     if (spec !== undefined && r.deployDue === true) {
       const result = await deployMerged($, r, spec)
       if (result.scanKnown !== undefined) r = { ...r, scanKnown: result.scanKnown }
+      // Another deploy of the repository still runs: judged and deployed again on a later tick.
+      if (result.kind === 'skipped' && result.busy === true) return r
       if (result.kind === 'skipped') return stopRun($, r, `the final check passed, but the deploy never became runnable: ${result.why}`)
       if (result.kind === 'failed') {
         const next = await deployFailed($, { ...r, phase: 'run' }, spec, `the final deploy failed: ${result.why}`)
@@ -1123,6 +1229,7 @@ async function shipSteps($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   // PRs awaiting a person are polled first: one they landed deploys and goes on.
   for (const waiting of awaitingHuman(r.ships)) {
     const step = await advance($, r, waiting)
+    if (tickLost) return r
     r = { ...step.r, ships: step.r.ships.map(s => (s.headRef === waiting.headRef ? step.item : s)) }
     if (!r.on) return r
   }
@@ -1140,6 +1247,7 @@ async function shipSteps($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
     }
     if (item.state === 'fixing') break
     const step = await advance($, r, item)
+    if (tickLost) return r
     if (!step.r.on) return step.r
     const same = step.item.note !== undefined && step.item.note === item.note && step.item.state === item.state
     const now = await $.clock.now()
@@ -1633,6 +1741,8 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
       return
     }
     if (!got.on) return
+    if (!(await drives($, got))) return
+    tickLost = false
     let r: AutoRecord = { ...got, beatAt: await $.clock.now() }
     await logActivity($, r)
     if ((await readText($, FILES(r.root).stop)) !== undefined) {
@@ -1662,7 +1772,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
     const synced = await agentSync($, r, await $.clock.now())
     if (synced.agent !== r.agent || synced.bridge !== r.bridge) await writeRecord($, synced)
     r = await shipSteps($, await readEvents($, synced))
-    if (!r.on || (await superseded($, r))) return
+    if (tickLost || !r.on || (await superseded($, r))) return
     if ((r.holdStreak ?? 0) >= MAX_HOLD_STREAK) {
       const last = [...r.ships].reverse().find(s => s.state === 'held')
       await stopRun($, r, `${r.holdStreak} milestones in a row were held for one cause (${r.holdCause}), which every later milestone would hit too: ${(last?.note ?? '').slice(0, 200)}`)
@@ -2151,6 +2261,7 @@ export const register: Register = (on, options) => {
     maxWaitHours: Number(options.maxWaitHours ?? 72),
   }
   const pollMs = Math.max(Number(options.ciPollSec ?? 30), 5) * 1000
+  pollEvery = pollMs
   const ciMode = typeof options.ciMode === 'string' ? options.ciMode : 'auto'
   const alwaysOnDefault = options.alwaysOn === true
   const minutes = (v: unknown, d: number) => Math.max(Number(v ?? d) || d, 1) * 60_000
