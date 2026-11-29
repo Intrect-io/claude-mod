@@ -3591,6 +3591,8 @@ describe('a start no end follows (1.22.1)', () => {
   const BR3 = 'goal/03-the-cause-of-the-failed-deploy'
   const BR4 = 'goal/04-the-cause-of-the-failed-deploy'
   const line = (e: Record<string, unknown>) => `${JSON.stringify({ ts: '2026-11-29T07:16:36Z', ...e })}\n`
+  // An end the plugin writes during the run carries the run's nonce (1.23.0).
+  const sealed = (w: W, e: Record<string, unknown>) => line({ ...e, nonce: (w.store.get('lognonce:/repo') as { nonce: string }).nonce })
   type Rec = { started: number; finished: number; lost?: string[]; phase: string; logOffset: number; logLast?: string }
   const rec = (w: W) => w.store.get('auto:/repo') as Rec
   // The record and the loop as WAVE's were (2026-11-29): the log read to its end, nothing open.
@@ -3665,14 +3667,14 @@ describe('a start no end follows (1.22.1)', () => {
     const read = line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 })
     // The met was logged after the tick read the log: the cursor is before it.
     seed(w, read, { started: 1, finished: 0, worktrees: { [BR1]: WT1 }, ships: [] })
-    w.files.set(LOG, `${read}${line({ event: 'met', goal: 'add() returns a+b', branch: BR1 })}`)
+    w.files.set(LOG, `${read}${sealed(w, { event: 'met', goal: 'add() returns a+b', branch: BR1 })}`)
     await w.clock.advance(TICK)
     expect(w.files.get(LOG)).not.toContain('"event":"lost-start"')
     expect(rec(w).finished).toBe(1)
     expect(rec(w).lost).toBeUndefined()
     // A lost start whose end shows up later (a torn read): counted finished once only.
     seed(w, line({ event: 'start', goal: 'add() returns a+b', worktree: WT1, branch: BR1 }), { started: 1, finished: 1, lost: [BR1], worktrees: { [BR1]: WT1 }, ships: [] })
-    w.files.set(LOG, `${w.files.get(LOG)}${line({ event: 'blocked', goal: 'add() returns a+b', branch: BR1, reason: 'late' })}`)
+    w.files.set(LOG, `${w.files.get(LOG)}${sealed(w, { event: 'blocked', goal: 'add() returns a+b', branch: BR1, reason: 'late' })}`)
     await w.clock.advance(TICK)
     expect(rec(w).finished).toBe(1)
   })
