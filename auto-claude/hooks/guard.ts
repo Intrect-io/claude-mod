@@ -3,10 +3,30 @@
 // Regexes are a second line of defence; worktree isolation and the push rules
 // are the first.
 
+import { globToRegExp, protectedHits } from './verify'
+import { shellWrites } from './shell'
+
 export type GuardContext = {
   repoRoot: string
   worktree: string
   extraDeny: readonly string[]
+  // The disk ignores case (APFS, 1.22.0): paths are compared folded.
+  caseInsensitive?: boolean
+}
+
+// A path as the file system would reach it, by spelling alone (1.22.0): a
+// relative path is taken from `base`, then `.` and `..` segments are resolved and
+// repeated or trailing `/` dropped. Symbolic links are the caller's to resolve
+// (register.ts realpaths the longest existing prefix and checks that too).
+export function lexicalPath(path: string, base: string): string {
+  const joined = path.startsWith('/') ? path : `${base.replace(/\/+$/, '')}/${path}`
+  const out: string[] = []
+  for (const seg of joined.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') out.pop()
+    else out.push(seg)
+  }
+  return `/${out.join('/')}`
 }
 
 const DEPLOY =
@@ -51,7 +71,7 @@ export function checkBash(raw: string, ctx: GuardContext): string | undefined {
     if (!/r/i.test(flags) || !/f/.test(flags)) continue
     for (const target of (rm[3] ?? '').trim().split(/\s+/)) {
       if (target === '') continue
-      if (!isSafeRmTarget(target, ctx.worktree)) {
+      if (!isSafeRmTarget(target, ctx.worktree, ctx.caseInsensitive === true)) {
         return `Autonomous loop: rm -rf ${target} is refused; only paths inside ${ctx.worktree} (or relative ones without ..) may be removed.`
       }
     }
@@ -126,21 +146,25 @@ export function waitsLong(raw: string): boolean {
     })
 }
 
-function isSafeRmTarget(target: string, worktree: string): boolean {
+function isSafeRmTarget(target: string, worktree: string, caseInsensitive = false): boolean {
   const bare = target.replace(/^['"]|['"]$/g, '')
-  if (bare.includes('..') || bare.startsWith('~') || bare.includes('$') || bare === '*' || bare === '.' || bare === '/') {
+  if (bare.startsWith('~') || bare.includes('$') || bare === '*' || bare === '.' || bare === '/') {
     return false
   }
-  if (bare.startsWith('/')) return isInside(bare, worktree)
-
-  return true
+  // Resolved as checkPath resolves (1.22.0): `a/../../x` climbs out and is refused, `a/../b` is fine.
+  const resolved = lexicalPath(bare, worktree)
+  return isInside(resolved, worktree, caseInsensitive) && resolved !== lexicalPath(worktree, '/')
 }
 
 // Edits inside the repository but outside the goal's worktree would change the
 // main checkout; anything outside the repository (scratch, memory) is allowed.
-export function checkPath(filePath: string, ctx: GuardContext): string | undefined {
-  if (!filePath.startsWith('/')) return undefined
-  if (isInside(filePath, ctx.repoRoot) && !isInside(filePath, ctx.worktree)) {
+// The path is resolved first (1.22.0), relative ones from the worktree, so
+// `<worktree>/../../src/a.ts`, `../../src/a.ts` and an upper-case spelling of the
+// repository on a case-insensitive disk are judged where they land.
+export function checkPath(rawPath: string, ctx: GuardContext): string | undefined {
+  const filePath = lexicalPath(rawPath, ctx.worktree)
+  const ci = ctx.caseInsensitive === true
+  if (isInside(filePath, ctx.repoRoot, ci) && !isInside(filePath, ctx.worktree, ci)) {
     return `Autonomous loop: edits inside the repository must stay in the goal's worktree ${ctx.worktree}.`
   }
 
@@ -160,8 +184,63 @@ export function uncommitted(porcelain: string): string[] {
     .filter(line => !(line.startsWith('??') && ARTIFACT.test(line.slice(3).trim())))
 }
 
-export function isInside(path: string, dir: string): boolean {
-  const base = dir.endsWith('/') ? dir : `${dir}/`
+export function isInside(path: string, dir: string, caseInsensitive = false): boolean {
+  const p = caseInsensitive ? path.toLowerCase() : path
+  const d = caseInsensitive ? dir.toLowerCase() : dir
+  const base = d.endsWith('/') ? d : `${d}/`
 
-  return path === dir || path.startsWith(base)
+  return p === d || p.startsWith(base)
+}
+
+// Protected paths refused when written (1.22.0), not only when the PR opens:
+// a write to a path the protected globs match is refused unless the milestone's
+// own line names it (the path itself, or a glob in the line that matches it),
+// because the plan decided at plan time which protected files a milestone may
+// change. Paths are resolved as checkPath resolves them and taken relative to
+// the worktree (or to the repository, for the main checkout).
+export type ProtectedContext = { repoRoot: string; worktree: string; globs: readonly string[]; line: string; caseInsensitive?: boolean }
+
+export function protectedWrite(paths: readonly string[], ctx: ProtectedContext): string | undefined {
+  const ci = ctx.caseInsensitive === true
+  const fold = (t: string) => (ci ? t.toLowerCase() : t)
+  const line = fold(ctx.line)
+  const lineGlobs = ctx.line.split(/[\s,;()`'"]+/).filter(t => /[*?{]/.test(t) && t.includes('/')).map(t => globToRegExp(fold(t.replace(/[.:]+$/, ''))))
+  for (const raw of paths) {
+    const abs = lexicalPath(raw, ctx.worktree)
+    const base = isInside(abs, ctx.worktree, ci) ? ctx.worktree : isInside(abs, ctx.repoRoot, ci) ? ctx.repoRoot : undefined
+    if (base === undefined) continue
+    const rel = abs.slice(lexicalPath(base, '/').length).replace(/^\//, '')
+    if (rel === '') continue
+    const hit = protectedHits([fold(rel)], ctx.globs.map(fold))
+    if (hit.length === 0) continue
+    const named = line.includes(fold(rel)) || lineGlobs.some(re => re.test(fold(rel)))
+    if (named) continue
+    return `Autonomous loop: ${rel} is a protected path and this milestone's line does not name it, so it is refused before it is written (protected files decide how the run's own work is judged). If the milestone truly needs it, stop and call mcp__auto-claude__defer_goal with category human-decision, saying which file and why.`
+  }
+  return undefined
+}
+
+// The same rule for a Bash command (1.22.0): what it writes, removes or moves,
+// read with the quote-aware lexer (shell.ts shellWrites), relative paths taken
+// from the worktree.
+export function protectedBashWrite(command: string, ctx: ProtectedContext): string | undefined {
+  return protectedWrite(shellWrites(command), ctx)
+}
+
+// Both write-time rules for a Bash command. The hook cannot see the shell's own
+// folder, so an absolute path is judged by checkPath, and a relative one only
+// by the protected rule, taken from the worktree and from the session's folder
+// (either may be where the shell stands).
+export function bashWriteRefusal(command: string, ctx: ProtectedContext, sessionCwd: string): string | undefined {
+  const writes = shellWrites(command)
+  const g: GuardContext = { repoRoot: ctx.repoRoot, worktree: ctx.worktree, extraDeny: [], caseInsensitive: ctx.caseInsensitive }
+  for (const p of writes) {
+    if (!p.startsWith('/')) continue
+    const why = checkPath(p, g)
+    if (why !== undefined) return `${why} (the command writes ${p})`
+  }
+  const fromWorktree = protectedWrite(writes, ctx)
+  if (fromWorktree !== undefined) return fromWorktree
+  if (sessionCwd === '' || lexicalPath(sessionCwd, '/') === lexicalPath(ctx.worktree, '/')) return undefined
+  return protectedWrite(writes.filter(p => !p.startsWith('/')).map(p => lexicalPath(p, sessionCwd)), ctx)
 }

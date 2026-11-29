@@ -4,7 +4,8 @@ import { activityFor } from './agent'
 
 import { findingsOf, parseDeploy, scriptsOf, specOfPlan } from './deploy'
 import { parseVerdict, transcriptTail } from './evaluator'
-import { checkBash, checkPath, deploysSomething, uncommitted, waitsLong } from './guard'
+import { bashWriteRefusal, checkBash, checkPath, deploysSomething, lexicalPath, protectedBashWrite, protectedWrite, uncommitted, waitsLong } from './guard'
+import { drillViewFor } from './drill'
 import { guardRefusal, maxBranchSeq, serial } from './loop'
 import { bashEffects, shellWrites } from './shell'
 import type { ShipState } from '../types'
@@ -1075,5 +1076,85 @@ describe('shell (1.21.1)', () => {
     expect(bashEffects('git apply fix.patch').opaque).toBe(true)
     expect(bashEffects('npm install').opaque).toBe(true)
     expect(bashEffects('ls').opaque).toBe(false)
+  })
+})
+
+describe('write-time guards (1.22.0)', () => {
+  const WT = '/repo/worktrees/goal-01-x'
+  const G = { repoRoot: '/repo', worktree: WT, extraDeny: [] as string[] }
+  const P = { repoRoot: '/repo', worktree: WT, globs: [...BUILTIN_PROTECTED, 'auto-claude/hooks/guard.ts', 'fixtures/**'], line: 'auto-claude 1.22.0: speed up the parser in src/p.ts' }
+
+  test('checkPath resolves .. before it compares: a climb out of the worktree into the main checkout is refused', () => {
+    expect(checkPath(`${WT}/../../src/a.ts`, G)).toContain('worktree')
+    expect(checkPath(`${WT}/src/../lib/a.ts`, G)).toBeUndefined()
+    expect(lexicalPath(`${WT}/../../src/a.ts`, '/')).toBe('/repo/src/a.ts')
+  })
+
+  test('checkPath resolves a relative path from the worktree', () => {
+    expect(checkPath('../../src/a.ts', G)).toContain('worktree')
+    expect(checkPath('src/a.ts', G)).toBeUndefined()
+    expect(checkPath('../../../tmp/x', G)).toBeUndefined()
+  })
+
+  test('checkPath folds case on a case-insensitive disk only', () => {
+    expect(checkPath('/REPO/src/a.ts', { ...G, caseInsensitive: true })).toContain('worktree')
+    expect(checkPath('/REPO/src/a.ts', G)).toBeUndefined()
+    expect(checkPath('/repo/WORKTREES/GOAL-01-X/a.ts', { ...G, caseInsensitive: true })).toBeUndefined()
+  })
+
+  test('checkPath and rm -rf judge a path the same way', () => {
+    expect(checkBash('rm -rf build/../dist', G)).toBeUndefined()
+    expect(checkBash('rm -rf build/../../../src', G)).toContain('refused')
+    expect(checkBash(`rm -rf ${WT}`, G)).toContain('refused')
+  })
+
+  test('protected write: a protected path the line does not name is refused before it is written', () => {
+    expect(protectedWrite([`${WT}/.github/workflows/ci.yml`], P)).toContain('.github/workflows/ci.yml is a protected path')
+    expect(protectedWrite(['auto-claude/hooks/guard.ts'], P)).toContain('defer_goal')
+    expect(protectedWrite(['fixtures/factory-v1/cases.json'], P)).toContain('protected')
+    expect(protectedWrite(['src/p.ts', `${WT}/README.md`, '/tmp/x'], P)).toBeUndefined()
+  })
+
+  test('protected write: a path the line names, or a glob in the line matches, may be written', () => {
+    expect(protectedWrite(['auto-claude/hooks/guard.ts'], { ...P, line: 'auto-claude 1.22.0: auto-claude/hooks/guard.ts checkPath resolves the path' })).toBeUndefined()
+    expect(protectedWrite(['fixtures/factory-v1/cases.json'], { ...P, line: 'fixtures/factory-v1/** holds the contract' })).toBeUndefined()
+    expect(protectedWrite(['fixtures/tamper-v1/run.ts'], { ...P, line: 'fixtures/factory-v1/** holds the contract' })).toContain('protected')
+  })
+
+  test('protected write: Bash writes are read with the shell lexer, quoted prose is not a write', () => {
+    expect(protectedBashWrite(`sed -i 's/a/b/' .github/workflows/ci.yml`, P)).toContain('protected')
+    expect(protectedBashWrite(`echo x >> '.claude/protected.json'`, P)).toContain('protected')
+    expect(protectedBashWrite('git commit -m "touch .github/workflows/ci.yml; rm .claude/protected.json"', P)).toBeUndefined()
+    expect(protectedBashWrite('cat .github/workflows/ci.yml', P)).toBeUndefined()
+  })
+
+  test('checkPath for Bash: an absolute write into the main checkout is refused; relative writes only meet the protected rule, from both folders', () => {
+    expect(bashWriteRefusal('echo fixed > /repo/notes.txt', P, '/repo')).toContain('worktree')
+    expect(bashWriteRefusal(`echo x > ${WT}/notes.txt`, P, '/repo')).toBeUndefined()
+    expect(bashWriteRefusal('echo x > notes.txt', P, '/repo')).toBeUndefined()
+    expect(bashWriteRefusal('mkdir -p .github/workflows && echo x > .github/workflows/ci.yml', P, '/repo')).toContain('protected')
+    expect(bashWriteRefusal('git commit -m "x > /repo/notes.txt"', P, '/repo')).toBeUndefined()
+  })
+
+  test('protected write: case is folded on a case-insensitive disk', () => {
+    expect(protectedWrite(['.GitHub/Workflows/ci.yml'], { ...P, caseInsensitive: true })).toContain('protected')
+  })
+})
+
+describe('drill', () => {
+  test('drill: off when unset, empty, 0, false, a climbing relative value or the root', () => {
+    for (const v of [undefined, '', '0', 'false', 'off', 'no', '../x', '/']) expect(drillViewFor(v, '/work/ws')).toBeNull()
+  })
+
+  test('drill: 1 is the session folder; a relative value is a worktree inside the session folder', () => {
+    expect(drillViewFor('1', '/work/repo/worktrees/g1')).toMatchObject({ repoRoot: '/work/repo', worktree: '/work/repo/worktrees/g1', line: '' })
+    expect(drillViewFor('worktrees/g1', '/tmp/ws', 'a line')).toEqual({ repoRoot: '/tmp/ws', worktree: '/tmp/ws/worktrees/g1', branch: 'drill', extraDeny: [], line: 'a line' })
+  })
+
+  test('drill: its view only adds the milestone guards', () => {
+    const view = drillViewFor('worktrees/g1', '/tmp/ws')
+    expect(guardRefusal({ tool: 'Edit', file_path: '/tmp/ws/notes.txt' }, view, false)).toContain('worktree')
+    expect(guardRefusal({ tool: 'Edit', file_path: '/tmp/ws/worktrees/g1/a.py' }, view, false)).toBeUndefined()
+    expect(guardRefusal({ tool: 'Edit', file_path: '/tmp/ws/notes.txt' }, null, false)).toBeUndefined()
   })
 })
