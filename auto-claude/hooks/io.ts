@@ -48,12 +48,15 @@ export async function claimDir($: EngineInterface, root: string, dir: string): P
   return (await run($, ['test', '-d', dir], root, 15_000)).exitCode === 0 ? 'held' : 'error'
 }
 
-// A lock directory, LOCKS/<name>.lock. One older than `staleMin` minutes belongs to a
-// process that died holding it, and is taken over. `waitMs`: how long a lock held by
-// someone else is waited for, polled every LOCK_POLL_MS.
+// A lock directory, LOCKS/<name>.lock, with its holder's token in it (`owner`). One older
+// than `staleMin` minutes belongs to a process that died holding it, or hung: it is moved
+// aside (`mv` is atomic, so of two processes taking it over one does) and claimed anew. The
+// holder it was taken from may still finish; its unlock then finds another token and leaves
+// the lock alone. `waitMs`: how long a lock held by someone else is waited for.
 const LOCK_POLL_MS = 10_000
 export const lockPath = (root: string, name: string) => `${LOCKS(root)}/${name}.lock`
-export async function lockDir($: EngineInterface, root: string, name: string, staleMin: number, waitMs = 0): Promise<Claim> {
+export type Lock = { claim: Claim; token?: string }
+export async function lockDir($: EngineInterface, root: string, name: string, staleMin: number, waitMs = 0): Promise<Lock> {
   const dir = lockPath(root, name)
   const until = (await $.clock.now()) + waitMs
   for (;;) {
@@ -61,16 +64,26 @@ export async function lockDir($: EngineInterface, root: string, name: string, st
     if (got === 'held') {
       const old = await run($, ['find', dir, '-maxdepth', '0', '-mmin', `+${staleMin}`], root, 15_000)
       if (old.exitCode === 0 && old.stdout.trim() !== '') {
-        await run($, ['rm', '-rf', dir], root, 15_000)
+        const aside = `${dir}.stale-${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
+        if ((await run($, ['mv', dir, aside], root, 15_000)).exitCode === 0) await run($, ['rm', '-rf', aside], root, 15_000)
         got = await claimDir($, root, dir)
       }
     }
-    if (got !== 'held' || (await $.clock.now()) + LOCK_POLL_MS > until) return got
+    if (got === 'got') {
+      const token = `${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
+      // Without its token the lock is still held; its unlock then removes it unchecked.
+      const kept = await $.fs.write(`${dir}/owner`, token).then(() => true, () => false)
+      return kept ? { claim: 'got', token } : { claim: 'got' }
+    }
+    if (got === 'error' || (await $.clock.now()) + LOCK_POLL_MS > until) return { claim: got }
     await $.clock.sleep(LOCK_POLL_MS)
   }
 }
-export async function unlockDir($: EngineInterface, root: string, name: string): Promise<void> {
-  await run($, ['rm', '-rf', lockPath(root, name)], root, 15_000)
+export async function unlockDir($: EngineInterface, root: string, name: string, lock: Lock): Promise<void> {
+  if (lock.claim !== 'got') return
+  const dir = lockPath(root, name)
+  if (lock.token !== undefined && (await readText($, `${dir}/owner`))?.trim() !== lock.token) return
+  await run($, ['rm', '-rf', dir], root, 15_000)
 }
 
 // A claim or lock that could not be made is told once per process and repository, not on every merge.

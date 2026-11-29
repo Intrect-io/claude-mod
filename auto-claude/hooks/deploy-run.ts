@@ -36,12 +36,12 @@ export type DeployResult = ({ kind: 'ok' } | { kind: 'skipped'; why: string; bus
 // as `busy`, and stays due.
 export async function deployMerged($: EngineInterface, r: AutoRecord, spec: DeploySpec): Promise<DeployResult> {
   const lock = await lockDir($, r.root, 'deploy', DEPLOY_LOCK_STALE_MIN, DEPLOY_LOCK_WAIT_MS)
-  if (lock === 'held') return { kind: 'skipped', why: `another deploy of this repository is still running (${lockPath(r.root, 'deploy')})`, busy: true }
-  if (lock === 'error') await tellFailOpen($, r, 'the deploy lock')
+  if (lock.claim === 'held') return { kind: 'skipped', why: `another deploy of this repository is still running (${lockPath(r.root, 'deploy')})`, busy: true }
+  if (lock.claim === 'error') await tellFailOpen($, r, 'the deploy lock')
   try {
     return await deployLocked($, r, spec)
   } finally {
-    if (lock === 'got') await unlockDir($, r.root, 'deploy')
+    await unlockDir($, r.root, 'deploy', lock)
   }
 }
 

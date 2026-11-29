@@ -258,7 +258,7 @@ The cause was two Claude Code processes on one session: one started on 11-24, an
 - **One deploy, and one final check, at a time.** `deployMerged` takes `.git/auto-claude/deploy.lock` before it touches `worktrees/auto-deploy`. The final check takes `final.lock` before it touches `worktrees/auto-final`.
   - A deploy waits up to 5 min for another one to finish. After that it is skipped as busy and stays due.
   - A final check, or a final deploy, that finds its lock held runs again on a later tick. The run does not stop.
-  - A lock older than 90 min (deploy) or 30 min (final check) was left by a process that died, and is taken over.
+  - A lock older than 90 min (deploy) or 30 min (final check) was left by a process that died or hung. It is moved aside with `mv`, which is atomic, and claimed anew. Each lock holds its holder's token (`owner`), so the holder it was taken from, when it ends, leaves the new lock alone.
 - **When a claim or lock cannot be made** (no `.git` directory, a permission), the run goes on as before 1.20.4 and says so once.
 - **Every process needs 1.20.4 for this.** A process still on 1.20.3 ignores the beat and the locks. Reload every session of the repository (`/reload-plugins`), or close the extra process.
 

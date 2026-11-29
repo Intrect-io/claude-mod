@@ -3409,7 +3409,7 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
   // deployMerged on a host of its own: atomic mkdir, a deploy command that answers when let
   // go, and a clock whose sleeps resolve only when the test moves it.
   function host() {
-    const h = { now: 0, runs: [] as string[], dirs: new Set<string>(), sleeps: [] as Array<{ at: number; go: () => void }>, release: () => {} }
+    const h = { now: 0, runs: [] as string[], dirs: new Set<string>(), stale: new Set<string>(), files: new Map<string, string>(), sleeps: [] as Array<{ at: number; go: () => void }>, release: () => {} }
     const hold = new Promise<void>(resolve => {
       h.release = resolve
     })
@@ -3417,6 +3417,14 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     const $ = {
       clock: { now: async () => h.now, sleep: (ms: number) => new Promise<void>(go => void h.sleeps.push({ at: h.now + ms, go })) },
       ui: { toast: () => {}, notify: async () => ({}) },
+      fs: {
+        write: async (path: string, text: string) => void h.files.set(path, text),
+        read: async (path: string) => {
+          const t = h.files.get(path)
+          if (t === undefined) throw new Error(`ENOENT ${path}`)
+          return t
+        },
+      },
       process: {
         run: async (argv: string[], init: { cwd: string }) => {
           h.runs.push(argv.join(' '))
@@ -3426,7 +3434,19 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
             h.dirs.add(String(arg))
             return res(0)
           }
-          if (cmd === 'rm') h.dirs.delete(String(argv.at(-1)))
+          if (cmd === 'rm') {
+            const dir = String(argv.at(-1))
+            h.dirs.delete(dir)
+            for (const f of [...h.files.keys()]) if (f.startsWith(`${dir}/`)) h.files.delete(f)
+          }
+          if (cmd === 'mv') {
+            const [from, to] = [String(argv[1]), String(argv[2])]
+            if (!h.dirs.delete(from)) return res(1)
+            h.dirs.add(to)
+            h.stale.delete(from)
+            for (const f of [...h.files.keys()]) if (f.startsWith(`${from}/`)) h.files.delete(f)
+          }
+          if (cmd === 'find') return { ...res(0), stdout: h.stale.has(String(arg)) ? `${arg}\n` : '' }
           if (cmd === 'test' && arg === '-d') return res(h.dirs.has(String(argv[2])) ? 0 : 1)
           if (cmd === 'bash' && init.cwd.endsWith('/worktrees/auto-deploy')) await hold
           return res(0)
@@ -3487,5 +3507,29 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     expect(await got).toMatchObject({ kind: 'skipped', busy: true })
     expect(h.runs.some(a => a.includes('/repo/worktrees/auto-deploy'))).toBe(false)
     expect(h.dirs.has('/repo/.git/auto-claude/deploy.lock')).toBe(true)
+  })
+
+  test('a lock left by a hung process is taken over; the holder it was taken from, when it ends, leaves the new one alone', async () => {
+    const { h, $, advance } = host()
+    const LOCK = '/repo/.git/auto-claude/deploy.lock'
+    const first = deployMerged($, R, SPEC)
+    await advance(0)
+    const firstToken = h.files.get(`${LOCK}/owner`)
+    expect(firstToken).toBeDefined()
+    // 90 min on, the first has not ended: its lock reads as stale, and a second deploy takes it over.
+    h.stale.add(LOCK)
+    const second = deployMerged($, R, SPEC)
+    await advance(0)
+    expect(h.runs.filter(a => a.startsWith(`mv ${LOCK} ${LOCK}.stale-`))).toHaveLength(1)
+    const secondToken = h.files.get(`${LOCK}/owner`)
+    expect(secondToken).toBeDefined()
+    expect(secondToken).not.toBe(firstToken)
+    // Both deploy commands answer now. The first ends first and must not remove the second's lock.
+    h.release()
+    await advance(0)
+    expect((await first).kind).toBe('ok')
+    expect((await second).kind).toBe('ok')
+    expect(h.runs.filter(a => a === `rm -rf ${LOCK}`)).toHaveLength(1)
+    expect(h.dirs.has(LOCK)).toBe(false)
   })
 })

@@ -1097,8 +1097,8 @@ async function mergedCiPending($: EngineInterface, r: AutoRecord): Promise<boole
 // another process or session holds it.
 async function finalRun($: EngineInterface, r: AutoRecord, check: string): Promise<Run | 'busy'> {
   const lock = await lockDir($, r.root, 'final', FINAL_LOCK_STALE_MIN)
-  if (lock === 'held') return 'busy'
-  if (lock === 'error') await tellFailOpen($, r, 'the final check lock')
+  if (lock.claim === 'held') return 'busy'
+  if (lock.claim === 'error') await tellFailOpen($, r, 'the final check lock')
   const dir = `${r.root}/worktrees/auto-final`
   try {
     await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
@@ -1108,7 +1108,7 @@ async function finalRun($: EngineInterface, r: AutoRecord, check: string): Promi
     await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
     return ran
   } finally {
-    if (lock === 'got') await unlockDir($, r.root, 'final')
+    await unlockDir($, r.root, 'final', lock)
   }
 }
 
