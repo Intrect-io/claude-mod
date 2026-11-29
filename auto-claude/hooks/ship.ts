@@ -8,6 +8,48 @@ import type { AutoRecord, ShipItem, ShipState } from '../types'
 // a record from before `last`.
 export type LogEntry = { event: string; goal?: string; branch?: string; worktree?: string; reason?: string }
 
+// The loop events that end a started milestone: the line is closed (met,
+// blocked, deferred) or back in the queue waiting on its command.
+export const END_EVENTS: ReadonlySet<string> = new Set(['met', 'blocked', 'deferred', 'waiting'])
+
+// Starts no end will ever follow (1.22.1). Two Claude Code processes on one
+// session (WAVE, 2026-11-29, before 1.20.4) both started a milestone: the
+// second overwrote the loop's open milestone with its own, so the first was
+// logged as started and never ended, and `started` stayed one above
+// `finished` for good; nextOrFinish never ran the final check and startWanted
+// never started another line. A started branch is lost when, with nothing
+// being built (`current` read before the log: the loop logs a milestone's end
+// before it clears it, loop.ts finishGoal):
+// - its start is still in the log (the log keeps its last 2000 lines, and an
+//   end always comes after its start, so a start in the log has its end there
+//   too when there is one);
+// - no end event for its branch is anywhere in the log, read or not: one not
+//   read yet is readEvents' to count on the next tick;
+// - it is not the milestone being built, nor counted lost already;
+// - no pending queue line has its condition: its line was closed.
+// `started`: the branches this run started (the record's worktrees).
+export function lostStarts(logText: string, started: readonly string[], current: string | undefined, pending: ReadonlySet<string>, lost: readonly string[] = []): string[] {
+  const starts = new Map<string, string | undefined>()
+  const ended = new Set<string>()
+  for (const line of logText.split('\n')) {
+    if (line.trim() === '') continue
+    let e: LogEntry
+    try {
+      e = JSON.parse(line) as LogEntry
+    } catch {
+      continue
+    }
+    if (typeof e.branch !== 'string') continue
+    if (e.event === 'start') starts.set(e.branch, e.goal)
+    else if (END_EVENTS.has(e.event)) ended.add(e.branch)
+  }
+  return started.filter(branch => {
+    if (branch === current || lost.includes(branch) || ended.has(branch) || !starts.has(branch)) return false
+    const goal = starts.get(branch)
+    return goal !== undefined && !pending.has(goal)
+  })
+}
+
 export function readLog(text: string, offset: number, last?: string): { entries: LogEntry[]; offset: number; last?: string; held?: true } {
   const lines = text.split('\n').filter(line => line.trim() !== '')
   let from: number
