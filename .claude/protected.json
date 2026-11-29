@@ -1,10 +1,7 @@
 {
   "paths": [
     "harness/hooks/guards.ts",
-    "harness/hooks/doc-guards.ts",
     "harness/hooks/tamper.ts",
-    "harness/hooks/extra-guards.ts",
-    "harness/hooks/linear-guard.ts",
     "auto-claude/hooks/guard.ts",
     "auto-claude/hooks/loop.ts",
     "auto-claude/hooks/evaluator.ts",
