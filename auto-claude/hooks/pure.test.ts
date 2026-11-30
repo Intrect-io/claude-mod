@@ -20,6 +20,7 @@ import { issueCandidates } from './agent'
 import { age, liveLabel } from './live'
 import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
+import { movingProgress } from './register'
 import { awaitingHuman, nextStacked, capReached, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, unfinished, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
@@ -1178,5 +1179,59 @@ describe('lostStarts (1.22.1)', () => {
     expect(lostStarts(log, ['goal/170-trimmed', B], undefined, new Set())).toEqual([])
     // A torn line in the middle is skipped, not taken for an end.
     expect(lostStarts(`${log}\n{"event":"met","goal":"g","bra`, [A, B], undefined, new Set())).toEqual([A])
+  })
+})
+
+describe('progress while a line waits (1.23.0)', () => {
+  const H = 3_600_000
+
+  test('the queue grammar takes progress and every in any order, and requeueItem keeps them', () => {
+    const canonical = parseQueue('- [ ] train M31 :: check: true :: after: test -f done :: alive: tmux has-session -t m31 :: progress: tail -1 runs/m31.log :: every: 30m :: within: 9h\n')[0]!
+    expect(canonical).toMatchObject({ condition: 'train M31', check: 'true', after: 'test -f done', alive: 'tmux has-session -t m31', progress: 'tail -1 runs/m31.log', everyMs: 30 * 60_000, withinMs: 9 * H })
+    // A person's own order: within before the commands, progress before alive.
+    const shuffled = parseQueue('- [ ] train M31 :: check: true :: within: 9h :: after: test -f done :: progress: tail -1 runs/m31.log :: alive: tmux has-session -t m31 :: every: 30m\n')[0]!
+    expect(shuffled).toMatchObject({ after: 'test -f done', alive: 'tmux has-session -t m31', progress: 'tail -1 runs/m31.log', everyMs: 30 * 60_000, withinMs: 9 * H })
+    // A command keeps its own `::` when no field follows it.
+    expect(parseQueue('- [ ] a :: check: x :: after: echo "a :: b" | grep -q b\n')[0]?.after).toBe('echo "a :: b" | grep -q b')
+    const text = requeueItem('- [ ] a :: check: x\n', 'a', { after: 'test -f done', progress: 'tail -1\n log', every: '2h', within: '9h' }, 'goal/03-a', 'waiting')
+    expect(parseQueue(text)[0]).toMatchObject({ after: 'test -f done', progress: 'tail -1 log', everyMs: 2 * H, withinMs: 9 * H, base: 'goal/03-a' })
+  })
+
+  test('planning refuses progress without after, and a progress that reads a milestone worktree', () => {
+    expect(validatePlan(PLAN, '- [ ] a :: check: x :: progress: tail -1 log\n- [ ] b :: check: y\n', true).ok).toBe(false)
+    expect(validatePlan(PLAN, '- [ ] a :: check: x :: after: test -f d :: progress: tail -1 worktrees/goal-03-a/log\n- [ ] b :: check: y\n', true).ok).toBe(false)
+    expect(validatePlan(PLAN, '- [ ] a :: check: x :: after: test -f d :: progress: tail -1 ~/runs/log :: every: 1h\n- [ ] b :: check: y\n', true).ok).toBe(true)
+  })
+
+  test('a job whose progress moves is left out of maxWaitHours; a stalled or silent one is not', () => {
+    const caps = { maxRounds: 3, maxMerges: 20, maxHours: 24, maxWaitHours: 72 }
+    // 20 days of 7 h trainings: 460 h waited, all of it moving.
+    expect(capReached({ merges: 0, startedAt: 0, waitedMs: 460 * H, movingWaitedMs: 460 * H }, caps, 480 * H)).toBeUndefined()
+    expect(capReached({ merges: 0, startedAt: 0, waitedMs: 460 * H, movingWaitedMs: 0 }, caps, 480 * H)).toContain('time cap')
+    // Moving time never counts for more than the waiting it is part of.
+    expect(capReached({ merges: 0, startedAt: 0, waitedMs: 10 * H, movingWaitedMs: 500 * H }, caps, 40 * H)).toContain('time cap')
+    const item = { progress: 'tail -1 log', everyMs: H }
+    const w = { since: 0, progressAt: 10 * H, progressExit: 0, progressSame: 0 }
+    expect(movingProgress(w, item, 11 * H)).toBe(true)
+    expect(movingProgress(w, item, 13 * H)).toBe(false)
+    expect(movingProgress({ ...w, progressSame: 1 }, item, 11 * H)).toBe(false)
+    expect(movingProgress({ ...w, progressExit: 1 }, item, 11 * H)).toBe(false)
+    expect(movingProgress({ ...w, progressExit: 2 }, item, 11 * H)).toBe(true)
+    expect(movingProgress(w, { progress: undefined }, 11 * H)).toBe(false)
+    expect(movingProgress({ ...w, ok: true }, item, 11 * H)).toBe(false)
+  })
+
+  test('the status line shows the job\'s own progress, and a stall in red', () => {
+    const now = 10 * H
+    const at = (over: Partial<LiveFacts['waits'][number]>) => liveLabel({ now, phase: 'run', awaiting: [], judging: false, quietSince: now, waits: [{ since: now - 3 * H, checkedAt: now - 60_000, ...over }] })
+    expect(at({ progressOut: 'ep 14/40 loss 0.231' })).toBe('wait 3h0m, ep 14/40 loss 0.231')
+    expect(at({ progressOut: 'epoch 14/40 train_loss 0.2310 val 0.2412 eta 3h10m' })).toBe('wait 3h0m, epoch 14/40 train_loss 0.2310 v…')
+    expect(at({ progressOut: 'ep 14', progressSame: 2 })).toBe('!wait 3h0m, progress stalled')
+    expect(at({ progressOut: 'ep 14', progressSame: 1 })).toBe('wait 3h0m, ep 14')
+  })
+
+  test('the wait refusal and the milestone policy point a long job at progress, not a cron', () => {
+    expect(guardRefusal({ tool: 'CronCreate' }, null, true)).toContain('progress command')
+    expect(guardRefusal({ tool: 'CronCreate' }, null, true)).toContain('every hour')
   })
 })

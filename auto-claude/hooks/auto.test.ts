@@ -107,6 +107,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     rebaseFails: false,
     // Exits of particular `bash -lc <command>` runs (a wait's after and alive), over checkExit.
     cmdExit: new Map<string, number>(),
+    // What those runs print (a wait's progress).
+    cmdOut: new Map<string, string>(),
+    // Slack webhook posts through $.http.fetch (the text of each), and whether Slack refuses them.
+    slack: [] as string[],
+    slackDown: false,
     // The deploy scan `scan-tool`: its exit and output on the merged head, and on the commit the run started from.
     scanHead: { code: 0, out: '' },
     scanBase: { code: 0, out: '' },
@@ -158,6 +163,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
   on('ui.notify', (_, e) => {
     w.notifies.push(e.text)
     return { value: { isSent: true as const, channel: 'terminal_bell' as const } }
+  })
+  on('http.fetch', (_, e) => {
+    if (w.slackDown) return { value: { status: 500, ok: false, headers: {}, text: `boom at ${e.url}` } }
+    w.slack.push(String((JSON.parse(e.init?.body ?? '{}') as { text?: string }).text))
+    return { value: { status: 200, ok: true, headers: {}, text: 'ok' } }
   })
   on('session.usage', () => ({ value: { context: { window: 200_000, percent: w.contextPercent } } as never }))
   on('session.compact', () => {
@@ -299,7 +309,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
       const s = cwd.endsWith('/worktrees/auto-scan-base') ? w.scanBase : w.scanHead
       return ok(s.out, s.code)
     }
-    if (e.argv[0] === 'bash' && w.cmdExit.has(String(e.argv[2]))) return ok('', w.cmdExit.get(String(e.argv[2]))!)
+    if (e.argv[0] === 'bash' && w.cmdExit.has(String(e.argv[2]))) return ok(w.cmdOut.get(String(e.argv[2])) ?? '', w.cmdExit.get(String(e.argv[2]))!)
     if (e.argv[0] === 'bash' && cwd.endsWith('/worktrees/auto-deploy')) {
       const done = ok('', String(e.argv[2]).startsWith('curl') ? w.smokeExit : w.deployExit)
       return w.deployHold === undefined ? done : w.deployHold.then(() => done)
@@ -3675,5 +3685,158 @@ describe('a start no end follows (1.22.1)', () => {
     w.files.set(LOG, `${w.files.get(LOG)}${line({ event: 'blocked', goal: 'add() returns a+b', branch: BR1, reason: 'late' })}`)
     await w.clock.advance(TICK)
     expect(rec(w).finished).toBe(1)
+  })
+})
+
+describe('progress while a line waits (1.23.0)', () => {
+  const AFTER = 'test -f /data/m31/done'
+  const ALIVE = 'tmux has-session -t m31'
+  const PROG = 'tail -1 /data/m31/metrics.log'
+  const HOOK = 'https://hooks.slack.com/services/T0/B0/s3cret'
+  const QUEUE_PROG = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] train M31 :: check: true :: after: ${AFTER} :: alive: ${ALIVE} :: progress: ${PROG} :: every: 10m\n`
+  // Reports every 10 min stand in for hourly ones, so hours of training simulate quickly.
+  const U = 10 * MIN
+  const PROGRESS_LOG = '/repo/.claude/auto-progress.md'
+  const reports = (w: W) => w.notifies.filter(n => n.includes('progress: train M31'))
+  const asked = (w: W, why: string) => w.prompts.filter(p => p.includes(`A wait looks ${why}`))
+
+  // A run whose first line is built and shipped, so only the training waits.
+  async function waiting($: Engine, w: W, start = 'start') {
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    w.cmdExit.set(PROG, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, start)
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE_PROG)
+    expect(String((await ready($)).result)).toContain('Plan accepted')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await w.clock.advance(TICK)
+  }
+
+  test('a training is reported when its wait starts and every `every`, with no model turn, to Slack and .claude/auto-progress.md; the URL is never shown (ArtifactNet 2026-11-30)', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    await waiting($, w)
+    for (let h = 1; h <= 7; h++) {
+      w.cmdOut.set(PROG, `warming\nep ${h * 5}/40 loss ${(1 / h).toFixed(3)}\n\n`)
+      // One report per step: every 10 min, on the 3 min poll after it.
+      await w.clock.advance(U + 2 * MIN)
+    }
+    const r = reports(w)
+    expect(r.length).toBeGreaterThanOrEqual(7)
+    expect(r.length).toBeLessThanOrEqual(9)
+    expect(r.at(-1)).toContain('ep 35/40 loss 0.143')
+    expect(r.at(-1)).toMatch(/waited 1\.\d h/)
+    // Reported by the driver: the model was never woken for it.
+    expect(w.prompts.some(p => p.includes('A wait looks stalled') || p.includes('A wait looks anomalous'))).toBe(false)
+    expect(w.slack.filter(t => t.includes('progress: train M31'))).toHaveLength(r.length)
+    expect(w.files.get(PROGRESS_LOG)).toContain('ep 35/40 loss 0.143')
+    expect(w.files.get(PROGRESS_LOG)?.split('\n').filter(l => l.startsWith('- ')).length).toBe(r.length)
+    expect(w.files.get('/repo/.git/info/exclude')).toContain('.claude/auto-progress.md')
+    expect((await cmd($, 'status')).text).toContain('ep 35/40 loss 0.143')
+    expect(w.files.get(PIECE)).toMatch(/^auto·wait 1h\d+m, ep 35\/40 loss 0\.143·R1/)
+    expect([...w.notifies, ...w.slack, w.files.get(LOG) ?? '', w.files.get(PROGRESS_LOG) ?? ''].join('\n')).not.toContain('s3cret')
+  })
+
+  test('without a webhook the reports stay in the session; a Slack that refuses is told once by a toast and the run goes on', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    await w.clock.advance(2 * U)
+    expect(reports(w).length).toBeGreaterThanOrEqual(2)
+    expect(w.slack).toEqual([])
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.slackDown = true
+    await w.clock.advance(2 * U)
+    expect(reports(w).length).toBeGreaterThanOrEqual(4)
+    expect(w.slack).toEqual([])
+    expect(w.notifies.join('\n')).not.toContain('s3cret')
+    w.slackDown = false
+    await w.clock.advance(U + MIN)
+    expect(w.slack.some(t => t.includes('progress: train M31'))).toBe(true)
+  })
+
+  test('the same progress twice in a row asks the model once (alive but stuck); moving again clears it, and a new stall is asked again', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    w.cmdOut.set(PROG, 'ep 3/40')
+    await w.clock.advance(3 * U + 5 * MIN)
+    expect(asked(w, 'stalled')).toHaveLength(1)
+    expect(asked(w, 'stalled')[0]).toContain('may be alive but stuck')
+    expect(asked(w, 'stalled')[0]).toContain('ep 3/40')
+    expect(w.notifies.some(n => n.includes('a waited-on job stopped moving'))).toBe(true)
+    expect(reports(w).some(n => n.includes('[unchanged 2x]'))).toBe(true)
+    expect(w.files.get(PIECE)).toMatch(/^!auto·wait [\dhm]+, progress stalled/)
+    await w.clock.advance(2 * U)
+    expect(asked(w, 'stalled')).toHaveLength(1)
+    w.cmdOut.set(PROG, 'ep 4/40')
+    await w.clock.advance(U + MIN)
+    expect(w.files.get(PIECE)).toMatch(/^auto·wait [\dhm]+, ep 4\/40/)
+    await w.clock.advance(3 * (U + MIN))
+    expect(asked(w, 'stalled')).toHaveLength(2)
+  })
+
+  test('a failing progress command is reported as failed and, repeated, read as a stall', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    w.cmdExit.set(PROG, 1)
+    w.cmdOut.set(PROG, 'tail: /data/m31/metrics.log: No such file or directory')
+    await w.clock.advance(2 * U + 5 * MIN)
+    expect(reports(w).some(n => n.includes('progress failed (exit 1): tail: /data/m31/metrics.log'))).toBe(true)
+    expect(asked(w, 'stalled')).toHaveLength(1)
+    expect(asked(w, 'stalled')[0]).toContain('failed')
+  })
+
+  test('exit 2 from progress asks the model at once, once per distinct output, and flags the report', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    await waiting($, w)
+    w.cmdOut.set(PROG, 'ep 7 loss nan')
+    w.cmdExit.set(PROG, 2)
+    await w.clock.advance(U + MIN)
+    expect(asked(w, 'anomalous')).toHaveLength(1)
+    expect(asked(w, 'anomalous')[0]).toContain('ep 7 loss nan')
+    expect(asked(w, 'anomalous')[0]).toContain('stopped and relaunched')
+    expect(w.slack.some(t => t.includes('! progress: train M31') && t.includes('[look]'))).toBe(true)
+    await w.clock.advance(U + MIN)
+    expect(asked(w, 'anomalous')).toHaveLength(1)
+    w.cmdOut.set(PROG, 'ep 9 val diverged')
+    await w.clock.advance(U + MIN)
+    expect(asked(w, 'anomalous')).toHaveLength(2)
+  })
+
+  test('waiting on a job whose progress moves is left out of maxWaitHours', { options: { maxHours: 0.3, maxWaitHours: 0.5 }, timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    for (let h = 1; h <= 8; h++) {
+      w.cmdOut.set(PROG, `ep ${h}`)
+      await w.clock.advance(U)
+    }
+    expect(w.notifies.some(n => n.includes('time cap'))).toBe(false)
+    expect((await cmd($, 'status')).text).toContain('auto-claude on')
+  })
+
+  test('a stalled job counts toward maxWaitHours as before', { options: { maxHours: 0.3, maxWaitHours: 0.5 }, timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    w.cmdOut.set(PROG, 'ep 1')
+    for (let h = 1; h <= 8; h++) await w.clock.advance(U)
+    expect(w.notifies.some(n => n.includes('time cap'))).toBe(true)
+  })
+
+  test('wait_until takes progress and every, refuses a bad every, every without progress and a progress on a milestone worktree; the line keeps them', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    const UNTIL = 'test -f /data/m22/final.json'
+    await planned($, w)
+    const call = (input: Record<string, string>) => $.tool.call({ tool: 'mcp__auto-claude__wait_until', ...input } as never)
+    w.cmdExit.set(UNTIL, 1)
+    expect((await call({ until: UNTIL, reason: 'x', progress: 'tail -1 /data/m22/log', every: 'often' })).deny).toContain('every must be a duration')
+    expect((await call({ until: UNTIL, reason: 'x', every: '1h' })).deny).toContain('give progress too')
+    expect((await call({ until: UNTIL, reason: 'x', progress: `tail -1 ${WT1}/train.log` })).deny).toContain('will not be there when this is polled')
+    expect(String((await call({ until: UNTIL, reason: 'x' })).result)).toContain('No progress was given')
+    expect(String((await call({ until: UNTIL, reason: 'M22 training', progress: 'tail -1 /data/m22/log', every: '30m' })).result)).toContain('every 30m')
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect(parseQueue(w.files.get(GOALS) ?? '')[0]).toMatchObject({ condition: 'add() returns a+b', after: UNTIL, progress: 'tail -1 /data/m22/log', everyMs: 30 * MIN, base: BR1 })
   })
 })

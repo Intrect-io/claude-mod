@@ -176,6 +176,8 @@ export type AutoRecord = {
   // Time spent with nothing to do but wait, left out of the time cap; and the tick it was last counted at.
   waitedMs?: number
   waitTickAt?: number
+  // The part of that waiting spent on a job whose `progress` still moved (1.23.0): not under maxWaitHours.
+  movingWaitedMs?: number
   // A stacked milestone put back to wait keeps the commit it was stacked on,
   // by condition, so the branch it restarts on is rebased off its parent too.
   waitOnto?: Record<string, string>
@@ -232,6 +234,16 @@ export type WaitState = {
   askedLate?: boolean
   // It reads a removed milestone worktree, so it can never pass; asked at once.
   askedBroken?: boolean
+  // `progress`: its last reported line, when it ran, and how many reports in a row repeated it.
+  progressOut?: string
+  progressAt?: number
+  progressSame?: number
+  // Its exit: 0 a report, 2 "look now" (an anomaly the person's script saw), anything else a failure.
+  progressExit?: number
+  // The model was asked about a progress that stopped moving, once per stall.
+  askedStalled?: boolean
+  // The `progress` output exit 2 last asked the model about (one ask per distinct output).
+  anomalyOut?: string
 }
 
 // A goal of the loop: one queue line being built in its own worktree.
@@ -248,7 +260,7 @@ export type Goal = {
   // Its category (loop.ts DEFER_CATEGORIES), from 1.14.0.
   deferCategory?: 'credentials' | 'payment' | 'human-decision' | 'access' | 'spec-ambiguous'
   // wait_until: applied at the next Stop, like deferPending.
-  waitPending?: { after: string; alive?: string; within?: string; reason: string }
+  waitPending?: { after: string; alive?: string; within?: string; progress?: string; every?: string; reason: string }
 }
 
 // What the guards need while a goal runs in this session.

@@ -11,11 +11,14 @@
 // build, a file another milestone lands) names it as shell commands after its
 // check, in this order, each optional, `base` always last:
 //
-//   - [ ] record the M21 cache :: check: pytest -q :: after: grep -q DONE ~/data/cache.log :: alive: tmux has-session -t cache :: within: 12h
+//   - [ ] record the M21 cache :: check: pytest -q :: after: grep -q DONE ~/data/cache.log :: alive: tmux has-session -t cache :: progress: tail -1 ~/data/cache.log :: every: 1h :: within: 12h
 //
 // `after` must exit 0 before the line starts; the driver polls it. `alive`
 // failing says the awaited job died; `within` is how long the wait may take
-// before the model is asked to look (`90m`, `12h`, `2d`).
+// before the model is asked to look (`90m`, `12h`, `2d`). `progress` prints
+// how far the job is (its last line is reported every `every`, 1h by
+// default); exit 2 from it asks the model to look. The three commands may come
+// in any order, as may `every` and `within`.
 
 export type QueueMark = ' ' | 'x' | '!'
 
@@ -30,6 +33,9 @@ export type QueueItem = {
   after?: string
   alive?: string
   withinMs?: number
+  // Reported while the line waits: how far the job is, every `everyMs`.
+  progress?: string
+  everyMs?: number
   note?: string
 }
 
@@ -37,9 +43,11 @@ const ITEM = /^\s*[-*] \[([ xX!])\] (.*)$/
 const NOTE = /\s*<!--([\s\S]*?)-->\s*$/
 const CHECK = ' :: check:'
 const BASE = /\s+:: base:\s*(\S+)\s*$/
-const WITHIN = /\s+:: within:\s*(\S+)\s*$/
+// `:: within:` and `:: every:` take one duration each, wherever they stand.
+const DURATION_FIELD = /\s+:: (within|every):\s*(\S+)(?=\s+::\s|\s*$)/g
 const ALIVE = ' :: alive:'
 const AFTER = ' :: after:'
+const PROGRESS = ' :: progress:'
 
 // `90m`, `12h`, `2d`, `1.5h` in milliseconds; undefined for anything else.
 export function parseDuration(text: string): number | undefined {
@@ -50,12 +58,20 @@ export function parseDuration(text: string): number | undefined {
   return ms > 0 ? ms : undefined
 }
 
-// Takes the last ` :: <name>:` field off the end of a line body.
-function takeLast(body: string, marker: string): { body: string; value?: string } {
-  const at = body.lastIndexOf(marker)
-  if (at < 0) return { body }
-  const value = body.slice(at + marker.length).trim()
-  return { body: body.slice(0, at), value: value === '' ? undefined : value }
+// Takes the wait's commands (` :: after:`, ` :: alive:`, ` :: progress:`) off
+// the end of a line body, in whatever order they were written.
+function takeCommands(body: string): { body: string; values: Partial<Record<string, string>> } {
+  const found = [AFTER, ALIVE, PROGRESS]
+    .map(marker => ({ marker, at: body.lastIndexOf(marker) }))
+    .filter(f => f.at >= 0)
+    .sort((a, b) => a.at - b.at)
+  if (found.length === 0) return { body, values: {} }
+  const values: Partial<Record<string, string>> = {}
+  found.forEach((f, i) => {
+    const value = body.slice(f.at + f.marker.length, found[i + 1]?.at ?? body.length).trim()
+    if (value !== '') values[f.marker] = value
+  })
+  return { body: body.slice(0, found[0]!.at), values }
 }
 
 export function parseQueue(text: string): QueueItem[] {
@@ -78,15 +94,17 @@ export function parseQueue(text: string): QueueItem[] {
       body = body.slice(0, baseMatch.index)
     }
     let withinMs: number | undefined
-    const withinMatch = body.match(WITHIN)
-    if (withinMatch !== null) {
-      withinMs = parseDuration(withinMatch[1] ?? '')
-      body = body.slice(0, withinMatch.index)
-    }
-    const alive = takeLast(body, ALIVE)
-    body = alive.body
-    const after = takeLast(body, AFTER)
-    body = after.body
+    let everyMs: number | undefined
+    body = body.replace(DURATION_FIELD, (_, name: string, value: string) => {
+      if (name === 'within') withinMs = parseDuration(value)
+      else everyMs = parseDuration(value)
+      return ''
+    })
+    const commands = takeCommands(body)
+    body = commands.body
+    const after = commands.values[AFTER]
+    const alive = commands.values[ALIVE]
+    const progress = commands.values[PROGRESS]
     const at = body.indexOf(CHECK)
     const condition = (at < 0 ? body : body.slice(0, at)).trim()
     const check = at < 0 ? undefined : body.slice(at + CHECK.length).trim() || undefined
@@ -96,9 +114,11 @@ export function parseQueue(text: string): QueueItem[] {
       mark,
       condition,
       check,
-      ...(after.value !== undefined ? { after: after.value } : {}),
-      ...(alive.value !== undefined ? { alive: alive.value } : {}),
+      ...(after !== undefined ? { after } : {}),
+      ...(alive !== undefined ? { alive } : {}),
       ...(withinMs !== undefined ? { withinMs } : {}),
+      ...(progress !== undefined ? { progress } : {}),
+      ...(everyMs !== undefined ? { everyMs } : {}),
       ...(base !== undefined ? { base } : {}),
       note,
     })
@@ -136,7 +156,7 @@ export function markItem(text: string, condition: string, mark: 'x' | '!', note:
   return lines.join('\n')
 }
 
-export type Wait = { after: string; alive?: string; within?: string }
+export type Wait = { after: string; alive?: string; within?: string; progress?: string; every?: string }
 
 // Puts a pending line back to wait: it keeps its condition and check, waits on
 // `after`, and starts again from `base` (the branch it was built on so far).
@@ -150,6 +170,8 @@ export function requeueItem(text: string, condition: string, wait: Wait, base: s
     target.check !== undefined ? `${CHECK} ${target.check}` : '',
     `${AFTER} ${oneLine(wait.after)}`,
     wait.alive !== undefined && wait.alive.trim() !== '' ? `${ALIVE} ${oneLine(wait.alive)}` : '',
+    wait.progress !== undefined && wait.progress.trim() !== '' ? `${PROGRESS} ${oneLine(wait.progress)}` : '',
+    wait.every !== undefined && wait.every.trim() !== '' ? ` :: every: ${wait.every.trim()}` : '',
     wait.within !== undefined && wait.within.trim() !== '' ? ` :: within: ${wait.within.trim()}` : '',
     ` :: base: ${base}`,
   ].join('')
