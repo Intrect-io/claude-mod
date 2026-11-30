@@ -448,24 +448,28 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
   const until = text('until')
   const alive = text('alive')
   const within = text('within')
+  const progress = text('progress')
+  const every = text('every')
   const reason = text('reason')
   const goal = await read($, goalAtom)
   const view = await read($, viewAtom)
   if (goal === null || view === null) return { deny: `${WAIT_TOOL_ID} is only for milestones of a running auto-claude loop.` }
   if (until === '') return { deny: 'until is required: a shell command that exits 0 once what you wait for is done (e.g. grep -q "DONE" ~/data/x/cache.log).' }
   if (reason === '') return { deny: 'reason is required.' }
-  const refs = worktreeRefs(`${until} ${alive}`)
+  const refs = worktreeRefs(`${until} ${alive} ${progress}`)
   if (refs.length > 0) return { deny: `${refs[0]} will not be there when this is polled: ${WORKTREE_WAIT_HINT}.` }
   if (hostLoadWait(`${until} ${alive}`)) return { deny: `A wait on the host's load or uptime may never pass: ${HOST_LOAD_HINT}.` }
   if (within !== '' && parseDuration(within) === undefined) return { deny: `within must be a duration like 90m, 12h or 2d, not "${within}".` }
+  if (every !== '' && parseDuration(every) === undefined) return { deny: `every must be a duration like 30m, 1h or 2h, not "${every}".` }
+  if (every !== '' && progress === '') return { deny: 'every says how often progress is reported: give progress too, or leave every out.' }
   // Run where the driver polls it: the repository root (the worktree may be gone by then).
   const probe = await run($, ['bash', '-lc', until], view.repoRoot, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
   if (probe.exitCode === 0) return { deny: `\`${until}\` already exits 0: what it waits for is done. Keep working on the milestone.` }
   const status = await run($, ['git', '-C', view.worktree, 'status', '--porcelain'], view.worktree, 60_000).catch(() => undefined)
   const dirty = status === undefined ? [] : uncommitted(status.stdout)
   if (dirty.length > 0) return { deny: `Commit your work first: the milestone restarts from ${view.branch} once the wait is over.\n${clip(dirty.join('\n'), 400)}` }
-  await update($, goalAtom, g => (g === null ? null : { ...g, waitPending: { after: until, ...(alive !== '' ? { alive } : {}), ...(within !== '' ? { within } : {}), reason } }))
-  return { result: `Wait recorded. End the turn now. auto-claude polls \`${clip(until, 120)}\` every few minutes and restarts this milestone from ${view.branch} when it exits 0; other milestones go on meanwhile.${alive !== '' ? ' If the alive command fails, you are asked to look.' : ''}` }
+  await update($, goalAtom, g => (g === null ? null : { ...g, waitPending: { after: until, ...(alive !== '' ? { alive } : {}), ...(within !== '' ? { within } : {}), ...(progress !== '' ? { progress } : {}), ...(every !== '' ? { every } : {}), reason } }))
+  return { result: `Wait recorded. End the turn now. auto-claude polls \`${clip(until, 120)}\` every few minutes and restarts this milestone from ${view.branch} when it exits 0; other milestones go on meanwhile.${alive !== '' ? ' If the alive command fails, you are asked to look.' : ''}${progress !== '' ? ` Progress is reported to the person now and every ${every !== '' ? every : '1h'}; if it stops moving or exits 2, you are asked to look.` : ' No progress was given, so the person hears nothing until it is over: for a long job, call again with progress.'}` }
 }
 
 // defer_goal: recorded only; the next Stop marks the goal and moves on, so a
@@ -491,7 +495,7 @@ export async function deferCall($: EngineInterface, reasonRaw: unknown, category
 // A run never rests inside a turn either: auto-claude watches CI, merges and
 // deploys itself, and wakes the session when it has work for it.
 const WAIT_TOOLS: ReadonlySet<string> = new Set(['CronCreate', 'ScheduleWakeup', 'Monitor'])
-const WAIT_REFUSAL = `auto-claude run: do not wait or schedule a wake-up inside a turn. auto-claude watches CI, merges and deploys by itself. To wait on a training run, a cache build or another job, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done, then end the turn: the driver polls it and prompts this session again. Otherwise keep working on the milestone, or end the turn if it is done (sleeps under ${WAIT_MAX_S} s are fine).`
+const WAIT_REFUSAL = `auto-claude run: do not wait or schedule a wake-up inside a turn. auto-claude watches CI, merges and deploys by itself. To wait on a training run, a cache build or another job, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done, then end the turn: the driver polls it and prompts this session again. To keep the person posted on a long job, give ${WAIT_TOOL_ID} a progress command: auto-claude reports it every hour with no wake-up of yours. Otherwise keep working on the milestone, or end the turn if it is done (sleeps under ${WAIT_MAX_S} s are fine).`
 
 export function guardRefusal(e: Record<string, unknown>, view: LoopView | null, runOn: boolean): string | undefined {
   const tool = String(e.tool)
@@ -534,7 +538,7 @@ export const loopPolicy = (): string => `# auto-claude milestone — ACTIVE
 You are building one milestone of an unattended auto-claude run. Nobody is watching this session.
 - Do not ask questions (AskUserQuestion is refused) and do not enter plan mode. Decide with a stated assumption and record it in the commit message.
 - A "CONFIDENCE HALT" becomes a call to ${DEFER_TOOL_ID} with the reason and its category. ${deferRule()} Otherwise keep working.
-- Waiting on compute (a training run, a cache build, a job you launched, a file another milestone lands) is not a blocker: commit, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done (and an alive command that fails if the job died), then end the turn. Never defer for it.
+- Waiting on compute (a training run, a cache build, a job you launched, a file another milestone lands) is not a blocker: commit, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done, an alive command that fails if the job died and, for a training run or anything over an hour, a progress command whose last line says how far it is (epoch, loss, ETA; exit 2 when it looks wrong), then end the turn. auto-claude reports that progress to the person; a cron, Monitor or scheduled wake-up is not how a run reports. Never defer for it.
 - Work only inside the milestone's worktree; commit after each meaningful step. Push only your goal/* branch, never main or with force. auto-claude pushes, merges and deploys for you.
 - Never wait inside a turn (no long sleep, CI watch, Monitor, cron or scheduled wake-up); ${WAIT_TOOL_ID} is how a milestone waits. While an earlier milestone's CI runs you are already building the next one; when this one is done, end the turn and the next prompt comes by itself.
 - ${WORKFLOW_RULE}`
@@ -549,7 +553,7 @@ export function kickoffText(current: LoopCurrent, seq: number): string {
     'Commit after each meaningful step: the milestone is not accepted with uncommitted changes.',
     `You may push only this branch (git push -u origin ${current.branch}); never main/master, never with force. auto-claude opens the PR, merges and deploys once the milestone is met.`,
     `Nobody is watching: do not ask questions. Decide with a stated assumption and record it in the commit message. ${deferRule()}`,
-    `If it needs a job to finish first (training, a cache build), launch or check the job, commit, and call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done; auto-claude polls it and resumes this milestone.`,
+    `If it needs a job to finish first (training, a cache build), launch or check the job, commit, and call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done (and a progress command for a long job: the person is told how far it is every hour); auto-claude polls it and resumes this milestone.`,
     WORKFLOW_RULE.replace("the milestone's worktree path", `the worktree path ${current.worktree}`),
   ].join('\n')
 }

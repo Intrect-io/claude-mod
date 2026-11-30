@@ -110,6 +110,56 @@ export async function tell($: EngineInterface, r: Pick<AutoRecord, 'root'>, text
   } catch {
     // No notification channel.
   }
+  await notifySlack($, r, line)
+}
+
+// Slack (1.23.0): what the run tells also goes to an incoming webhook, so a
+// run on another machine (vela's tmux) reaches the person's phone. The URL is
+// a secret: it comes from AUTO_CLAUDE_SLACK_WEBHOOK or ~/.claude/auto-claude.json
+// {"slackWebhook": "https://hooks.slack.com/..."}, never from the plugin's
+// options or the repository, and it is posted through the host ($.http.fetch),
+// so it is in no process's argv, no log and no message.
+export const SLACK_CONFIG = '.claude/auto-claude.json'
+const SLACK_URL = /^https:\/\/\S+$/
+
+export async function slackWebhook($: EngineInterface): Promise<string | undefined> {
+  const env = (await $.env.get('AUTO_CLAUDE_SLACK_WEBHOOK').catch(() => undefined))?.trim()
+  if (env !== undefined && SLACK_URL.test(env)) return env
+  const home = (await $.env.get('HOME').catch(() => undefined))?.replace(/\/$/, '')
+  if (home === undefined) return undefined
+  const text = await readText($, `${home}/${SLACK_CONFIG}`)
+  if (text === undefined) return undefined
+  try {
+    const url = (JSON.parse(text) as { slackWebhook?: unknown }).slackWebhook
+    return typeof url === 'string' && SLACK_URL.test(url.trim()) ? url.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Repositories whose last Slack post failed: told once (a toast, never tell, which posts again), cleared by a post that works.
+const slackFailing = new Set<string>()
+
+/** Posts `text` to the Slack webhook when one is set; fails open. True when Slack took it. */
+export async function notifySlack($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<boolean> {
+  const url = await slackWebhook($)
+  if (url === undefined) return false
+  let why: string
+  try {
+    const res = await $.http.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 3000) }) })
+    if (res.ok) {
+      slackFailing.delete(r.root)
+      return true
+    }
+    why = `Slack answered ${res.status}`
+  } catch (error) {
+    why = String(error)
+  }
+  if (!slackFailing.has(r.root)) {
+    slackFailing.add(r.root)
+    $.ui.toast(`auto-claude: the Slack webhook failed (${why.split(url).join('***').slice(0, 120)}); reports stay in this session until it works`)
+  }
+  return false
 }
 
 export async function repoRoot($: EngineInterface, cwd: string): Promise<string | undefined> {

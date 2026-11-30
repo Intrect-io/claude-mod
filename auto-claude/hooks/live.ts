@@ -13,6 +13,8 @@ import type { Stall } from './ship'
 // Past these, a turn whose session called no tool reads as quiet, then as stalled.
 export const TOOL_QUIET_MS = 10 * 60_000
 export const TOOL_STALL_MS = 30 * 60_000
+// Progress reports in a row that repeated the last one before a wait reads as stalled (1.23.0).
+export const PROGRESS_STALL_REPORTS = 2
 // A wait not polled for this long means the driver stopped polling it.
 export const WAIT_UNPOLLED_MS = 10 * 60_000
 
@@ -38,7 +40,7 @@ export type LiveFacts = {
   ci?: { since: number; pr?: number }
   finalCiSince?: number
   // Queue lines waiting on their `:: after:`, not yet passed.
-  waits: readonly { since: number; checkedAt?: number; aliveFails?: number }[]
+  waits: readonly { since: number; checkedAt?: number; aliveFails?: number; progressOut?: string; progressSame?: number }[]
   // The session's last turn end (or the load, after a reload).
   quietSince: number
 }
@@ -88,6 +90,9 @@ export function liveLabel(f: LiveFacts): string {
   if (dead !== undefined) return `!wait ${since(dead.since)}, alive check failing`
   const unpolled = f.waits.find(w => f.now - (w.checkedAt ?? w.since) >= WAIT_UNPOLLED_MS)
   if (unpolled !== undefined) return `!wait ${since(unpolled.since)}, unpolled ${since(unpolled.checkedAt ?? unpolled.since)}`
+  // A job alive but no longer moving (its progress repeated): deadlocked, or a dataloader hung.
+  const stuck = f.waits.find(w => (w.progressSame ?? 0) >= PROGRESS_STALL_REPORTS)
+  if (stuck !== undefined) return `!wait ${since(stuck.since)}, progress stalled`
   if (f.turnSince !== undefined) {
     const tool = Math.max(f.lastToolAt ?? f.turnSince, f.turnSince)
     const quiet = f.now - tool
@@ -104,6 +109,9 @@ export function liveLabel(f: LiveFacts): string {
   if (f.waits.length > 0) {
     const first = f.waits.reduce((a, b) => (b.since < a.since ? b : a))
     const polled = Math.max(...f.waits.map(w => w.checkedAt ?? w.since))
+    // The job's own word on how far it is says more than when it was polled.
+    const progress = first.progressOut?.replace(/\s+/g, ' ').trim()
+    if (progress !== undefined && progress !== '') return `wait ${since(first.since)}, ${progress.length > 32 ? `${progress.slice(0, 31)}…` : progress}`
     return `wait ${since(first.since)}, polled ${since(polled)} ago`
   }
   if (f.phase === 'standby') return `standby ${since(f.quietSince)}`

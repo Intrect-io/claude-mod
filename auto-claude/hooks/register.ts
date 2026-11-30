@@ -3,7 +3,7 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import { segment } from './segment'
-import { liveLabel } from './live'
+import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
 import type { LiveFacts } from './live'
 import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
@@ -82,7 +82,7 @@ async function processToken($: EngineInterface): Promise<string> {
   await $.env.set('AUTO_CLAUDE_PROCESS', made)
   return made
 }
-const EXCLUDES = ['.claude/auto-plan.md', '.claude/auto-plan.*.md', '.claude/goals.*.md', '.claude/auto-claude.stop', '.claude/auto-claude.stop.cleared', '.claude/auto-claude.on', ...LOOP_EXCLUDES]
+const EXCLUDES = ['.claude/auto-progress.md', '.claude/auto-plan.md', '.claude/auto-plan.*.md', '.claude/goals.*.md', '.claude/auto-claude.stop', '.claude/auto-claude.stop.cleared', '.claude/auto-claude.on', ...LOOP_EXCLUDES]
 const DENY = ['\\bgh\\s+pr\\s+merge\\b', '\\bgh\\s+release\\b', '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b']
 
 // A run whose owning session has not ticked for this long is orphaned.
@@ -130,6 +130,15 @@ const ALIVE_FAILS = 2
 // silence. 2 h, not 12: two waits sat 10 h 14 min and 11 h 24 min overnight
 // (intrect-plugin, 2026-11-19) and were never asked about.
 const WAIT_ASK_MS = 2 * 3_600_000
+// A waiting line's `:: progress:` runs when the wait starts and then this often
+// unless its `:: every:` says otherwise (1.23.0): a 7 h training is reported
+// hourly instead of in silence until it ends (ArtifactNet, 2026-11-30).
+const PROGRESS_EVERY_MS = 3_600_000
+// Its exit code that asks the model to look now (a NaN loss, a diverging val).
+const PROGRESS_ANOMALY_EXIT = 2
+// The history of progress reports, per repository, and how many lines it keeps.
+const PROGRESS_FILE = (root: string) => `${root}/.claude/auto-progress.md`
+const PROGRESS_KEEP = 2000
 
 let ticker: Timer | undefined
 let ticking = false
@@ -1378,14 +1387,21 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
           held++
           continue
         }
+        if (item.progress !== undefined && (w.progressAt === undefined || now - w.progressAt >= (item.everyMs ?? PROGRESS_EVERY_MS))) w = await reportProgress($, r, item, w, now)
         const dead = (w.aliveFails ?? 0) >= ALIVE_FAILS
         const late = waited > (item.withinMs ?? WAIT_ASK_MS)
+        const anomaly = w.progressExit === PROGRESS_ANOMALY_EXIT && w.progressOut !== w.anomalyOut
+        const stalled = (w.progressSame ?? 0) >= PROGRESS_STALL_REPORTS && w.askedStalled !== true
         // A wait on a removed worktree never passes: asked at once, not hours later.
         const gone = w.askedBroken === true ? [] : await missingPaths($, r.root, worktreeRefs(`${after} ${item.alive ?? ''}`))
         if (gone.length > 0) {
           if (await askWait($, r, item, { ...w, out: `${gone.join(', ')} does not exist; ${w.out ?? ''}` }, 'broken')) w = { ...w, askedBroken: true }
         } else if (dead && w.askedDead !== true) {
           if (await askWait($, r, item, w, 'dead')) w = { ...w, askedDead: true }
+        } else if (anomaly) {
+          if (await askWait($, r, item, w, 'anomalous')) w = { ...w, anomalyOut: w.progressOut }
+        } else if (stalled) {
+          if (await askWait($, r, item, w, 'stalled')) w = { ...w, askedStalled: true }
         } else if (late && w.askedLate !== true) {
           if (await askWait($, r, item, w, 'late')) w = { ...w, askedLate: true }
         }
@@ -1396,9 +1412,57 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   const waitCount = Object.values(waits).filter(w => w.ok !== true).length
   let next: AutoRecord = { ...r, waits, waitCount, held: r.held + held }
   // Time with nothing to do but wait is left out of the time cap.
-  if (onlyWaiting(next)) next = { ...next, waitedMs: (r.waitedMs ?? 0) + (r.waitTickAt !== undefined ? now - r.waitTickAt : 0), waitTickAt: now }
+  if (onlyWaiting(next)) {
+    const tick = r.waitTickAt !== undefined ? now - r.waitTickAt : 0
+    // Waiting on a job whose progress still moves is left out of maxWaitHours too.
+    const moving = items.some(item => movingProgress(waits[item.condition], item, now))
+    next = { ...next, waitedMs: (r.waitedMs ?? 0) + tick, movingWaitedMs: (r.movingWaitedMs ?? 0) + (moving ? tick : 0), waitTickAt: now }
+  }
   else next = { ...next, waitTickAt: undefined }
   return next
+}
+
+// A wait's job reports it still moves: its progress ran within twice its
+// interval, answered (exit 0, or 2 with something to look at), and changed.
+export function movingProgress(w: WaitState | undefined, item: Pick<QueueItem, 'progress' | 'everyMs'>, now: number): boolean {
+  if (w === undefined || w.ok === true || item.progress === undefined || w.progressAt === undefined) return false
+  const answered = w.progressExit === 0 || w.progressExit === PROGRESS_ANOMALY_EXIT
+  return answered && (w.progressSame ?? 0) === 0 && now - w.progressAt <= 2 * (item.everyMs ?? PROGRESS_EVERY_MS)
+}
+
+// The last non-empty line a command printed.
+const lastLine = (text: string) => text.split('\n').map(l => l.trim()).filter(l => l !== '').at(-1) ?? ''
+
+// Runs a waiting line's `:: progress:` and reports what it says: to the person
+// (tell: the session's notice, the desktop, Slack) and to .claude/auto-progress.md.
+// No model turn is spent on it. The same answer twice in a row, or a failing
+// command, counts toward a stall; an answer that moves again clears the ask.
+async function reportProgress($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, now: number): Promise<WaitState> {
+  const ran = await run($, ['bash', '-lc', item.progress!], r.root, WAIT_PROBE_MS)
+  const said = lastLine(ran.stdout) || lastLine(ran.stderr)
+  const text = said.length > 300 ? `${said.slice(0, 299)}…` : said
+  const answered = ran.exitCode === 0 || ran.exitCode === PROGRESS_ANOMALY_EXIT
+  const same = !answered || (w.progressOut !== undefined && text === w.progressOut)
+  const next: WaitState = {
+    ...w,
+    progressAt: now,
+    progressOut: text,
+    progressExit: ran.exitCode,
+    progressSame: same ? (w.progressSame ?? 0) + 1 : 0,
+    ...(same ? {} : { askedStalled: false }),
+  }
+  const what = answered ? (text === '' ? '(no output)' : text) : `progress failed (exit ${ran.exitCode}): ${text === '' ? '(no output)' : text}`
+  const flags = `${ran.exitCode === PROGRESS_ANOMALY_EXIT ? ' [look]' : ''}${same && answered && w.progressOut !== undefined ? ` [unchanged ${next.progressSame}x]` : ''}`
+  const line = `${item.condition.slice(0, 80)} · waited ${hours(now - w.since)} · ${what}${flags}`
+  await tell($, r, `${ran.exitCode === PROGRESS_ANOMALY_EXIT ? '! ' : ''}progress: ${line}`)
+  await appendProgress($, r.root, `- ${new Date(now).toISOString()} ${line}`)
+  return next
+}
+
+async function appendProgress($: EngineInterface, root: string, line: string): Promise<void> {
+  const old = ((await readText($, PROGRESS_FILE(root))) ?? '').split('\n').filter(l => l !== '')
+  const kept = [...old, line].slice(-PROGRESS_KEEP)
+  await $.fs.write(PROGRESS_FILE(root), `${kept.join('\n')}\n`).catch(() => undefined)
 }
 
 // The paths a wait names that are not there; `~/` and repository-relative ones resolved.
@@ -1418,7 +1482,7 @@ const hours = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}
 // A wait that looks dead or late goes to the model, which can look at the job
 // (logs, tmux, the GPU) and relaunch it or fix the line. Not while it builds a
 // milestone: asked at a later poll instead.
-async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, why: 'dead' | 'late' | 'broken'): Promise<boolean> {
+async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, why: 'dead' | 'late' | 'broken' | 'stalled' | 'anomalous'): Promise<boolean> {
   if ((await readLoop($, r.root))?.current !== undefined) return false
   const since = hours((await $.clock.now()) - w.since)
   const text = [
@@ -1427,13 +1491,18 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
       ? `It reads a worktree that no longer exists, so it can never pass: ${WORKTREE_WAIT_HINT}. Rewrite the line's \`:: after:\` (and \`:: alive:\`) in .claude/goals.md now.`
       : why === 'dead'
       ? `Its alive check \`${item.alive ?? ''}\` failed ${w.aliveFails ?? 0} polls in a row: the job it waits for may have died (a crash, a reboot).`
+      : why === 'stalled'
+      ? `Its progress \`${item.progress ?? ''}\` ${w.progressExit === 0 || w.progressExit === PROGRESS_ANOMALY_EXIT ? 'printed the same line' : 'failed'} ${(w.progressSame ?? 0) + 1} reports in a row: the job may be alive but stuck (a deadlock, a hung data loader, a full disk). Last: ${(w.progressOut ?? '').slice(0, 300)}`
+      : why === 'anomalous'
+      ? `Its progress \`${item.progress ?? ''}\` exited ${PROGRESS_ANOMALY_EXIT}, which asks for a look now: ${(w.progressOut ?? '').slice(0, 300)}. Decide whether the job should go on, or be stopped and relaunched with a fix.`
       : item.withinMs !== undefined
         ? `That is longer than its within (${hours(item.withinMs)}).`
         : `No line waits this long unasked (${hours(WAIT_ASK_MS)}); it has no within of its own.`,
     `Last poll: ${(w.out ?? '').slice(0, 600)}`,
-    'Find out from here whether the job is still running (its log, tmux, the GPU). Relaunch it if it died, or fix the line\'s `:: after:` / `:: alive:` in .claude/goals.md if they test the wrong thing. Do not wait for it and do not defer it: end the turn, and auto-claude keeps polling. Note what you found under ## Decisions in .claude/auto-plan.md.',
+    'Find out from here whether the job is still running (its log, tmux, the GPU). Relaunch it if it died, or fix the line\'s `:: after:` / `:: alive:` / `:: progress:` in .claude/goals.md if they test the wrong thing. Do not wait for it and do not defer it: end the turn, and auto-claude keeps polling. Note what you found under ## Decisions in .claude/auto-plan.md.',
   ].join('\n')
-  await tell($, r, `${why === 'dead' ? 'a waited-on job looks dead' : why === 'broken' ? 'a wait reads a removed worktree' : 'a wait is late'} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`)
+  const told = { dead: 'a waited-on job looks dead', broken: 'a wait reads a removed worktree', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }[why]
+  await tell($, r, `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`)
   $.prompt.submit({ text }).catch(() => {})
   return true
 }
@@ -1675,6 +1744,7 @@ async function standbyTick($: EngineInterface, r: AutoRecord): Promise<void> {
         round: 1,
         startedAt: now,
         waitedMs: 0,
+        movingWaitedMs: 0,
         queueEmpty: false,
         movedAt: undefined,
         idleNudges: 0,
@@ -2161,7 +2231,8 @@ async function waitLines($: EngineInterface, r: AutoRecord, queue: readonly Queu
       if (w === undefined) return `- waiting: ${i.condition.slice(0, 60)} on \`${i.after!.slice(0, 80)}\` (not polled yet)`
       if (w.ok === true) return `- wait over: ${i.condition.slice(0, 60)} (starts next)`
       const checked = w.checkedAt !== undefined ? `, last poll ${Math.round((now - w.checkedAt) / 60_000)} min ago` : ''
-      return `- waiting ${hours(now - w.since)}: ${i.condition.slice(0, 60)} on \`${i.after!.slice(0, 80)}\`${checked}${(w.aliveFails ?? 0) > 0 ? `, alive failing ${w.aliveFails}x` : ''}`
+      const progress = w.progressOut !== undefined && w.progressAt !== undefined ? ` · ${w.progressOut.slice(0, 80)} (${Math.round((now - w.progressAt) / 60_000)} min ago${(w.progressSame ?? 0) > 0 ? `, unchanged ${w.progressSame}x` : ''})` : ''
+      return `- waiting ${hours(now - w.since)}: ${i.condition.slice(0, 60)} on \`${i.after!.slice(0, 80)}\`${checked}${(w.aliveFails ?? 0) > 0 ? `, alive failing ${w.aliveFails}x` : ''}${progress}`
     })
 }
 
@@ -2421,13 +2492,15 @@ export const register: Register = (on, options) => {
     })
     await $.tool.register({
       name: WAIT_TOOL,
-      description: 'auto-claude run only: the current milestone needs a job with its own clock to finish first (a training run, a cache build, a file another milestone lands). Commit, call this with a shell command that exits 0 once it is done, then end the turn. auto-claude polls it every few minutes, builds other milestones meanwhile, and restarts this one from its branch when it passes.',
+      description: 'auto-claude run only: the current milestone needs a job with its own clock to finish first (a training run, a cache build, a file another milestone lands). Commit, call this with a shell command that exits 0 once it is done (and, for a training run, a progress command), then end the turn. auto-claude polls it every few minutes, reports the progress to the person, builds other milestones meanwhile, and restarts this one from its branch when it passes.',
       inputSchema: {
         type: 'object',
         properties: {
           until: { type: 'string', description: 'Shell command, run from the repository root (not the worktree), that exits 0 once what you wait for is done, e.g. grep -q "CACHE DONE" ~/data/m21/cache.log or git cat-file -e origin/main:docs/m22/final.json.' },
           alive: { type: 'string', description: 'Optional shell command that exits 0 while the awaited job still runs, e.g. tmux has-session -t m21cache. Failing twice in a row means it died, and you are asked to look.' },
           within: { type: 'string', description: 'Optional: how long it should take at most (90m, 12h, 2d). Past it you are asked to look; past twice it the milestone is held.' },
+          progress: { type: 'string', description: 'Optional, and expected for a training run: a shell command, run from the repository root, whose last line says how far the job is, e.g. tail -1 runs/m31/metrics.log. It is reported to the person when the wait starts and every `every`, with no turn of yours. The same line twice in a row means the job is stuck, and you are asked to look; exit 2 from it asks you to look at once (a NaN loss, a diverging val).' },
+          every: { type: 'string', description: 'Optional: how often progress is reported (30m, 2h); 1h by default.' },
           reason: { type: 'string', description: 'What it waits for, in one sentence.' },
         },
         required: ['until', 'reason'],
