@@ -3,6 +3,7 @@
 import { type Env, errorText, json } from './env'
 import { type ActivityContent, addExternalUrl, createActivity, createIssue, issueProject, type PlanEntry, projectFingerprints, teamByKey, updatePlan } from './linear'
 import { mintInstallUrl, readToken, type StoredToken } from './oauth'
+import { decisions } from './slack'
 import { eventsSince, HOLD_BACK_MS, LOOKUP_BATCH, NO_PROJECT, setProjectById, unresolvedSince } from './store'
 import { constantTimeEqual } from './webhook'
 
@@ -158,6 +159,7 @@ export async function handleApi(req: Request, env: Env, url: URL, now: number): 
   if (req.method === 'POST' && url.pathname === '/v1/install') return json({ url: await mintInstallUrl(env, url) })
   if (req.method === 'GET' && url.pathname === '/v1/events') return events(env, url, now)
   if (req.method === 'GET' && url.pathname === '/v1/fingerprints') return fingerprints(env, url, now)
+  if (req.method === 'GET' && url.pathname === '/v1/decisions') return decisions(env, url)
   const handler = req.method === 'POST' ? POSTS[url.pathname] : undefined
   if (handler === undefined) return json({ error: 'not found' }, 404)
   const input = await body(req)

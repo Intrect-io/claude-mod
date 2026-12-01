@@ -112,6 +112,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // Slack webhook posts through $.http.fetch (the text of each), and whether Slack refuses them.
     slack: [] as string[],
     slackDown: false,
+    // Each Slack post's whole JSON body (text and blocks).
+    slackBodies: [] as Array<{ text?: string; blocks?: any[] }>,
     // The deploy scan `scan-tool`: its exit and output on the merged head, and on the commit the run started from.
     scanHead: { code: 0, out: '' },
     scanBase: { code: 0, out: '' },
@@ -127,7 +129,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     nameStatus: '',
     patch: '',
     // The linear-agent Worker behind curl: events served once each, every call, and whether it is down.
-    agent: { events: [] as unknown[], calls: [] as Array<{ method: string; path: string; body: any }>, down: false, failPosts: false, nextIssue: 101, fingerprints: [] as string[], issueFails: 0, triaged: true, closed: [] as string[], issueReadFails: false },
+    agent: { events: [] as unknown[], calls: [] as Array<{ method: string; path: string; body: any }>, down: false, failPosts: false, nextIssue: 101, fingerprints: [] as string[], issueFails: 0, triaged: true, closed: [] as string[], issueReadFails: false, slack: false, decisions: {} as Record<string, { choice: string; user: string; at: number }> },
     store: new Map<string, unknown>(),
     clock: mock.clock(on, { now: 1_000 }),
   }
@@ -166,7 +168,9 @@ function world(on: On, store: Record<string, unknown> = {}) {
   })
   on('http.fetch', (_, e) => {
     if (w.slackDown) return { value: { status: 500, ok: false, headers: {}, text: `boom at ${e.url}` } }
-    w.slack.push(String((JSON.parse(e.init?.body ?? '{}') as { text?: string }).text))
+    const body = JSON.parse(e.init?.body ?? '{}') as { text?: string; blocks?: any[] }
+    w.slack.push(String(body.text))
+    w.slackBodies.push(body)
     return { value: { status: 200, ok: true, headers: {}, text: 'ok' } }
   })
   on('session.usage', () => ({ value: { context: { window: 200_000, percent: w.contextPercent } } as never }))
@@ -230,6 +234,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
       if (w.agent.down) return ok('', 7, 'curl: (7) Failed to connect to agent.test port 443')
       if (url.includes('/v1/events')) return ok(`${JSON.stringify({ events: w.agent.events.splice(0) })}\n200`)
       if (url.includes('/v1/fingerprints')) return ok(`${JSON.stringify({ fingerprints: w.agent.fingerprints })}\n200`)
+      if (url.endsWith('/health')) return ok(`${JSON.stringify({ ok: true, installed: true, slack: w.agent.slack })}\n200`)
+      if (url.includes('/v1/decisions?tokens=')) {
+        const asked = url.split('tokens=')[1]!.split(',')
+        return ok(`${JSON.stringify({ decisions: Object.fromEntries(Object.entries(w.agent.decisions).filter(([t]) => asked.includes(t))) })}\n200`)
+      }
       if (w.agent.failPosts) return ok('{"error":"the app is not installed yet"}\n409')
       if (url.endsWith('/v1/issue') && w.agent.issueFails > 0) {
         w.agent.issueFails--
@@ -3718,6 +3727,7 @@ describe('progress while a line waits (1.23.0)', () => {
   test('a training is reported when its wait starts and every `every`, with no model turn, to Slack and .claude/auto-progress.md; the URL is never shown (ArtifactNet 2026-11-30)', { timeoutMs: 120_000 }, async ($, on) => {
     const w = world(on)
     w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.env.AUTO_CLAUDE_SLACK_LEVEL = 'all'
     await waiting($, w)
     for (let h = 1; h <= 7; h++) {
       w.cmdOut.set(PROG, `warming\nep ${h * 5}/40 loss ${(1 / h).toFixed(3)}\n\n`)
@@ -3747,6 +3757,7 @@ describe('progress while a line waits (1.23.0)', () => {
     expect(reports(w).length).toBeGreaterThanOrEqual(2)
     expect(w.slack).toEqual([])
     w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.env.AUTO_CLAUDE_SLACK_LEVEL = 'all'
     w.slackDown = true
     await w.clock.advance(2 * U)
     expect(reports(w).length).toBeGreaterThanOrEqual(4)
@@ -3791,6 +3802,7 @@ describe('progress while a line waits (1.23.0)', () => {
   test('exit 2 from progress asks the model at once, once per distinct output, and flags the report', { timeoutMs: 60_000 }, async ($, on) => {
     const w = world(on)
     w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.env.AUTO_CLAUDE_SLACK_LEVEL = 'attention'
     await waiting($, w)
     w.cmdOut.set(PROG, 'ep 7 loss nan')
     w.cmdExit.set(PROG, 2)
@@ -3838,5 +3850,287 @@ describe('progress while a line waits (1.23.0)', () => {
     expect(String((await call({ until: UNTIL, reason: 'M22 training', progress: 'tail -1 /data/m22/log', every: '30m' })).result)).toContain('every 30m')
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     expect(parseQueue(w.files.get(GOALS) ?? '')[0]).toMatchObject({ condition: 'add() returns a+b', after: UNTIL, progress: 'tail -1 /data/m22/log', everyMs: 30 * MIN, base: BR1 })
+  })
+})
+
+describe('Slack decisions on a wait (1.24.0)', () => {
+  const AFTER = 'test -f /data/m31/done'
+  const ALIVE = 'tmux has-session -t m31'
+  const PROG = 'tail -1 /data/m31/metrics.log'
+  const HOOK = 'https://hooks.slack.com/services/T0/B0/s3cret'
+  const QUEUE_PROG = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] train M31 :: check: true :: after: ${AFTER} :: alive: ${ALIVE} :: progress: ${PROG} :: every: 10m\n`
+  const U = 10 * MIN
+  const asked = (w: W) => w.prompts.filter(p => p.includes('A wait looks anomalous'))
+  const offers = (w: W) => w.slackBodies.filter(b => (b.blocks ?? []).some(x => x.type === 'actions'))
+  const valueOf = (w: W) => String(offers(w).at(-1)!.blocks!.find(x => x.type === 'actions').elements[0].value)
+  const tokenOf = (w: W) => valueOf(w).split('.')[0]!
+  const decided = (w: W) => (w.files.get(LOG) ?? '').split('\n').filter(l => l.trim() !== '').map(l => JSON.parse(l) as Record<string, unknown>).filter(e => e.event === 'wait-decided')
+
+  // A run whose training waits, with Slack and the Worker set up, and a progress that exits 2 (asks at once).
+  async function offered($: Engine, w: W, slackOn = true) {
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.files.set('/home/.claude/linear-agent.json', JSON.stringify({ url: 'https://agent.test', token: 'tok-x' }))
+    w.agent.slack = slackOn
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    w.cmdExit.set(PROG, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE_PROG)
+    expect(String((await ready($)).result)).toContain('Plan accepted')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    w.cmdOut.set(PROG, 'ep 7 loss nan')
+    w.cmdExit.set(PROG, 2)
+    await w.clock.advance(U + MIN)
+  }
+
+  test('an ask goes to Slack as three buttons, not to the model; one Slack message, the token in each button, status says so', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w)
+    expect(asked(w)).toHaveLength(0)
+    expect(offers(w)).toHaveLength(1)
+    const actions = offers(w)[0]!.blocks!.find(x => x.type === 'actions')
+    expect(actions.elements.map((e: any) => e.action_id)).toEqual(['auto-claude:wait:keep', 'auto-claude:wait:model', 'auto-claude:wait:hold'])
+    expect(new Set(actions.elements.map((e: any) => e.value)).size).toBe(1)
+    expect(tokenOf(w)).toMatch(/^[a-f0-9]{32}$/)
+    // The tap deadline rides in the value: 27 min after the offer (one poll short of the 30 min timeout).
+    expect(valueOf(w)).toMatch(/^[a-f0-9]{32}\.\d+$/)
+    // Posted during the last step: its deadline is 27 min after that.
+    const posted = Number(valueOf(w).split('.')[1]) * 1000 - 27 * MIN
+    expect(posted).toBeLessThanOrEqual(w.clock.now())
+    expect(posted).toBeGreaterThan(w.clock.now() - U - 2 * MIN)
+    expect(offers(w)[0]!.text).toContain('ep 7 loss nan')
+    expect(offers(w)[0]!.text).toContain('Decide below within 27 min')
+    // Slack got the offer once, not also the plain "the model was asked" notice.
+    expect(w.slack.filter(t => t.includes('reported something to look at'))).toHaveLength(1)
+    expect(w.notifies.some(n => n.includes('asked on Slack'))).toBe(true)
+    expect((await cmd($, 'status')).text).toContain('asked on Slack')
+    await w.clock.advance(2 * U)
+    expect(offers(w)).toHaveLength(1)
+    expect([...w.slack, ...w.notifies, w.files.get(LOG) ?? ''].join('\n')).not.toContain('tok-x')
+  })
+
+  test('keep waiting: no model turn, logged with who decided, and the same output is not offered again', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w)
+    w.agent.decisions[tokenOf(w)] = { choice: 'keep', user: 'U1', at: 1 }
+    await w.clock.advance(4 * MIN)
+    expect(w.notifies.some(n => n.includes('keeps waiting on Slack by U1'))).toBe(true)
+    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'keep', by: 'U1', why: 'anomalous' })])
+    // The job moves on (exit 0, a new line each report): nothing more to decide.
+    w.cmdExit.set(PROG, 0)
+    for (let h = 8; h <= 11; h++) {
+      w.cmdOut.set(PROG, `ep ${h}`)
+      await w.clock.advance(U)
+    }
+    expect(asked(w)).toHaveLength(0)
+    expect(offers(w)).toHaveLength(1)
+  })
+
+  test('hand to the model: the model is asked as without Slack', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w)
+    w.agent.decisions[tokenOf(w)] = { choice: 'model', user: 'U1', at: 1 }
+    await w.clock.advance(4 * MIN)
+    expect(asked(w)).toHaveLength(1)
+    expect(asked(w)[0]).toContain('ep 7 loss nan')
+    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'model', by: 'U1' })])
+    await w.clock.advance(2 * U)
+    expect(asked(w)).toHaveLength(1)
+  })
+
+  test('hold the line: marked held like a wait past twice its within, and polled no more', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w)
+    w.agent.decisions[tokenOf(w)] = { choice: 'hold', user: 'U1', at: 1 }
+    await w.clock.advance(4 * MIN)
+    expect(w.notifies.some(n => n.includes('held: train M31 held on Slack by U1 (anomalous)'))).toBe(true)
+    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'hold', by: 'U1' })])
+    const polls = w.runs.filter(r => r === `bash -lc ${AFTER}`).length
+    await w.clock.advance(2 * U)
+    expect(w.runs.filter(r => r === `bash -lc ${AFTER}`).length).toBe(polls)
+    expect(asked(w)).toHaveLength(0)
+  })
+
+  test('unanswered for 30 min, or with the Worker unreachable, the model is asked: an unattended run never sits on it', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w)
+    w.agent.down = true
+    await w.clock.advance(20 * MIN)
+    expect(asked(w)).toHaveLength(0)
+    await w.clock.advance(14 * MIN)
+    expect(asked(w)).toHaveLength(1)
+    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'model', by: 'timeout' })])
+    // A tap after that changes nothing.
+    w.agent.down = false
+    w.agent.decisions[tokenOf(w)] = { choice: 'hold', user: 'U1', at: 1 }
+    await w.clock.advance(2 * U)
+    expect(w.files.get(GOALS)).not.toMatch(/- \[!\] train M31/)
+  })
+
+  test('no buttons unless the Worker takes clicks (GET /health slack: true): the model is asked at once, as in 1.23.0', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w, false)
+    expect(offers(w)).toHaveLength(0)
+    expect(asked(w)).toHaveLength(1)
+  })
+
+  test('a Slack that refuses the offer asks the model at once', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    w.slackDown = true
+    await offered($, w)
+    expect(offers(w)).toHaveLength(0)
+    expect(asked(w)).toHaveLength(1)
+  })
+
+  test('the wait passing while an offer is pending drops it; a late tap is a no-op', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w)
+    w.cmdExit.set(AFTER, 0)
+    await w.clock.advance(4 * MIN)
+    expect(w.notifies.some(n => n.includes('wait over'))).toBe(true)
+    w.agent.decisions[tokenOf(w)] = { choice: 'hold', user: 'U1', at: 1 }
+    await w.clock.advance(2 * U)
+    expect(w.files.get(GOALS)).not.toMatch(/- \[!\] train M31/)
+    expect(asked(w)).toHaveLength(0)
+  })
+
+  test('unanswered, and what was asked about is over (the progress moves again): withdrawn, not put to the model', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await offered($, w)
+    w.cmdExit.set(PROG, 0)
+    for (let h = 8; h <= 11; h++) {
+      w.cmdOut.set(PROG, `ep ${h}`)
+      await w.clock.advance(U)
+    }
+    expect(asked(w)).toHaveLength(0)
+    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'withdrawn', by: 'timeout' })])
+    expect(w.notifies.some(n => n.includes('no longer anomalous, so not asked'))).toBe(true)
+  })
+
+  test('a short within leaves no time to decide before the line is held: the model is asked at once', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.files.set('/home/.claude/linear-agent.json', JSON.stringify({ url: 'https://agent.test', token: 'tok-x' }))
+    w.agent.slack = true
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] train M31 :: check: true :: after: ${AFTER} :: alive: ${ALIVE} :: within: 20m\n`)
+    expect(String((await ready($)).result)).toContain('Plan accepted')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await w.clock.advance(30 * MIN)
+    expect(offers(w)).toHaveLength(0)
+    expect(w.prompts.filter(p => p.includes('A wait looks late'))).toHaveLength(1)
+  })
+})
+
+describe('the event feed and slackLevel (1.24.0)', () => {
+  const AFTER = 'test -f /data/m31/done'
+  const ALIVE = 'tmux has-session -t m31'
+  const PROG = 'tail -1 /data/m31/metrics.log'
+  const HOOK = 'https://hooks.slack.com/services/T0/B0/s3cret'
+  const QUEUE_PROG = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] train M31 :: check: true :: after: ${AFTER} :: alive: ${ALIVE} :: progress: ${PROG} :: every: 10m\n`
+  const U = 10 * MIN
+  const FEED = '/home/.claude/auto-claude/events/repo.jsonl'
+  const events = (w: W) => (w.files.get(FEED) ?? '').split('\n').filter(l => l.trim() !== '').map(l => JSON.parse(l) as { id: number; at: string; repo: string; level: string; text: string })
+  const offers = (w: W) => w.slackBodies.filter(b => (b.blocks ?? []).some(x => x.type === 'actions'))
+
+  async function waiting($: Engine, w: W) {
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    w.cmdExit.set(PROG, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE_PROG)
+    expect(String((await ready($)).result)).toContain('Plan accepted')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await w.clock.advance(TICK)
+  }
+
+  test('by default (decisions) nothing the run tells reaches Slack; every tell lands in the feed with a level and a growing id', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    await waiting($, w)
+    for (let h = 1; h <= 3; h++) {
+      w.cmdOut.set(PROG, `ep ${h}`)
+      await w.clock.advance(U + MIN)
+    }
+    w.cmdOut.set(PROG, 'ep 4 loss nan')
+    w.cmdExit.set(PROG, 2)
+    await w.clock.advance(U + MIN)
+    expect(w.slack).toEqual([])
+    const e = events(w)
+    expect(e.length).toBeGreaterThan(4)
+    expect(e.every(x => x.repo === '/repo')).toBe(true)
+    expect(e.map(x => x.id)).toEqual([...e.map(x => x.id)].sort((a, b) => a - b))
+    expect(new Set(e.map(x => x.id)).size).toBe(e.length)
+    expect(e.filter(x => x.text.includes('progress: train M31 · waited') && x.text.includes('ep 3')).map(x => x.level)).toEqual(['info'])
+    expect(e.some(x => x.level === 'attention' && x.text.startsWith('! progress:') && x.text.includes('loss nan'))).toBe(true)
+    expect(e.some(x => x.level === 'attention' && x.text.includes('the model was asked to look'))).toBe(true)
+    expect(e.some(x => x.level === 'info' && x.text.startsWith('merged into main'))).toBe(true)
+    expect(w.files.get(FEED)).not.toContain('s3cret')
+  })
+
+  test('attention (from ~/.claude/auto-claude.json) posts what somebody may act on, not the news', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    w.files.set('/home/.claude/auto-claude.json', JSON.stringify({ slackWebhook: HOOK, slackLevel: 'attention' }))
+    await waiting($, w)
+    w.cmdOut.set(PROG, 'ep 1')
+    await w.clock.advance(U + MIN)
+    expect(w.slack).toEqual([])
+    w.cmdOut.set(PROG, 'ep 2 loss nan')
+    w.cmdExit.set(PROG, 2)
+    await w.clock.advance(U + MIN)
+    expect(w.slack.some(t => t.includes('! progress: train M31'))).toBe(true)
+    expect(w.slack.some(t => t.includes('the model was asked to look'))).toBe(true)
+    expect(w.slack.some(t => t.includes('merged into main') || (t.includes('progress: train M31 · waited') && t.includes('ep 1')))).toBe(false)
+  })
+
+  async function anomaly($: Engine, w: W) {
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.files.set('/home/.claude/linear-agent.json', JSON.stringify({ url: 'https://agent.test', token: 'tok-x' }))
+    w.agent.slack = true
+    await waiting($, w)
+    w.cmdOut.set(PROG, 'ep 7 loss nan')
+    w.cmdExit.set(PROG, 2)
+    await w.clock.advance(U + MIN)
+    return w.prompts.filter(p => p.includes('A wait looks anomalous'))
+  }
+
+  test('the decision buttons still go out by default, as the only Slack post, and the feed says they are out', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    const asked = await anomaly($, w)
+    expect(offers(w)).toHaveLength(1)
+    expect(w.slack).toHaveLength(1)
+    expect(asked).toHaveLength(0)
+    expect(events(w).some(x => x.level === 'decision' && x.text.includes('Decide below within 27 min'))).toBe(true)
+  })
+
+  test('off posts nothing, not even buttons, and the model is asked at once', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_SLACK_LEVEL = 'off'
+    const asked = await anomaly($, w)
+    expect(w.slack).toEqual([])
+    expect(asked).toHaveLength(1)
+  })
+
+  test('the feed keeps its last 500 lines and ids keep growing across the cut', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    const old = Array.from({ length: 520 }, (_, i) => JSON.stringify({ id: 10_000_000_000_000 + i, at: 'x', repo: '/repo', level: 'info', text: `old ${i}` })).join('\n')
+    w.files.set(FEED, `${old}\n`)
+    await waiting($, w)
+    const e = events(w)
+    expect(e).toHaveLength(500)
+    expect(e.at(-1)!.id).toBeGreaterThan(10_000_000_000_519)
+    expect(e.some(x => x.text === 'old 0')).toBe(false)
   })
 })

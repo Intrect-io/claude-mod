@@ -1,12 +1,13 @@
 // linear-agent: auto-claude's Linear agent app on Cloudflare Workers.
-// Routes: POST /webhook, GET /oauth/callback, GET /health, /v1/* (session API, including
-// POST /v1/install, which mints the install link).
+// Routes: POST /webhook, POST /slack/interact, GET /oauth/callback, GET /health, /v1/* (session
+// API, including POST /v1/install, which mints the install link).
 
 import { handleApi } from './api'
 import { type Env, errorText, json } from './env'
 import { createActivity, issueProject } from './linear'
 import { deleteToken, finishInstall, health, readToken, refreshIfDue } from './oauth'
-import { confirmEvent, insertEvent, NO_PROJECT, setProject } from './store'
+import { handleSlack, MAX_SLACK_BYTES, slackConfigured } from './slack'
+import { confirmEvent, insertEvent, NO_PROJECT, pruneDecisions, setProject } from './store'
 import { handleWebhook, type QueuedEvent } from './webhook'
 
 // After the row is written: its project, looked up with the app token. A failure leaves it null,
@@ -118,9 +119,19 @@ export async function webhook(req: Request, env: Env, ctx: ExecutionContext, now
   return res
 }
 
+// Slack's button taps. The config check comes first (fail closed), then the size cap, then the
+// signature over the raw body, read once.
+export async function slackInteract(req: Request, env: Env, ctx: ExecutionContext, now: number): Promise<Response> {
+  if (!slackConfigured(env)) return json({ error: 'Slack interactivity is not configured' }, 503)
+  const raw = await cappedText(req, MAX_SLACK_BYTES)
+  if (raw === undefined) return json({ error: 'payload too large' }, 413)
+  return handleSlack(raw, req.headers, env, ctx, now)
+}
+
 export async function route(req: Request, env: Env, ctx: ExecutionContext, now: number): Promise<Response> {
   const url = new URL(req.url)
   if (url.pathname === '/webhook') return req.method === 'POST' ? webhook(req, env, ctx, now) : json({ error: 'POST only' }, 405)
+  if (url.pathname === '/slack/interact') return req.method === 'POST' ? slackInteract(req, env, ctx, now) : json({ error: 'POST only' }, 405)
   if (url.pathname === '/oauth/start') return json({ error: 'install links are minted by POST /v1/install with the session token' }, 410)
   if (url.pathname === '/oauth/callback' && req.method === 'GET') return finishInstall(env, url, now)
   if (url.pathname === '/health' && req.method === 'GET') return health(env)
@@ -132,10 +143,13 @@ export default {
   fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     return route(req, env, ctx, Date.now())
   },
-  // The only place tokens are refreshed (cron in wrangler.toml).
+  // The only place tokens are refreshed (cron in wrangler.toml). Also deletes Slack decisions
+  // older than 30 days, best-effort.
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
+    const now = Date.now()
+    ctx.waitUntil(pruneDecisions(env.DB, now).catch(error => console.warn(`pruning Slack decisions failed: ${errorText(error)}`)))
     ctx.waitUntil(
-      refreshIfDue(env, Date.now()).then(result => {
+      refreshIfDue(env, now).then(result => {
         if (result === 'failed') console.warn('token refresh failed; the next cron tries again')
         if (result === 'dead') console.warn('the grant is dead; the app must be installed again')
       }),

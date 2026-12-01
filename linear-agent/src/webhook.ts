@@ -125,10 +125,10 @@ export function eventKey(event: SessionEvent, delivery: string | null, webhookTi
   return `prompted:${event.sessionId}:${String(webhookTimestamp)}`
 }
 
-const TIMED_OUT = Symbol('timed out')
+export const TIMED_OUT = Symbol('timed out')
 
 // The write's outcome, or TIMED_OUT when it rejects or does not finish in time.
-async function writeWithin(write: () => Promise<boolean>, ms: number): Promise<boolean | typeof TIMED_OUT> {
+export async function writeWithin<T>(write: () => Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<typeof TIMED_OUT>(resolve => {
     timer = setTimeout(() => resolve(TIMED_OUT), ms)
