@@ -8,6 +8,7 @@
 
 import { type Env, errorText, json } from './env'
 import { viewer } from './linear'
+import { slackConfigured } from './slack'
 
 export const AUTHORIZE_URL = 'https://linear.app/oauth/authorize'
 export const TOKEN_URL = 'https://api.linear.app/oauth/token'
@@ -267,5 +268,5 @@ export async function refreshIfDue(env: Env, now: number, sleep: (ms: number) =>
 }
 
 export async function health(env: Env): Promise<Response> {
-  return json({ ok: true, installed: (await readToken(env)) !== undefined })
+  return json({ ok: true, installed: (await readToken(env)) !== undefined, slack: slackConfigured(env) })
 }

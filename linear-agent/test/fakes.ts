@@ -119,3 +119,14 @@ export async function sign(raw: string, secret = SECRETS.LINEAR_WEBHOOK_SECRET):
 
 export const installedToken = (now: number, over: Record<string, unknown> = {}) =>
   JSON.stringify({ accessToken: 'access-fixture', refreshToken: 'refresh-fixture', expiresAt: now + 24 * 3_600_000, appUserId: 'app-user-1', organizationId: 'org-1', savedAt: now, ...over })
+
+// Slack interactivity fixtures (0.3.0): the signing secret and the allowlist are fixture values.
+export const SLACK = {
+  SLACK_SIGNING_SECRET: 'slack-signing-secret-fixture',
+  SLACK_ALLOWED_USERS: 'U012AB3CD, U999',
+}
+
+// Slack's request signature: v0= + hex(HMAC-SHA256(secret, `v0:${ts}:${raw}`)).
+export async function slackSign(ts: string, raw: string, secret = SLACK.SLACK_SIGNING_SECRET): Promise<string> {
+  return `v0=${await sign(`v0:${ts}:${raw}`, secret)}`
+}

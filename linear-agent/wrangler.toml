@@ -1,6 +1,7 @@
 # linear-agent: auto-claude's Linear agent app. Shipped by hand, never by an auto-claude run:
 #   wrangler d1 migrations apply linear-agent --remote && wrangler deploy
-# Secrets (wrangler secret put): LINEAR_CLIENT_ID, LINEAR_CLIENT_SECRET, LINEAR_WEBHOOK_SECRET, SESSION_TOKEN.
+# Secrets (wrangler secret put): LINEAR_CLIENT_ID, LINEAR_CLIENT_SECRET, LINEAR_WEBHOOK_SECRET, SESSION_TOKEN,
+# and for Slack decisions (0.3.0): SLACK_SIGNING_SECRET, SLACK_ALLOWED_USERS (comma-separated Slack user ids).
 name = "linear-agent"
 main = "src/index.ts"
 compatibility_date = "2025-04-01"

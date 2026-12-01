@@ -103,14 +103,21 @@ export async function readText($: EngineInterface, path: string): Promise<string
 }
 
 export async function tell($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<void> {
-  const line = `auto-claude (${r.root.split('/').pop()}): ${text}`
+  await tellHere($, r, text)
+  await notifySlack($, r, tellLine(r, text))
+}
+
+const tellLine = (r: Pick<AutoRecord, 'root'>, text: string) => `auto-claude (${r.root.split('/').pop()}): ${text}`
+
+/** Tells the person in this session and on the desktop only: for what Slack already got in another form (a message with buttons). */
+export async function tellHere($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<void> {
+  const line = tellLine(r, text)
   $.ui.toast(line.slice(0, 200))
   try {
     await $.ui.notify(line, { title: 'auto-claude' })
   } catch {
     // No notification channel.
   }
-  await notifySlack($, r, line)
 }
 
 // Slack (1.23.0): what the run tells also goes to an incoming webhook, so a
@@ -140,13 +147,13 @@ export async function slackWebhook($: EngineInterface): Promise<string | undefin
 // Repositories whose last Slack post failed: told once (a toast, never tell, which posts again), cleared by a post that works.
 const slackFailing = new Set<string>()
 
-/** Posts `text` to the Slack webhook when one is set; fails open. True when Slack took it. */
-export async function notifySlack($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<boolean> {
+/** Posts `text` (and Block Kit `blocks`, when given) to the Slack webhook when one is set; fails open. True when Slack took it. */
+export async function notifySlack($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string, blocks?: readonly unknown[]): Promise<boolean> {
   const url = await slackWebhook($)
   if (url === undefined) return false
   let why: string
   try {
-    const res = await $.http.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 3000) }) })
+    const res = await $.http.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 3000), ...(blocks !== undefined ? { blocks } : {}) }) })
     if (res.ok) {
       slackFailing.delete(r.root)
       return true

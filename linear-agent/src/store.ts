@@ -101,3 +101,42 @@ export async function eventsSince(db: D1Database, projectId: string, since: numb
   const { results } = await stmt.all<DbRow>()
   return results.map(toRow)
 }
+
+// ---------------------------------------------------------------- Slack decisions (0004)
+
+export type Choice = 'keep' | 'model' | 'hold'
+export type Decision = { choice: Choice; user: string; at: number }
+// Decisions older than this are deleted by the cron.
+export const DECISION_TTL_MS = 30 * 24 * 3_600_000
+
+// The first decision for a token wins. inserted: this call wrote it; choice: the stored choice
+// (this one when inserted, the earlier one otherwise).
+export async function insertDecision(
+  db: D1Database,
+  d: { token: string; choice: Choice; userId: string; userName: string },
+  now: number,
+): Promise<{ inserted: boolean; choice: Choice }> {
+  const result = await db
+    .prepare('INSERT OR IGNORE INTO slack_decisions (token, choice, user_id, user_name, decided_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(d.token, d.choice, d.userId, d.userName, now)
+    .run()
+  if ((result.meta.changes ?? 0) > 0) return { inserted: true, choice: d.choice }
+  const row = await db.prepare('SELECT choice FROM slack_decisions WHERE token = ?').bind(d.token).first<{ choice: Choice }>()
+  return { inserted: false, choice: row?.choice ?? d.choice }
+}
+
+// The decided tokens among `tokens` (at most 50, so the bound parameters stay under D1's limit).
+export async function decisionsFor(db: D1Database, tokens: string[]): Promise<Record<string, Decision>> {
+  const out: Record<string, Decision> = {}
+  if (tokens.length === 0) return out
+  const { results } = await db
+    .prepare(`SELECT token, choice, user_id, decided_at FROM slack_decisions WHERE token IN (${tokens.map(() => '?').join(', ')})`)
+    .bind(...tokens)
+    .all<{ token: string; choice: Choice; user_id: string; decided_at: number }>()
+  for (const r of results) out[r.token] = { choice: r.choice, user: r.user_id, at: r.decided_at }
+  return out
+}
+
+export async function pruneDecisions(db: D1Database, now: number): Promise<void> {
+  await db.prepare('DELETE FROM slack_decisions WHERE decided_at < ?').bind(now - DECISION_TTL_MS).run()
+}

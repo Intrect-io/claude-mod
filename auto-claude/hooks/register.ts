@@ -9,7 +9,9 @@ import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
 import { bootstrapRepo } from './bootstrap'
-import { claimDir, ensureLines, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, unlockDir } from './io'
+import { claimDir, ensureLines, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
+import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn } from './decide'
+import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground } from './loop'
@@ -1357,6 +1359,10 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   const waits: Record<string, WaitState> = {}
   let held = 0
   let fetched = false
+  // Decisions tapped on Slack for the offers whose line is polled now (one Worker call).
+  const due = (item: QueueItem) => now - (old[item.condition]?.checkedAt ?? 0) >= WAIT_POLL_MS
+  const tokens = items.filter(due).flatMap(item => (old[item.condition]?.pending !== undefined ? [old[item.condition]!.pending!.token] : []))
+  const decisions = tokens.length > 0 ? await readDecisions($, r.root, tokens) : {}
   for (const item of items) {
     const after = item.after!
     let w: WaitState = old[item.condition] ?? { since: now }
@@ -1369,7 +1375,7 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
       const ran = await run($, ['bash', '-lc', after], r.root, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
       w = { ...w, checkedAt: now }
       if (ran.exitCode === 0) {
-        w = { ...w, ok: true, out: undefined }
+        w = { ...w, ok: true, out: undefined, pending: undefined }
         await tell($, r, `wait over after ${hours(now - w.since)}: ${item.condition.slice(0, 80)}; it starts next`)
       } else {
         w = { ...w, out: `\`${after.slice(0, 120)}\` exited ${ran.exitCode}${out(ran) !== '' ? `: ${out(ran).slice(0, 300)}` : ''}` }
@@ -1381,29 +1387,43 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         }
         const waited = now - w.since
         if (item.withinMs !== undefined && waited > 2 * item.withinMs) {
-          const text = (await readText($, FILES(r.root).queue)) ?? ''
-          await $.fs.write(FILES(r.root).queue, markItem(text, item.condition, '!', `held ${new Date(now).toISOString()}: waited ${hours(waited)}, twice its within; ${w.out ?? ''}`))
-          await tell($, r, `held: ${item.condition.slice(0, 80)} waited ${hours(waited)}, twice its within; ${(w.out ?? '').slice(0, 150)}; going on`)
+          await holdWait($, r, item, `waited ${hours(waited)}, twice its within; ${w.out ?? ''}`, now)
           held++
           continue
         }
         if (item.progress !== undefined && (w.progressAt === undefined || now - w.progressAt >= (item.everyMs ?? PROGRESS_EVERY_MS))) w = await reportProgress($, r, item, w, now)
+        // An ask offered on Slack: the person's tap, or the model once DECIDE_MS passed unanswered.
+        if (w.pending !== undefined) {
+          const settled = await settleOffer($, r, item, w, decisions[w.pending.token], now)
+          if (settled === 'held') {
+            held++
+            continue
+          }
+          w = settled
+        }
         const dead = (w.aliveFails ?? 0) >= ALIVE_FAILS
         const late = waited > (item.withinMs ?? WAIT_ASK_MS)
         const anomaly = w.progressExit === PROGRESS_ANOMALY_EXIT && w.progressOut !== w.anomalyOut
         const stalled = (w.progressSame ?? 0) >= PROGRESS_STALL_REPORTS && w.askedStalled !== true
         // A wait on a removed worktree never passes: asked at once, not hours later.
         const gone = w.askedBroken === true ? [] : await missingPaths($, r.root, worktreeRefs(`${after} ${item.alive ?? ''}`))
+        // Offered on Slack first when its buttons can be taken (decide.ts), else the model is asked.
+        const ask = async (why: WaitWhy, asked: Partial<WaitState>): Promise<WaitState> => {
+          if (await offerWait($, r, item, w, why, now)) return { ...w, ...asked, pending: { token: offerToken(r.root, item.condition, why, now), why, at: now } }
+          return (await askWait($, r, item, w, why)) ? { ...w, ...asked } : w
+        }
         if (gone.length > 0) {
-          if (await askWait($, r, item, { ...w, out: `${gone.join(', ')} does not exist; ${w.out ?? ''}` }, 'broken')) w = { ...w, askedBroken: true }
+          if (await askWait($, r, item, { ...w, out: `${gone.join(', ')} does not exist; ${w.out ?? ''}` }, 'broken')) w = { ...w, askedBroken: true, pending: undefined }
+        } else if (w.pending !== undefined) {
+          // One offer at a time: what else comes up waits for it to be settled.
         } else if (dead && w.askedDead !== true) {
-          if (await askWait($, r, item, w, 'dead')) w = { ...w, askedDead: true }
+          w = await ask('dead', { askedDead: true })
         } else if (anomaly) {
-          if (await askWait($, r, item, w, 'anomalous')) w = { ...w, anomalyOut: w.progressOut }
+          w = await ask('anomalous', { anomalyOut: w.progressOut })
         } else if (stalled) {
-          if (await askWait($, r, item, w, 'stalled')) w = { ...w, askedStalled: true }
+          w = await ask('stalled', { askedStalled: true })
         } else if (late && w.askedLate !== true) {
-          if (await askWait($, r, item, w, 'late')) w = { ...w, askedLate: true }
+          w = await ask('late', { askedLate: true })
         }
       }
     }
@@ -1505,6 +1525,56 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
   await tell($, r, `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`)
   $.prompt.submit({ text }).catch(() => {})
   return true
+}
+
+// Marks a waiting line held ('!') with why, and tells the person; the run goes on without it.
+async function holdWait($: EngineInterface, r: AutoRecord, item: QueueItem, why: string, now: number): Promise<void> {
+  const text = (await readText($, FILES(r.root).queue)) ?? ''
+  await $.fs.write(FILES(r.root).queue, markItem(text, item.condition, '!', `held ${new Date(now).toISOString()}: ${why}`))
+  await tell($, r, `held: ${item.condition.slice(0, 80)} ${why.slice(0, 200)}; going on`)
+}
+
+const WHY_TOLD: Record<WaitWhy, string> = { dead: 'a waited-on job looks dead', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }
+
+// Offers a wait's ask on Slack as buttons (1.24.0). True when it was posted;
+// false (no buttons set up, or Slack refused) means the model is asked now.
+async function offerWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, why: WaitWhy, now: number): Promise<boolean> {
+  if (!(await slackActionsOn($, r.root))) return false
+  const detail = why === 'dead'
+    ? `alive \`${(item.alive ?? '').slice(0, 80)}\` failed ${w.aliveFails ?? 0}x`
+    : why === 'stalled' || why === 'anomalous'
+      ? `progress: ${(w.progressOut ?? '').slice(0, 200)}`
+      : item.withinMs !== undefined
+        ? `past its within (${hours(item.withinMs)}); keep waiting lets it run until twice that (${hours(2 * item.withinMs)}), when it is held`
+        : `no within of its own; waited past ${hours(WAIT_ASK_MS)}`
+  const text = `${WHY_TOLD[why]} (${hours(now - w.since)}): ${item.condition.slice(0, 120)}; ${detail}. Decide below within ${Math.round(DECIDE_MS / 60_000)} min, or the model is asked to look.`
+  const token = offerToken(r.root, item.condition, why, now)
+  if (!(await postOffer($, r, text, token))) return false
+  await tellHere($, r, `${WHY_TOLD[why]}: ${item.condition.slice(0, 80)}; asked on Slack, the model looks in ${Math.round(DECIDE_MS / 60_000)} min if nobody answers`)
+  await appendLog($, r.root, { event: 'wait-offered', run: r.startedAt, goal: item.condition, why })
+  return true
+}
+
+// Applies a Slack decision on an offered ask, or asks the model once the offer
+// went unanswered for DECIDE_MS. 'held' when the line was held.
+async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, d: Decision | undefined, now: number): Promise<WaitState | 'held'> {
+  const p = w.pending!
+  if (d === undefined && now - p.at < DECIDE_MS) return w
+  const by = d !== undefined ? `on Slack by ${d.user}` : `nobody answered on Slack in ${Math.round(DECIDE_MS / 60_000)} min`
+  if (d?.choice === 'hold') {
+    await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'hold', by: d.user })
+    await holdWait($, r, item, `held ${by} (${p.why})`, now)
+    return 'held'
+  }
+  if (d?.choice === 'keep') {
+    await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'keep', by: d.user })
+    await tellHere($, r, `keeps waiting ${by}: ${item.condition.slice(0, 80)}`)
+    return { ...w, pending: undefined }
+  }
+  // Handed to the model, or unanswered: asked as without Slack; while a milestone builds, at a later poll.
+  if (!(await askWait($, r, item, w, p.why))) return w
+  await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'model', by: d?.user ?? 'timeout' })
+  return { ...w, pending: undefined }
 }
 
 // The sources a run standing by polls, for its notices and status.
@@ -2232,7 +2302,8 @@ async function waitLines($: EngineInterface, r: AutoRecord, queue: readonly Queu
       if (w.ok === true) return `- wait over: ${i.condition.slice(0, 60)} (starts next)`
       const checked = w.checkedAt !== undefined ? `, last poll ${Math.round((now - w.checkedAt) / 60_000)} min ago` : ''
       const progress = w.progressOut !== undefined && w.progressAt !== undefined ? ` · ${w.progressOut.slice(0, 80)} (${Math.round((now - w.progressAt) / 60_000)} min ago${(w.progressSame ?? 0) > 0 ? `, unchanged ${w.progressSame}x` : ''})` : ''
-      return `- waiting ${hours(now - w.since)}: ${i.condition.slice(0, 60)} on \`${i.after!.slice(0, 80)}\`${checked}${(w.aliveFails ?? 0) > 0 ? `, alive failing ${w.aliveFails}x` : ''}${progress}`
+      const offered = w.pending !== undefined ? ` · asked on Slack ${Math.round((now - w.pending.at) / 60_000)} min ago (${w.pending.why})` : ''
+      return `- waiting ${hours(now - w.since)}: ${i.condition.slice(0, 60)} on \`${i.after!.slice(0, 80)}\`${checked}${(w.aliveFails ?? 0) > 0 ? `, alive failing ${w.aliveFails}x` : ''}${progress}${offered}`
     })
 }
 

@@ -81,10 +81,10 @@ describe('oauth install', () => {
 
   test('/health says whether the app is installed and shows no token', async () => {
     const { env, kv } = makeEnv()
-    expect(await (await get(env, '/health')).json()).toEqual({ ok: true, installed: false })
+    expect(await (await get(env, '/health')).json()).toEqual({ ok: true, installed: false, slack: false })
     kv.set(TOKEN_KEY, installedToken(NOW))
     const text = await (await get(env, '/health')).text()
-    expect(JSON.parse(text)).toEqual({ ok: true, installed: true })
+    expect(JSON.parse(text)).toEqual({ ok: true, installed: true, slack: false })
     expect(text).not.toContain('access-fixture')
   })
 })
@@ -172,7 +172,7 @@ describe('scheduled token refresh', () => {
     expect(await refreshIfDue(env, NOW, noSleep)).toBe('dead')
     expect(m.calls).toHaveLength(1)
     expect(await readToken(env)).toBeUndefined()
-    expect(await (await get(env, '/health')).json()).toEqual({ ok: true, installed: false })
+    expect(await (await get(env, '/health')).json()).toEqual({ ok: true, installed: false, slack: false })
   })
 
   test('a 400 that is not invalid_grant is retried and keeps the token', async () => {

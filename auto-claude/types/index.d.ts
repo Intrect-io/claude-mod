@@ -244,6 +244,9 @@ export type WaitState = {
   askedStalled?: boolean
   // The `progress` output exit 2 last asked the model about (one ask per distinct output).
   anomalyOut?: string
+  // Slack decisions (1.24.0): the ask was offered to the person as buttons instead of going to
+  // the model; its decision token, why it was asked, and when. Unanswered past DECIDE_MS, the model is asked.
+  pending?: { token: string; why: 'dead' | 'late' | 'stalled' | 'anomalous'; at: number }
 }
 
 // A goal of the loop: one queue line being built in its own worktree.
