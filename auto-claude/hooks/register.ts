@@ -9,7 +9,7 @@ import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
 import { bootstrapRepo } from './bootstrap'
-import { claimDir, ensureLines, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
+import { claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
@@ -446,7 +446,7 @@ async function drives($: EngineInterface, r: AutoRecord): Promise<boolean> {
   if (by !== undefined && fresh) {
     if (asideTold !== by) {
       asideTold = by
-      await tell($, r, 'another Claude Code process of this session drives the run, so this one stands aside (close one of them; this one takes over once the other is gone)')
+      await tell($, r, 'another Claude Code process of this session drives the run, so this one stands aside (close one of them; this one takes over once the other is gone)', 'attention')
     }
     return false
   }
@@ -511,7 +511,7 @@ async function reportOrphan($: EngineInterface, r: AutoRecord): Promise<void> {
   if (quiet < STALE_MS) return
   orphanTold = r.sessionId
   await segment($, 'auto·orphaned')
-  await tell($, r, `the session running it went quiet ${Math.round(quiet / 60_000)} min ago, so nothing moves; /${COMMAND} resume in this session takes it over, or /${COMMAND} stop`)
+  await tell($, r, `the session running it went quiet ${Math.round(quiet / 60_000)} min ago, so nothing moves; /${COMMAND} resume in this session takes it over, or /${COMMAND} stop`, 'attention')
 }
 
 // Takes a run over in this session, where it was: by the person's resume, or
@@ -624,7 +624,7 @@ async function stopRun($: EngineInterface, r: AutoRecord, why: string, phase: 's
   // The log is where a run's history is read back; its end was missing there.
   await logTokens($, r, undefined)
   await appendLog($, r.root, { event: `run-${phase}`, reason: why })
-  await tell($, next, `${phase === 'done' ? 'finished' : 'stopped'}: ${why}. ${summary(next.merges, next.held, next.ships)}`)
+  await tell($, next, `${phase === 'done' ? 'finished' : 'stopped'}: ${why}. ${summary(next.merges, next.held, next.ships)}`, 'attention')
   return next
 }
 
@@ -678,7 +678,7 @@ async function awaitHuman($: EngineInterface, r: AutoRecord, item: ShipItem, hit
   await run($, ['gh', 'pr', 'edit', String(item.pr), ...repo, '--add-label', NEEDS_HUMAN_LABEL], wt, 30_000)
   await run($, ['gh', 'pr', 'comment', String(item.pr), ...repo, '--body', `[auto-claude] This PR changes protected files, so auto-claude does not merge it on its own. A person reviews it, then either types \`/${COMMAND} approve ${item.pr ?? ''}\` in a Claude Code session of this repository (auto-claude merges this head, deploys and goes on), merges it here (the same), or closes it (the milestone is held).\n\nProtected files changed:\n${hits.map(h => `- \`${h}\``).join('\n')}`], wt, 30_000)
   await appendLog($, r.root, { event: 'awaiting-human', run: r.startedAt, goal: item.goal, ...(item.pr !== undefined ? { pr: item.pr } : {}), files: hits })
-  await tell($, r, `PR #${item.pr ?? '?'} changes protected files (${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', …' : ''}): it waits for a person: /${COMMAND} approve ${item.pr ?? ''} merges it, or merge or close it on GitHub; other milestones go on`)
+  await tell($, r, `PR #${item.pr ?? '?'} changes protected files (${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', …' : ''}): it waits for a person: /${COMMAND} approve ${item.pr ?? ''} merges it, or merge or close it on GitHub; other milestones go on`, 'attention')
   r = await agentMoment($, r, { kind: 'awaiting-human', goal: item.goal, reason: `Protected files changed: ${hits.join(', ')}`, ...(await prLink($, r, item.pr)) })
 
   return { r, item: { ...item, state: 'awaiting-human', protectedFiles: hits, since: await $.clock.now(), note: undefined } }
@@ -756,7 +756,7 @@ function agentOwnedIn(r: AutoRecord, ids: readonly string[]): Set<string> {
 async function hold($: EngineInterface, r: AutoRecord, item: ShipItem, note: string): Promise<{ r: AutoRecord; item: ShipItem }> {
   const cause = causeOf(note)
   const streak = r.holdCause === cause ? (r.holdStreak ?? 0) + 1 : 1
-  await tell($, r, `held: ${item.goal.slice(0, 60)}${item.pr !== undefined ? ` (PR #${item.pr})` : ''}: ${note.slice(0, 160)}; going on with the next milestone`)
+  await tell($, r, `held: ${item.goal.slice(0, 60)}${item.pr !== undefined ? ` (PR #${item.pr})` : ''}: ${note.slice(0, 160)}; going on with the next milestone`, 'attention')
   const ids = lineIssues(item.goal)
   if (r.linear !== undefined && ids.length > 0) r = { ...r, linear: await onHeld($, r.linear, ids, `${item.pr !== undefined ? `PR #${item.pr}: ` : ''}${note}`, agentOwnedIn(r, ids)) }
   await appendActivity($, r.root, { event: 'held', run: r.startedAt, goal: item.goal, ...(item.pr !== undefined ? { pr: item.pr } : {}), cause })
@@ -813,7 +813,7 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
   const head = await prHead($, r, item.headRef)
   if (head !== approval.sha) {
     await dropApproval($, r.root, item.pr)
-    await tell($, r, `PR #${item.pr}: its head moved since it was approved (${approval.sha.slice(0, 8)} → ${head === '' ? 'unknown' : head.slice(0, 8)}), so it was not merged; look again and /${COMMAND} approve ${item.pr} again`)
+    await tell($, r, `PR #${item.pr}: its head moved since it was approved (${approval.sha.slice(0, 8)} → ${head === '' ? 'unknown' : head.slice(0, 8)}), so it was not merged; look again and /${COMMAND} approve ${item.pr} again`, 'attention')
     return 'none'
   }
   if (await superseded($, r)) return 'none'
@@ -825,7 +825,7 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
       // Told once, and the approval is spent: a conflict or a required review
       // does not clear by retrying, and the person was told it would merge.
       await dropApproval($, r.root, item.pr)
-      await tell($, r, `PR #${item.pr}: the approved merge failed (${out(merged).slice(0, 160)}); it still waits for a person`)
+      await tell($, r, `PR #${item.pr}: the approved merge failed (${out(merged).slice(0, 160)}); it still waits for a person`, 'attention')
       return { note: `the approved merge failed: ${out(merged)}` }
     }
   }
@@ -1091,7 +1091,7 @@ async function deployFailed($: EngineInterface, r: AutoRecord, spec: DeploySpec,
   if (fails >= MAX_DEPLOY_FAILS) return stopRun($, next, `${why}; ${fails} deploys failed in a row, so nothing more is merged on top of what is live`)
   const line = deployFixLine(spec.command, spec.smoke, why, refOf(r))
   await appendQueue($, r.root, line)
-  await tell($, next, `${why}; a milestone that repairs the deploy goes first (deploy failure ${fails}/${MAX_DEPLOY_FAILS})`)
+  await tell($, next, `${why}; a milestone that repairs the deploy goes first (deploy failure ${fails}/${MAX_DEPLOY_FAILS})`, 'attention')
   return { ...next, repair: parseQueue(line)[0]!.condition }
 }
 
@@ -1479,7 +1479,7 @@ async function reportProgress($: EngineInterface, r: AutoRecord, item: QueueItem
   const what = answered ? (text === '' ? '(no output)' : text) : `progress failed (exit ${ran.exitCode}): ${text === '' ? '(no output)' : text}`
   const flags = `${ran.exitCode === PROGRESS_ANOMALY_EXIT ? ' [look]' : ''}${same && answered && w.progressOut !== undefined ? ` [unchanged ${next.progressSame}x]` : ''}`
   const line = `${item.condition.slice(0, 80)} · waited ${hours(now - w.since)} · ${what}${flags}`
-  await tell($, r, `${ran.exitCode === PROGRESS_ANOMALY_EXIT ? '! ' : ''}progress: ${line}`)
+  await tell($, r, `${ran.exitCode === PROGRESS_ANOMALY_EXIT ? '! ' : ''}progress: ${line}`, ran.exitCode === PROGRESS_ANOMALY_EXIT ? 'attention' : 'info')
   await appendProgress($, r.root, `- ${new Date(now).toISOString()} ${line}`)
   return next
 }
@@ -1527,7 +1527,7 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
     'Find out from here whether the job is still running (its log, tmux, the GPU). Relaunch it if it died, or fix the line\'s `:: after:` / `:: alive:` / `:: progress:` in .claude/goals.md if they test the wrong thing. Do not wait for it and do not defer it: end the turn, and auto-claude keeps polling. Note what you found under ## Decisions in .claude/auto-plan.md.',
   ].join('\n')
   const told = { dead: 'a waited-on job looks dead', broken: 'a wait reads a removed worktree', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }[why]
-  await tell($, r, `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`)
+  await tell($, r, `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`, 'attention')
   $.prompt.submit({ text }).catch(() => {})
   return true
 }
@@ -1536,7 +1536,7 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
 async function holdWait($: EngineInterface, r: AutoRecord, item: QueueItem, why: string, now: number): Promise<void> {
   const text = (await readText($, FILES(r.root).queue)) ?? ''
   await $.fs.write(FILES(r.root).queue, markItem(text, item.condition, '!', `held ${new Date(now).toISOString()}: ${why}`))
-  await tell($, r, `held: ${item.condition.slice(0, 80)} ${why.slice(0, 200)}; going on`)
+  await tell($, r, `held: ${item.condition.slice(0, 80)} ${why.slice(0, 200)}; going on`, 'attention')
 }
 
 const WHY_TOLD: Record<WaitWhy, string> = { dead: 'a waited-on job looks dead', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }
@@ -1556,6 +1556,8 @@ async function offerWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: 
   const token = offerToken(r.root, item.condition, why, now)
   if (!(await postOffer($, r, text, token, now + TAP_MS))) return false
   await tellHere($, r, `${WHY_TOLD[why]}: ${item.condition.slice(0, 80)}; asked on Slack, the model looks in ${Math.round(DECIDE_MS / 60_000)} min if nobody answers`)
+  // The feed says the buttons are out, so a watcher leaves the decision to the person.
+  await feed($, r, 'decision', text)
   await appendLog($, r.root, { event: 'wait-offered', run: r.startedAt, goal: item.condition, why })
   return true
 }
@@ -1582,6 +1584,7 @@ async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w
   if (d?.choice === 'keep') {
     await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'keep', by: d.user })
     await tellHere($, r, `keeps waiting ${by}: ${item.condition.slice(0, 80)}`)
+    await feed($, r, 'info', `keeps waiting ${by}: ${item.condition.slice(0, 80)}`)
     return { ...w, pending: undefined }
   }
   // Unanswered, and what was asked about is over (the job runs again, its progress moves): withdrawn,
@@ -1589,6 +1592,7 @@ async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w
   if (d === undefined && !stillHolds(w, p.why)) {
     await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'withdrawn', by: 'timeout' })
     await tellHere($, r, `no longer ${p.why}, so not asked: ${item.condition.slice(0, 80)}`)
+    await feed($, r, 'info', `no longer ${p.why}, so not asked: ${item.condition.slice(0, 80)}`)
     return { ...w, pending: undefined }
   }
   // Handed to the model, or unanswered: asked as without Slack; while a milestone builds, at a later poll.
@@ -1964,7 +1968,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
     $.ui.log(`auto-claude: tick failed: ${tickError}`, { to: 'debug' })
     // Told once per streak; a tick that gets through starts the count again.
     if (tickFails === TICK_FAIL_TELL && activeRoot !== undefined) {
-      await tell($, { root: activeRoot }, `every tick fails (${tickFails} in a row), so nothing moves: ${tickError.slice(0, 200)}`).catch(() => {})
+      await tell($, { root: activeRoot }, `every tick fails (${tickFails} in a row), so nothing moves: ${tickError.slice(0, 200)}`, 'attention').catch(() => {})
     }
   } finally {
     if (!failed) {
@@ -2019,7 +2023,7 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
       if (e.goal !== undefined && e.goal === r.repair) r = { ...r, repair: undefined }
       const parent: string | undefined = e.goal === undefined ? undefined : r.fixes[e.goal]
       if (parent !== undefined) r = { ...r, ships: r.ships.map((s): ShipItem => (s.headRef === parent ? { ...s, state: 'held', note: 'its fix goal was blocked' } : s)) }
-      await tell($, r, `${e.event}: ${(e.goal ?? '').slice(0, 80)}${e.reason !== undefined ? ` (${e.reason.slice(0, 100)})` : ''}; going on`)
+      await tell($, r, `${e.event}: ${(e.goal ?? '').slice(0, 80)}${e.reason !== undefined ? ` (${e.reason.slice(0, 100)})` : ''}; going on`, 'attention')
       const ids = e.goal === undefined ? [] : lineIssues(e.goal)
       if (r.linear !== undefined && r.buildOnly !== true && ids.length > 0) r = { ...r, linear: await onHeld($, r.linear, ids, `${e.event}${e.reason !== undefined ? `: ${e.reason}` : ''}`, agentOwnedIn(r, ids)) }
       if (e.goal !== undefined && r.buildOnly !== true) r = await agentMoment($, r, { kind: e.event === 'deferred' ? 'deferred' : 'held', goal: e.goal, ...(e.reason !== undefined ? { reason: e.reason } : {}) })

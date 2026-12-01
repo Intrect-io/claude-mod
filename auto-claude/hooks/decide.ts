@@ -7,16 +7,18 @@
 // DECIDE_MS, the model is asked as before, so an unattended run never sits on
 // a dead job waiting for a tap.
 //
-// Buttons are posted only when all of these hold: a Slack webhook is set, the
-// Worker is configured (~/.claude/linear-agent.json), and the Worker says its
-// Slack side is set up (GET /health {slack: true}). Otherwise nothing changes.
+// Buttons are posted only when all of these hold: a Slack webhook is set and
+// slackLevel is not `off`, the Worker is configured (~/.claude/linear-agent.json),
+// and the Worker says its Slack side is set up (GET /health {slack: true}).
+// Otherwise nothing changes. Under the default slackLevel (`decisions`) these
+// buttons are the only thing the run posts to Slack.
 
 import type { EngineInterface } from 'claude-code'
 
 import type { AutoRecord, WaitState } from '../types'
 import { sha256Hex } from './agent'
 import { agentCall, readAgentConfig } from './bridge'
-import { notifySlack, slackWebhook } from './io'
+import { notifySlack, slackLevel, slackWebhook } from './io'
 
 export type WaitWhy = NonNullable<WaitState['pending']>['why']
 export type Choice = 'keep' | 'model' | 'hold'
@@ -39,7 +41,7 @@ const MAX_TOKENS = 50
  * clicks. Asked at each offer (offers are rare), so a Worker set up or torn down is seen at once.
  */
 export async function slackActionsOn($: EngineInterface, cwd: string): Promise<boolean> {
-  if ((await slackWebhook($)) === undefined) return false
+  if ((await slackWebhook($)) === undefined || (await slackLevel($)) === 'off') return false
   const cfg = await readAgentConfig($)
   if (cfg === undefined) return false
   const reply = await agentCall($, cfg, cwd, { method: 'GET', path: '/health' })
