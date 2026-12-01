@@ -15,6 +15,9 @@ export const MAX_SLACK_BYTES = 64 * 1024
 const REPLAY_WINDOW_S = 300
 const SIGNATURE = /^v0=[0-9a-f]{64}$/
 export const DECISION_TOKEN = /^[a-f0-9]{16,64}$/
+// A button's value: the decision token and the epoch second its offer stops taking taps (the
+// driver settles it by itself after that). Slack signs the value back, so it cannot be edited.
+const BUTTON_VALUE = /^([a-f0-9]{16,64})\.(\d{9,11})$/
 export const MAX_DECISION_TOKENS = 50
 // Slack wants an answer within 3 s; the write gets 2 of them.
 export const SLACK_WRITE_TIMEOUT_MS = 2_000
@@ -90,8 +93,10 @@ export async function handleSlack(raw: string, headers: Headers, env: Env, ctx: 
   if (payload === undefined || payload.type !== 'block_actions') return empty()
   const action = Array.isArray(payload.actions) && isRecord(payload.actions[0]) ? payload.actions[0] : {}
   const choice = typeof action.action_id === 'string' && Object.hasOwn(ACTIONS, action.action_id) ? ACTIONS[action.action_id] : undefined
-  const token = typeof action.value === 'string' && DECISION_TOKEN.test(action.value) ? action.value : undefined
-  if (choice === undefined || token === undefined) return empty()
+  const value = typeof action.value === 'string' ? BUTTON_VALUE.exec(action.value) : null
+  if (choice === undefined || value === null) return empty()
+  const token = value[1]!
+  const expiresAt = Number(value[2]) * 1000
   const user = isRecord(payload.user) ? payload.user : {}
   const userId = typeof user.id === 'string' ? user.id : ''
   const responseUrl = payload.response_url
@@ -99,14 +104,24 @@ export async function handleSlack(raw: string, headers: Headers, env: Env, ctx: 
     ctx.waitUntil(respond(responseUrl, { response_type: 'ephemeral', replace_original: false, text: NOT_ALLOWED }))
     return empty()
   }
+  const message = isRecord(payload.message) && typeof payload.message.text === 'string' ? payload.message.text : ''
+  // No blocks: replacing the message with text alone strips the buttons.
+  const decided = () => respond(responseUrl, { replace_original: true, text: `${message}\n→ ${LABELS[choice]} by <@${userId}>` })
+  if (now >= expiresAt) {
+    // Past its deadline the driver has settled the offer itself: nothing is stored, and the message says so.
+    ctx.waitUntil(respond(responseUrl, { replace_original: true, text: `${message}\n→ expired: nobody answered in time, so auto-claude decided (the tap by <@${userId}> was not applied)` }))
+    return empty()
+  }
   const userName = typeof user.username === 'string' ? user.username : typeof user.name === 'string' ? user.name : ''
-  const stored = await writeWithin(() => insertDecision(env.DB, { token, choice, userId, userName }, now), SLACK_WRITE_TIMEOUT_MS)
-  // 503 makes Slack show an error, so the person can tap again.
-  if (stored === TIMED_OUT) return json({ error: 'decision write failed' }, 503)
+  const write = insertDecision(env.DB, { token, choice, userId, userName }, now)
+  const stored = await writeWithin(() => write, SLACK_WRITE_TIMEOUT_MS)
+  if (stored === TIMED_OUT) {
+    // 503 makes Slack show an error. A write that still commits replaces the message then.
+    ctx.waitUntil(write.then(late => (late.inserted ? decided() : undefined)).catch(() => undefined))
+    return json({ error: 'decision write failed' }, 503)
+  }
   if (stored.inserted) {
-    const message = isRecord(payload.message) && typeof payload.message.text === 'string' ? payload.message.text : ''
-    // No blocks: replacing the message with text alone strips the buttons.
-    ctx.waitUntil(respond(responseUrl, { replace_original: true, text: `${message}\n→ ${LABELS[choice]} by <@${userId}>` }))
+    ctx.waitUntil(decided())
   } else {
     ctx.waitUntil(respond(responseUrl, { response_type: 'ephemeral', replace_original: false, text: `Already decided: ${LABELS[stored.choice]}` }))
   }

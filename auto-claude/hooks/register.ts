@@ -10,7 +10,7 @@ import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
 import { bootstrapRepo } from './bootstrap'
 import { claimDir, ensureLines, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
-import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn } from './decide'
+import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
@@ -1385,14 +1385,8 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
             ? { ...w, aliveFails: 0, askedDead: false }
             : { ...w, aliveFails: (w.aliveFails ?? 0) + 1, out: `alive \`${item.alive.slice(0, 120)}\` exited ${alive.exitCode}${out(alive) !== '' ? `: ${out(alive).slice(0, 200)}` : ''}; ${w.out}` }
         }
-        const waited = now - w.since
-        if (item.withinMs !== undefined && waited > 2 * item.withinMs) {
-          await holdWait($, r, item, `waited ${hours(waited)}, twice its within; ${w.out ?? ''}`, now)
-          held++
-          continue
-        }
-        if (item.progress !== undefined && (w.progressAt === undefined || now - w.progressAt >= (item.everyMs ?? PROGRESS_EVERY_MS))) w = await reportProgress($, r, item, w, now)
         // An ask offered on Slack: the person's tap, or the model once DECIDE_MS passed unanswered.
+        // Settled before the hold below, so a tap read on the poll that crosses twice the within still counts.
         if (w.pending !== undefined) {
           const settled = await settleOffer($, r, item, w, decisions[w.pending.token], now)
           if (settled === 'held') {
@@ -1401,6 +1395,13 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
           }
           w = settled
         }
+        const waited = now - w.since
+        if (item.withinMs !== undefined && waited > 2 * item.withinMs) {
+          await holdWait($, r, item, `waited ${hours(waited)}, twice its within; ${w.out ?? ''}`, now)
+          held++
+          continue
+        }
+        if (item.progress !== undefined && (w.progressAt === undefined || now - w.progressAt >= (item.everyMs ?? PROGRESS_EVERY_MS))) w = await reportProgress($, r, item, w, now)
         const dead = (w.aliveFails ?? 0) >= ALIVE_FAILS
         const late = waited > (item.withinMs ?? WAIT_ASK_MS)
         const anomaly = w.progressExit === PROGRESS_ANOMALY_EXIT && w.progressOut !== w.anomalyOut
@@ -1408,8 +1409,12 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         // A wait on a removed worktree never passes: asked at once, not hours later.
         const gone = w.askedBroken === true ? [] : await missingPaths($, r.root, worktreeRefs(`${after} ${item.alive ?? ''}`))
         // Offered on Slack first when its buttons can be taken (decide.ts), else the model is asked.
+        // Not while a milestone builds (asked at a later poll, as askWait does), and only when
+        // the whole decision window fits before the line is held at twice its within.
         const ask = async (why: WaitWhy, asked: Partial<WaitState>): Promise<WaitState> => {
-          if (await offerWait($, r, item, w, why, now)) return { ...w, ...asked, pending: { token: offerToken(r.root, item.condition, why, now), why, at: now } }
+          if (building !== undefined) return w
+          const fits = item.withinMs === undefined || now + DECIDE_MS + WAIT_POLL_MS < w.since + 2 * item.withinMs
+          if (fits && (await offerWait($, r, item, w, why, now))) return { ...w, ...asked, pending: { token: offerToken(r.root, item.condition, why, now), why, at: now } }
           return (await askWait($, r, item, w, why)) ? { ...w, ...asked } : w
         }
         if (gone.length > 0) {
@@ -1547,11 +1552,19 @@ async function offerWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: 
       : item.withinMs !== undefined
         ? `past its within (${hours(item.withinMs)}); keep waiting lets it run until twice that (${hours(2 * item.withinMs)}), when it is held`
         : `no within of its own; waited past ${hours(WAIT_ASK_MS)}`
-  const text = `${WHY_TOLD[why]} (${hours(now - w.since)}): ${item.condition.slice(0, 120)}; ${detail}. Decide below within ${Math.round(DECIDE_MS / 60_000)} min, or the model is asked to look.`
+  const text = `${WHY_TOLD[why]} (${hours(now - w.since)}): ${item.condition.slice(0, 120)}; ${detail}. Decide below within ${Math.round(TAP_MS / 60_000)} min, or the model is asked to look.`
   const token = offerToken(r.root, item.condition, why, now)
-  if (!(await postOffer($, r, text, token))) return false
+  if (!(await postOffer($, r, text, token, now + TAP_MS))) return false
   await tellHere($, r, `${WHY_TOLD[why]}: ${item.condition.slice(0, 80)}; asked on Slack, the model looks in ${Math.round(DECIDE_MS / 60_000)} min if nobody answers`)
   await appendLog($, r.root, { event: 'wait-offered', run: r.startedAt, goal: item.condition, why })
+  return true
+}
+
+// Whether the reason an offer was made still holds ('late' only grows).
+function stillHolds(w: WaitState, why: WaitWhy): boolean {
+  if (why === 'dead') return (w.aliveFails ?? 0) >= ALIVE_FAILS
+  if (why === 'stalled') return (w.progressSame ?? 0) >= PROGRESS_STALL_REPORTS
+  if (why === 'anomalous') return w.progressExit === PROGRESS_ANOMALY_EXIT
   return true
 }
 
@@ -1569,6 +1582,13 @@ async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w
   if (d?.choice === 'keep') {
     await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'keep', by: d.user })
     await tellHere($, r, `keeps waiting ${by}: ${item.condition.slice(0, 80)}`)
+    return { ...w, pending: undefined }
+  }
+  // Unanswered, and what was asked about is over (the job runs again, its progress moves): withdrawn,
+  // not put to the model. It is offered again if it comes back (the reset flags allow it).
+  if (d === undefined && !stillHolds(w, p.why)) {
+    await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'withdrawn', by: 'timeout' })
+    await tellHere($, r, `no longer ${p.why}, so not asked: ${item.condition.slice(0, 80)}`)
     return { ...w, pending: undefined }
   }
   // Handed to the model, or unanswered: asked as without Slack; while a milestone builds, at a later poll.

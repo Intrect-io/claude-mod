@@ -24,6 +24,11 @@ export type Decision = { choice: Choice; user: string; at: number }
 
 // How long an offer waits for a tap before the model is asked.
 export const DECIDE_MS = 30 * 60_000
+// How long its buttons take a tap: one wait poll (3 min) less, so every tap the Worker accepts
+// is stored before the poll that would settle the offer by timeout reads the decisions. The
+// deadline rides in each button's value (`<token>.<epoch s>`), which Slack signs back to the
+// Worker, and the Worker refuses a later tap (the message then says the offer expired).
+export const TAP_MS = DECIDE_MS - 3 * 60_000
 export const ACTION_PREFIX = 'auto-claude:wait:'
 const CHOICES: readonly Choice[] = ['keep', 'model', 'hold']
 const TOKEN = /^[a-f0-9]{16,64}$/
@@ -44,7 +49,7 @@ export async function slackActionsOn($: EngineInterface, cwd: string): Promise<b
 const LABEL: Record<Choice, string> = { keep: 'Keep waiting', model: 'Hand to the model', hold: 'Hold the line' }
 
 /** The Block Kit message for an offer: the text, then one button per choice carrying the token. */
-export function offerBlocks(text: string, token: string): unknown[] {
+export function offerBlocks(text: string, token: string, expiresAt: number): unknown[] {
   return [
     { type: 'section', text: { type: 'mrkdwn', text: text.slice(0, 2900) } },
     {
@@ -53,7 +58,7 @@ export function offerBlocks(text: string, token: string): unknown[] {
       elements: CHOICES.map(c => ({
         type: 'button',
         action_id: `${ACTION_PREFIX}${c}`,
-        value: token,
+        value: `${token}.${Math.floor(expiresAt / 1000)}`,
         text: { type: 'plain_text', text: LABEL[c] },
         ...(c === 'model' ? { style: 'primary' } : c === 'hold' ? { style: 'danger' } : {}),
       })),
@@ -66,10 +71,10 @@ export function offerToken(root: string, condition: string, why: WaitWhy, now: n
   return sha256Hex(`${root}\n${condition}\n${why}\n${now}`).slice(0, 32)
 }
 
-/** Posts the offer; its token when Slack took it, else undefined (the caller asks the model at once). */
-export async function postOffer($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string, token: string): Promise<boolean> {
+/** Posts the offer; true when Slack took it, else false (the caller asks the model at once). */
+export async function postOffer($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string, token: string, expiresAt: number): Promise<boolean> {
   const line = `auto-claude (${r.root.split('/').pop()}): ${text}`
-  return notifySlack($, r, line, offerBlocks(line, token))
+  return notifySlack($, r, line, offerBlocks(line, token, expiresAt))
 }
 
 /** The decisions made for these tokens; empty when there are none or the Worker cannot be reached. */

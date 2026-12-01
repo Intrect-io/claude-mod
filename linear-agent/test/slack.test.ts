@@ -7,6 +7,8 @@ import { type Call, fakeCtx, makeEnv, mockFetch, SECRETS, SLACK, slackSign } fro
 const NOW = 1_795_000_000_000
 const TS = String(Math.floor(NOW / 1000))
 const TOKEN = '0123456789abcdef0123'
+// Each button's value carries its offer's deadline (epoch s); the helper appends one 10 min ahead.
+const EXP = String(Math.floor(NOW / 1000) + 600)
 const RESPONSE_URL = 'https://hooks.slack.com/actions/T1/123/fixture'
 let restore = () => {}
 afterEach(() => restore())
@@ -19,12 +21,12 @@ function slackEnv(over: Record<string, string> = {}, options: Parameters<typeof 
   return made
 }
 
-const click = (over: { action_id?: string; value?: string; user?: Record<string, unknown>; type?: string; response_url?: string; text?: string } = {}) => ({
+const click = (over: { action_id?: string; value?: string; exp?: string; user?: Record<string, unknown>; type?: string; response_url?: string; text?: string } = {}) => ({
   type: over.type ?? 'block_actions',
   user: over.user ?? { id: 'U012AB3CD', username: 'heewon', name: 'heewon.o' },
   response_url: over.response_url ?? RESPONSE_URL,
   message: { text: over.text ?? 'AGT-12 has waited 2 h on the cache build' },
-  actions: [{ action_id: over.action_id ?? 'auto-claude:wait:model', value: over.value ?? TOKEN, type: 'button' }],
+  actions: [{ action_id: over.action_id ?? 'auto-claude:wait:model', value: `${over.value ?? TOKEN}.${over.exp ?? EXP}`, type: 'button' }],
 })
 
 const form = (payload: unknown) => `payload=${encodeURIComponent(JSON.stringify(payload))}`
@@ -165,6 +167,22 @@ describe('POST /slack/interact', () => {
     }
     expect(rows(db)).toEqual([])
     expect(m.calls).toHaveLength(0)
+  })
+
+  test('a tap past its offer\'s deadline is not stored, and the message says the offer expired', async () => {
+    const { env, db } = slackEnv()
+    const m = mockFetch(slackOk)
+    restore = m.restore
+    expect((await interact(env, form(click({ exp: TS, action_id: 'auto-claude:wait:hold' })))).status).toBe(200)
+    expect(rows(db)).toEqual([])
+    expect(m.calls).toHaveLength(1)
+    const body = JSON.parse(m.calls[0]!.body)
+    expect(body.replace_original).toBe(true)
+    expect(body.text).toContain('→ expired')
+    expect(body.blocks).toBeUndefined()
+    // A value without a deadline, or with a malformed one, is ignored.
+    for (const exp of ['', 'soon', '1']) expect((await interact(env, form(click({ exp }))).then(r => r.status))).toBe(200)
+    expect(rows(db)).toEqual([])
   })
 
   test('a payload that is not block_actions, or not JSON, answers 200 and stores nothing', async () => {
