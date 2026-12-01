@@ -70,7 +70,7 @@ auto-claude posts its wait messages to Slack through an incoming webhook of a Sl
 Setup:
 
 1. In the Slack app's settings, turn on **Interactivity** and set the Request URL to `https://linear-agent.intrect.io/slack/interact`.
-2. Set the secrets: `wrangler secret put SLACK_SIGNING_SECRET` (the app's signing secret, from Basic Information) and `wrangler secret put SLACK_ALLOWED_USERS` (comma-separated Slack user ids, such as `U012AB3CD,U999`).
+2. Set the secrets: `wrangler secret put SLACK_SIGNING_SECRET` (the app's signing secret, from Basic Information) and `wrangler secret put SLACK_ALLOWED_USERS` (comma-separated Slack user ids, such as `U012AB3CD,U999`). Or run `bash linear-agent/scripts/slack-secrets.sh` in a terminal (it works over SSH): it asks for both at hidden prompts, checks their form, sets them, and prints `/health`.
 3. Apply the migration: `wrangler d1 migrations apply linear-agent --remote`.
 
 `/health` then shows `slack: true`. Until both secrets are set the route answers 503, so Slack shows the tap as failed.
