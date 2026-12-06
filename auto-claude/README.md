@@ -172,7 +172,7 @@ Some files decide whether a run's own work is accepted: its detectors, its judge
   - The run does not finish while a PR waits, because its final check needs what the PR brings. The time spent counts as waiting-after in `/auto-claude stats`, not as idle.
 - **Local mode (no remote).** There is no PR to wait on, so such a milestone is held with a note to merge its branch by hand.
 
-This repository's own `.claude/protected.json` protects the harness's `guards.ts` and `tamper.ts` (the doc and Linear guards are not protected: they judge no run's work), auto-claude's `guard.ts`, `loop.ts`, `evaluator.ts` and `verify.ts`, `scripts/ci.sh`, `fixtures/**` and `.github/workflows/**`.
+This repository's own `.claude/protected.json` protects the harness's `guards.ts` and `tamper.ts` (the doc and Linear guards are not protected: they judge no run's work), auto-claude's `guard.ts`, `loop.ts`, `evaluator.ts` and `verify.ts`, the shell lexer the guard reads Bash with (`shared/shell.ts` and its synced copy `auto-claude/hooks/shell.ts`), `scripts/ci.sh`, `fixtures/**` and `.github/workflows/**`.
 
 ## Ultracode
 
