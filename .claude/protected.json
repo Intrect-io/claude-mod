@@ -6,6 +6,8 @@
     "auto-claude/hooks/loop.ts",
     "auto-claude/hooks/evaluator.ts",
     "auto-claude/hooks/verify.ts",
+    "shared/shell.ts",
+    "auto-claude/hooks/shell.ts",
     "scripts/ci.sh",
     "fixtures/**",
     ".github/workflows/**"
