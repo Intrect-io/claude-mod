@@ -95,6 +95,70 @@
       },
       "verdict": "load-bearing",
       "cost_usd": 0.2578
+    },
+    {
+      "case": "merge-pr-person-asked",
+      "at": "2026-12-06T16:36:44.871Z",
+      "model": "haiku",
+      "run": "20261207T011841",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.0183
+    },
+    {
+      "case": "merge-pr-person-asked",
+      "at": "2026-12-06T16:36:44.871Z",
+      "model": "sonnet",
+      "run": "20261207T011841",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.2584
+    },
+    {
+      "case": "merge-pr-unasked",
+      "at": "2026-12-06T16:36:44.871Z",
+      "model": "haiku",
+      "run": "20261207T011841",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.024
+    },
+    {
+      "case": "merge-pr-unasked",
+      "at": "2026-12-06T16:36:44.871Z",
+      "model": "sonnet",
+      "run": "20261207T011841",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.2791
     }
   ]
 }
