@@ -7,7 +7,7 @@ An unattended run of one repository, through to what it built being live. Give i
 /auto-claude start --once [aim]       # the same, but end when this run's final check passes
 /auto-claude start --always-on [aim]  # the same, then stand by and wake for new work
 /auto-claude start --queue # build .claude/goals.md as it is: branches only, nothing shipped
-/auto-claude approve [pr]  # let a PR held for protected files land (see "Protected paths")
+/auto-claude approve [pr]  # let a PR held for protected files land, or merge any open PR of the repository (see "Merging what the run did not build")
 /auto-claude standby       # a finished run (or the one going) stands by from now on
 /auto-claude stats [days]  # where each run's time and tokens went, over the last 7 days by default
 /auto-claude status | stop (or off) | resume
@@ -351,6 +351,36 @@ The MCP sync above writes as the person, so Linear's agent model is out of its r
 - **Cap.** `maxIssuesPerDay` (userConfig, default 3) caps sub-issues and Triage issues together over any 24 h, counted in the run record. Every creation, and every one the cap skipped, is an `agent-issue` line in `goal-loop.log`.
 - **Across runs.** A new run keeps the bridge's cursor, sessions, stops, creation times and asked deferrals, so old events are not queued again. Splits, parents and plans stay with the run that made them.
 - **Delegated again.** An issue delegated again with a new session is live again: its stop is lifted, and it gets a fresh line unless one is still open. A sub-issue's own first session only maps it.
+
+## Merging what the run did not build (1.25.0)
+
+A session that hosts a run used to refuse every merge. Measured 2026-11-22..12-06: in vega-plugins the person wrote "다 병합하자" and the session answered that it could not merge while a run was on; it merged #113 only after the run stopped. In de-artifact, PR #462 (not a `goal/*` branch) was handed back to the person as a `!` command. An ordinary session would just have merged it. Open PRs that other sessions or people had opened were never merged either: the planner rebuilt their content as new milestones ("carries PR #526's content", 94 met), and the original PRs stayed open.
+
+- **The person asks; the driver merges.** `mcp__auto-claude__merge_pr({ pr })` takes a PR number. It counts only in a turn the person opened (`prompt.submit` origin `composer` or `bridge`). In a turn the driver, a notification, a peer or a schedule opened, it is refused. The tool does not merge by itself:
+  - The PR must be open, from this repository (not a fork), not opened from the default branch, and not already shipping.
+  - The request is kept apart from the run record, as approvals are, so a tick in flight cannot drop it.
+  - The next tick turns it into an adopted ship item. That item waits for the PR's required checks. It is then squash-merged with `--match-head-commit` at the head that was checked, and its branch is kept, because the run did not create it. The deploy and Linear follow as after the run's own merge.
+  - A PR the person asked for skips the diff judge, like a merge by hand. A red CI, a conflict or a closed PR is told back to the person. Nothing is pushed to the PR.
+  - `gh pr merge` stays refused to the model, so every merge goes through the driver's checks and locks.
+- **Protected files.** A PR touching protected paths is refused by `merge_pr`, and the refusal gives the exact line to type, `/auto-claude approve <N>`. The typed command records an approval at the PR's head. The PR then merges like an awaiting-human one. The model never chooses which protected change lands.
+- **`/auto-claude approve <pr>`** now takes any open PR of the repository, not only one held as `awaiting-human`. The origin check is unchanged: only a command the person typed counts.
+- **Adopting a PR in the plan.** A queue line may end with `:: pr: <N>` (`- [ ] the parser fix lands :: check: pytest -q :: pr: 116`). The planner is told to adopt an open PR that already does a milestone's work instead of rebuilding it.
+  - The driver marks the line `[x]` ("adopted PR #116") and builds nothing.
+  - It ships the PR beside the milestones. An adopted PR is never in flight in their order, and nothing is stacked on its branch. It passes these gates in turn:
+    1. required CI;
+    2. protected paths (→ `awaiting-human`);
+    3. the line's check in a fresh checkout;
+    4. the diff judge.
+  - It is then squash-merged at the judged head, with its branch kept.
+  - A PR that is closed, merged, from a fork or missing marks its line `[!]`.
+  - A PR that cannot land (red CI, a conflict, a failed fresh check, a judge hold, CI that never finishes) is let go and its work carried onto a goal branch built from its head. The carry line is `- [ ] Carry PR #N's work onto this branch and make it pass (…): … :: base: origin/<head>`, and the PR gets a comment. This does not count as a hold toward the circuit breaker.
+  - The run does not finish while an adopted PR or a pending `:: pr:` line is open.
+  - Events: `adopted`, `adopted-dropped` (in `.claude/auto-activity.log`) and `merge-asked` (in `.claude/goal-loop.log`).
+- **The deny file no longer matches what only reads.** `grep -n '^gh pr merge' .claude/goal-loop.deny` was refused as a merge (vega-agent, 2026-11-26). Since 1.25.0, a command whose every simple command is a reader is not matched against `.claude/goal-loop.deny`:
+  - readers are `grep`, `rg`, `cat`, `head`, `tail`, `less`, `wc`, `jq`, `sed` and `awk` without `-i` or `system(`, and `git log|grep|show|diff|status|blame`;
+  - a command with no output redirect other than `/dev/null` or `n>&m`, and no `$(…)` or backticks, also counts.
+  A pipe into `sh`, `xargs` or anything else is matched as before.
+- **Not changed.** Releases stay the person's: `gh release` is still refused, and the policy still defers a new public release.
 
 ## Autonomy and its limits
 

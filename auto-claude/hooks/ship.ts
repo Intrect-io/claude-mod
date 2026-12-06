@@ -148,8 +148,15 @@ export const MAX_RED = 3
 
 // The one item auto-claude works on now: the oldest not yet merged or held.
 // Milestones ship one at a time, so each builds on the merged one before it.
+// An adopted PR (1.25.0) ships beside them: it is never in flight here.
 export function inFlight(ships: readonly ShipItem[]): ShipItem | undefined {
-  return ships.find(s => s.state === 'push' || s.state === 'ci' || s.state === 'fixing')
+  return ships.find(s => s.adopted === undefined && (s.state === 'push' || s.state === 'ci' || s.state === 'fixing'))
+}
+
+// Adopted PRs (a queue line's `:: pr:`, or one the person asked to merge) still
+// waiting on their CI: each is advanced on every tick, apart from the milestones.
+export function adoptedOpen(ships: readonly ShipItem[]): ShipItem[] {
+  return ships.filter(s => s.adopted !== undefined && s.state === 'ci')
 }
 
 // What a stop of the run (a cap, the kill switch) or its end reports.
@@ -181,7 +188,7 @@ export function capReached(r: { merges: number; startedAt: number; waitedMs?: nu
 // Only waits are left: nothing is being built or shipped, and at least one
 // pending line waits on its `:: after:`. The run is waiting, not idle.
 export function onlyWaiting(r: Pick<AutoRecord, 'started' | 'finished' | 'ships' | 'waitCount' | 'finalCiSince'>): boolean {
-  return ((r.waitCount ?? 0) > 0 || r.finalCiSince !== undefined || awaitingHuman(r.ships).length > 0) && r.started <= r.finished && unfinished(r.ships).length === 0
+  return ((r.waitCount ?? 0) > 0 || r.finalCiSince !== undefined || awaitingHuman(r.ships).length > 0 || adoptedOpen(r.ships).length > 0) && r.started <= r.finished && unfinished(r.ships).length === 0
 }
 
 // PRs that touch protected files, waiting for a person to land or close them (1.15.0).
@@ -383,9 +390,10 @@ export function wakeDue(quietMs: number, wakes: number): boolean {
 export const MAX_AHEAD = 2
 const UNFINISHED: ReadonlySet<ShipState> = new Set<ShipState>(['stacked', 'push', 'ci', 'fixing'])
 
-// Ship items not merged or held yet, in the order they ship.
+// Milestone ship items not merged or held yet, in the order they ship. Adopted
+// PRs are not among them: nothing is stacked on a branch the run did not make.
 export function unfinished(ships: readonly ShipItem[]): ShipItem[] {
-  return ships.filter(s => UNFINISHED.has(s.state))
+  return ships.filter(s => s.adopted === undefined && UNFINISHED.has(s.state))
 }
 
 // Where the next milestone starts. Nothing shipping, or a line with its own

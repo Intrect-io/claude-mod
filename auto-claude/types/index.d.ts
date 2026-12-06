@@ -39,6 +39,11 @@ export type ShipItem = {
   repair?: boolean
   // awaiting-human: the protected files its diff touches.
   protectedFiles?: string[]
+  // A PR the run did not build, shipped as it is (1.25.0): 'plan' for a queue
+  // line's `:: pr:`, 'person' for one the person asked to merge (merge_pr or
+  // /auto-claude approve <pr>). headRef is the PR's own branch, never pushed to
+  // or deleted by the driver; it ships beside the milestones, not in their order.
+  adopted?: 'plan' | 'person'
 }
 
 // The run's Linear sync (hooks/linear.ts): the project, the change stamp each

@@ -4,7 +4,7 @@
 // are the first.
 
 import { globToRegExp, protectedHits } from './verify'
-import { shellWrites } from './shell'
+import { commandOf, segmentsOf, shellWrites } from './shell'
 
 export type GuardContext = {
   repoRoot: string
@@ -77,7 +77,9 @@ export function checkBash(raw: string, ctx: GuardContext): string | undefined {
     }
   }
 
-  for (const pattern of ctx.extraDeny) {
+  // A command that only reads (grep '^gh pr merge' x) names a denied command without running it (1.25.0).
+  const readOnly = onlyReads(command)
+  for (const pattern of readOnly ? [] : ctx.extraDeny) {
     let re: RegExp
     try {
       re = new RegExp(pattern)
@@ -241,4 +243,23 @@ export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCw
     if (why !== undefined) return `${why} (the command writes ${writes[i]})`
   }
   return protectedWrite(landed, ctx) ?? protectedWrite(writes, ctx)
+}
+
+// Programs that only read their arguments; a pattern in them is text, not a command run.
+const READERS: ReadonlySet<string> = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'cat', 'head', 'tail', 'less', 'wc', 'sed', 'awk', 'jq'])
+const GIT_READS: ReadonlySet<string> = new Set(['log', 'grep', 'show', 'diff', 'status', 'blame'])
+
+// Whether every simple command of `command` is a reader (sed and awk only without -i or
+// system()); a pipe into sh, bash, eval or xargs is not one, so it is matched as before.
+export function onlyReads(command: string): boolean {
+  if (/[`]|\$\(/.test(command)) return false
+  const segs = segmentsOf(command)
+  if (segs.length === 0) return false
+  return segs.every(seg => {
+    const { prog, args } = commandOf(seg.words)
+    if (prog === 'git') return GIT_READS.has(args[0] ?? '')
+    if (!READERS.has(prog)) return false
+    if ((prog === 'sed' || prog === 'awk') && args.some(a => /^-i|system\(|^e$/.test(a))) return false
+    return seg.redirects.every(r => r.op === '<' || r.target === '/dev/null' || /^\d*>&\d$/.test(r.op + r.target))
+  })
 }
