@@ -15,7 +15,7 @@ import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground } from './loop'
-import { awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
+import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
@@ -49,6 +49,9 @@ const COMMAND = 'auto-claude'
 // The ready tool's full name, as the tool.call matcher sees it.
 const READY_TOOL_ID = 'mcp__auto-claude__auto_plan_ready'
 const RUN_DONE_TOOL_ID = `mcp__auto-claude__${RUN_DONE_TOOL}`
+// merge_pr (1.25.0): the person's "merge PR #N", carried out by the driver.
+export const MERGE_TOOL = 'merge_pr'
+export const MERGE_TOOL_ID = `mcp__auto-claude__${MERGE_TOOL}`
 const STORE = (root: string) => `auto:${root}`
 // The owner's pulse, written on every timer fire even while a long tick (a
 // deploy, scan) runs, apart from the record so it never overwrites it.
@@ -70,6 +73,20 @@ async function dropApproval($: EngineInterface, root: string, pr: number): Promi
   delete all[String(pr)]
   await $.store.set(APPROVE(root), all)
 }
+// PRs the person asked to merge (merge_pr in a turn they opened, or /auto-claude approve <pr>
+// for a PR the run did not build; 1.25.0), kept apart from the run record like the approvals:
+// a tick in flight would write its record over an item added meanwhile. The tick takes them.
+const MERGE_ASK = (root: string) => `merge-ask:${root}`
+type MergeAsks = Record<string, { headRef: string; title: string; at: number }>
+
+async function readMergeAsks($: EngineInterface, root: string): Promise<MergeAsks> {
+  const v = await $.store.get(MERGE_ASK(root)).catch(() => undefined)
+  return typeof v === 'object' && v !== null ? (v as MergeAsks) : {}
+}
+
+// The turn's opener (1.25.0): merge_pr counts only in a turn the person opened.
+let lastPromptOrigin: string | undefined
+
 // When this session's background workflow was first seen running, kept across
 // a /reload-plugins (a deploy reloads sessions whose turn has ended, which a
 // session waiting on a workflow has). Written only when it changes.
@@ -765,6 +782,27 @@ async function hold($: EngineInterface, r: AutoRecord, item: ShipItem, note: str
   return { r: { ...r, held: r.held + 1, holdCause: cause, holdStreak: streak, ...(item.repair === true ? { repair: undefined } : {}) }, item: { ...item, state: 'held', note } }
 }
 
+// A PR the run did not build that cannot land as it is (1.25.0): the driver never pushes to
+// its branch, so it is let go. A planned one (`:: pr:`) has its work carried onto a goal
+// branch built from the PR's head, as before 1.25.0; one the person asked for is told back.
+// Not a hold: it neither counts toward the circuit breaker nor stops the run.
+export function carryLine(item: Pick<ShipItem, 'goal' | 'pr' | 'check' | 'headRef'>, why: string, remote: string): string {
+  const cause = why.replace(/\s+/g, ' ').slice(0, 160)
+  return `- [ ] Carry PR #${item.pr ?? '?'}'s work onto this branch and make it pass (${cause}): ${item.goal.slice(0, 200)} :: check: ${item.check ?? 'true'} :: base: ${remote}/${item.headRef}`
+}
+
+async function dropAdopted($: EngineInterface, r: AutoRecord, item: ShipItem, why: string, repo: string[]): Promise<{ r: AutoRecord; item: ShipItem }> {
+  const planned = item.adopted === 'plan' && r.remote !== LOCAL
+  if (planned) await appendQueue($, r.root, carryLine(item, why, r.remote))
+  const body = planned
+    ? `[auto-claude] This PR was adopted by an auto-claude run but cannot land as it is: ${why.slice(0, 400)}\n\nauto-claude does not push to branches it did not create, so its work is carried onto a new goal/* branch, which opens a PR of its own.`
+    : `[auto-claude] Asked to merge this PR, but it cannot land as it is: ${why.slice(0, 400)}`
+  if (item.pr !== undefined && r.remote !== LOCAL) await run($, ['gh', 'pr', 'comment', String(item.pr), ...repo, '--body', body], r.root, 30_000)
+  await appendActivity($, r.root, { event: 'adopted-dropped', run: r.startedAt, goal: item.goal, ...(item.pr !== undefined ? { pr: item.pr } : {}), by: item.adopted, reason: why.slice(0, 200) })
+  await tell($, r, `PR #${item.pr ?? '?'} was not merged: ${why.slice(0, 160)}${planned ? '; its work is carried onto a goal branch next' : ''}`, 'attention')
+  return { r, item: { ...item, state: 'held', note: why } }
+}
+
 // GitHub's runs of a PR's branch, cancelled and run again once when its CI
 // does not finish (a run queued for a runner that never came).
 async function rerunCi($: EngineInterface, wt: string, repo: string[], headRef: string): Promise<void> {
@@ -817,7 +855,7 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
     return 'none'
   }
   if (await superseded($, r)) return 'none'
-  const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', '--delete-branch', '--match-head-commit', approval.sha], wt)
+  const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', ...(item.adopted === undefined ? ['--delete-branch'] : []), '--match-head-commit', approval.sha], wt)
   if (merged.exitCode !== 0) {
     // A lost reply after GitHub merged it counts as merged, as for the driver's own merge.
     const again = mergeable((await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable'], wt)).stdout)
@@ -937,11 +975,13 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
         approved = true
       } else if (!state.merged) {
         if (item.pr !== undefined) await dropApproval($, r.root, item.pr)
+        if (item.adopted !== undefined) return dropAdopted($, r, item, 'the PR was closed', repo)
         return hold($, r, item, `a person closed PR #${item.pr ?? '?'}, which touched protected files`)
       }
       byHand = true
       await tell($, r, approved ? `PR #${item.pr ?? '?'} was merged as the person approved; going on as after a merge` : `PR #${item.pr ?? '?'} was landed by a person; going on as after a merge`)
     }
+    let judged = ''
     if (!byHand) {
       // A CI that does not finish (no runner takes it) is re-run once, then held.
       const queued = now - (item.rerunAt ?? item.since) >= 30 * 60_000 ? await allQueued($, wt, repo, item.headRef) : false
@@ -951,7 +991,10 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
         await tell($, r, `PR #${item.pr ?? '?'}: CI did not finish in ${Math.round((now - item.since) / 60_000)} min; cancelled and re-ran its runs`)
         return { r, item: update({ rerunAt: now }) }
       }
-      if (action === 'hold') return hold($, r, item, `CI did not finish: waited ${Math.round((now - item.since) / 60_000)} min, re-run once`)
+      if (action === 'hold') {
+        const why = `CI did not finish: waited ${Math.round((now - item.since) / 60_000)} min, re-run once`
+        return item.adopted !== undefined ? dropAdopted($, r, item, why, repo) : hold($, r, item, why)
+      }
       // Only required checks decide; with none required, every check does.
       let asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--required', '--json', 'bucket'], wt)
       if (noRequired(asked)) asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--json', 'bucket'], wt)
@@ -971,6 +1014,8 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
         if (state.merged) {
           // Fall through to the merged bookkeeping below.
         } else if (!state.open) {
+          // A PR the run did not build was closed by its owner: let it be.
+          if (item.adopted !== undefined) return dropAdopted($, r, item, 'the PR was closed', repo)
           // Closed by someone or something: opened again once, then held.
           if ((item.tried ?? []).includes('reopen')) return hold($, r, item, 'the PR is no longer open')
           await run($, ['gh', 'pr', 'reopen', String(item.pr), ...repo], wt)
@@ -980,17 +1025,26 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
           // CI judged the PR; the milestone's own check is judged on the pushed head too.
           await run($, ['git', '-C', r.root, 'fetch', '-q', r.remote, item.headRef], r.root)
           const guarded = await protectedFor($, r, `${r.remote}/${item.headRef}`)
-          if (guarded.hits.length > 0) return awaitHuman($, r, item, guarded.hits, repo, wt)
+          if (guarded.hits.length > 0) {
+            // The person's typed approve already covers it: it waits only for mergeApproved.
+            if (item.adopted === 'person' && (await readApprovals($, r.root))[String(item.pr)] !== undefined) return { r, item: update({ state: 'awaiting-human', protectedFiles: guarded.hits, since: now, note: undefined }) }
+            return awaitHuman($, r, item, guarded.hits, repo, wt)
+          }
+          // The head that is judged is the head that lands (--match-head-commit below).
+          judged = (await run($, ['git', '-C', r.root, 'rev-parse', '--verify', '--quiet', `${r.remote}/${item.headRef}^{commit}`], r.root, 15_000)).stdout.trim()
           failure = await verifyFresh($, r, item, `${r.remote}/${item.headRef}`)
-          if (failure === undefined) {
+          // A PR the person asked to merge is theirs to judge, as a merge by hand would be.
+          if (failure === undefined && item.adopted !== 'person') {
             const gate = await diffGate($, r, item, `${r.remote}/${item.headRef}`)
-            if (gate.hold !== undefined) return hold($, r, item, gate.hold)
+            if (gate.hold !== undefined) return item.adopted !== undefined ? dropAdopted($, r, item, gate.hold, repo) : hold($, r, item, gate.hold)
             if (gate.note !== undefined) await tell($, r, gate.note)
           }
         }
         if (failure === undefined && !state.merged) {
           if (await superseded($, r)) return { r, item }
-          const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', '--delete-branch'], wt)
+          // A branch the run did not make is not deleted, and lands only at the head judged.
+          const how = item.adopted !== undefined ? (judged !== '' ? ['--match-head-commit', judged] : []) : ['--delete-branch']
+          const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', ...how], wt)
           if (merged.exitCode !== 0) {
             // The reply may be lost after GitHub merged it (measured: a 502): asked again before it counts as a failure.
             const again = mergeable((await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable'], wt)).stdout)
@@ -1057,6 +1111,8 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     return { r: next, item: merged }
   }
 
+  // A PR the run did not build is never pushed to: it is let go, and its work carried if planned.
+  if (item.adopted !== undefined) return dropAdopted($, r, item, failure, repo)
   const red = item.red + 1
   if (red >= MAX_RED) return hold($, r, { ...item, red }, `after ${red} failures: ${failure.slice(0, 160)}`)
   // A fix goal on top of the milestone's branch; the loop picks it up next.
@@ -1239,11 +1295,19 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
 // its CI already green is pushed, opened, landed and followed by the next
 // start in this one tick.
 async function shipSteps($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
+  r = await takeMergeAsks($, r)
   // PRs awaiting a person are polled first: one they landed deploys and goes on.
   for (const waiting of awaitingHuman(r.ships)) {
     const step = await advance($, r, waiting)
     if (tickLost) return r
     r = { ...step.r, ships: step.r.ships.map(s => (s.headRef === waiting.headRef ? step.item : s)) }
+    if (!r.on) return r
+  }
+  // Adopted PRs (1.25.0) ship beside the milestones: one step each per tick.
+  for (const adopted of adoptedOpen(r.ships)) {
+    const step = await advance($, r, adopted)
+    if (tickLost) return r
+    r = { ...step.r, ships: step.r.ships.map(s => (s.headRef === adopted.headRef ? step.item : s)) }
     if (!r.on) return r
   }
   for (let steps = 0; steps < MAX_STEPS && r.on; steps++) {
@@ -1316,7 +1380,10 @@ async function treat($: EngineInterface, r: AutoRecord, item: ShipItem, now: num
 // keeps building through the CI (ship.ts startBase).
 async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Promise<void> {
   if (r.phase !== 'run') return
+  r = await adoptLines($, r)
   const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '')
+  // A pending `:: pr:` line adoptLines could not take yet (gh unreachable) keeps the run from finishing.
+  const adopting = items.some(i => i.mark === ' ' && i.pr !== undefined)
   const next = nextPending(items, readyOf(r))
   if (next !== undefined) {
     const at = startBase(r, next, refOf(r))
@@ -1329,7 +1396,7 @@ async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Prom
   if (waitingItems(items, readyOf(r)).length > 0) return
   const building = (await readLoop($, r.root))?.current !== undefined
   // A PR awaiting a person is not done either: the final check needs what it brings.
-  if (unfinished(r.ships).length === 0 && awaitingHuman(r.ships).length === 0 && !building && r.started <= r.finished) {
+  if (unfinished(r.ships).length === 0 && awaitingHuman(r.ships).length === 0 && adoptedOpen(r.ships).length === 0 && !adopting && !building && r.started <= r.finished) {
     // The run is not done while Linear has changes it has not queued.
     const synced = await linearSync($, r, true)
     if (synced.r.linear !== r.linear) await writeRecord($, synced.r)
@@ -1340,9 +1407,121 @@ async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Prom
   }
 }
 
+// What `gh pr view` says of a PR the run may adopt; undefined when gh could not tell.
+type PrFacts = { state: string; headRefName: string; headRefOid: string; isCrossRepository: boolean; title: string }
+
+async function prFacts($: EngineInterface, r: AutoRecord, pr: number): Promise<PrFacts | undefined> {
+  const repo = await repoArgs($, r)
+  const viewed = await run($, ['gh', 'pr', 'view', String(pr), ...repo, '--json', 'state,headRefName,headRefOid,isCrossRepository,title'], r.root, 30_000)
+  if (viewed.exitCode !== 0) return /could not resolve|not found|no pull requests? found/i.test(out(viewed)) ? { state: 'MISSING', headRefName: '', headRefOid: '', isCrossRepository: false, title: '' } : undefined
+  try {
+    const v = JSON.parse(viewed.stdout) as Partial<PrFacts>
+    if (typeof v.state !== 'string' || typeof v.headRefName !== 'string') return undefined
+    return { state: v.state, headRefName: v.headRefName, headRefOid: typeof v.headRefOid === 'string' ? v.headRefOid : '', isCrossRepository: v.isCrossRepository === true, title: typeof v.title === 'string' ? v.title : '' }
+  } catch {
+    return undefined
+  }
+}
+
+async function repoArgs($: EngineInterface, r: AutoRecord): Promise<string[]> {
+  const slug = await slugOf($, r)
+  return slug === undefined ? [] : ['--repo', slug]
+}
+
+// Why a PR cannot be adopted as it is; undefined when it can. Pure, for the tests.
+export function unadoptable(facts: Pick<PrFacts, 'state' | 'headRefName' | 'isCrossRepository'>, defaultBranch: string, ships: readonly ShipItem[], pr: number): string | undefined {
+  if (facts.state === 'MISSING') return `PR #${pr} does not exist in this repository`
+  if (facts.state !== 'OPEN') return `PR #${pr} is ${facts.state.toLowerCase()}, not open`
+  if (facts.isCrossRepository) return `PR #${pr} comes from a fork, whose branch auto-claude cannot fetch as its own`
+  if (facts.headRefName === defaultBranch) return `PR #${pr} is opened from ${defaultBranch} itself`
+  const shipping = ships.find(s => s.pr === pr && s.state !== 'held')
+  if (shipping !== undefined) return `PR #${pr} is already shipping in this run (${shipping.state})`
+  return undefined
+}
+
+// The pending `:: pr:` lines of the queue become adopted ship items (1.25.0): the PR is shipped
+// as it is, through CI, the protected paths, the line's check in a fresh checkout and the diff
+// judge, and squash-merged at the head judged. A PR that cannot be adopted marks its line blocked.
+async function adoptLines($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
+  if (r.remote === LOCAL || r.buildOnly === true) return r
+  const text = (await readText($, FILES(r.root).queue)) ?? ''
+  const lines = parseQueue(text).filter(i => i.mark === ' ' && i.pr !== undefined)
+  if (lines.length === 0) return r
+  let queue = text
+  let next = r
+  for (const line of lines) {
+    const pr = line.pr!
+    const facts = await prFacts($, next, pr)
+    if (facts === undefined) continue
+    const why = unadoptable(facts, next.defaultBranch, next.ships, pr)
+    const now = await $.clock.now()
+    if (why !== undefined) {
+      queue = markItem(queue, line.condition, '!', `blocked ${new Date(now).toISOString()}: ${why}`)
+      await tell($, next, `not adopted: ${why}`, 'attention')
+      continue
+    }
+    queue = markItem(queue, line.condition, 'x', `adopted PR #${pr} (${facts.headRefName}) ${new Date(now).toISOString()}`)
+    const item: ShipItem = { goal: line.condition, headRef: facts.headRefName, branch: facts.headRefName, ...(line.check !== undefined ? { check: line.check } : {}), state: 'ci', pr, red: 0, since: now, adopted: 'plan' }
+    next = { ...next, ships: [...next.ships, item] }
+    await appendActivity($, next.root, { event: 'adopted', run: next.startedAt, goal: line.condition, pr, by: 'plan' })
+    await tell($, next, `adopted PR #${pr} (${facts.headRefName}) for: ${line.condition.slice(0, 80)}`)
+  }
+  if (queue !== text) await $.fs.write(FILES(r.root).queue, queue)
+  if (next !== r) await writeRecord($, next)
+  return next
+}
+
+// The person's merge requests become adopted ship items (state ci): CI, the protected paths
+// and a squash-merge at the head that was checked. The diff judge is skipped, as for a merge
+// by hand: the person asked for this PR.
+async function takeMergeAsks($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
+  const asks = await readMergeAsks($, r.root)
+  const prs = Object.keys(asks)
+  if (prs.length === 0) return r
+  const now = await $.clock.now()
+  const added: ShipItem[] = []
+  for (const key of prs) {
+    const pr = Number(key)
+    const ask = asks[key]!
+    if (r.ships.some(s => s.pr === pr && s.state !== 'held' && s.state !== 'merged')) continue
+    added.push({ goal: `PR #${pr}: ${ask.title}`.slice(0, 200), headRef: ask.headRef, branch: ask.headRef, state: 'ci', pr, red: 0, since: now, adopted: 'person' })
+    await appendActivity($, r.root, { event: 'adopted', run: r.startedAt, pr, by: 'person' })
+  }
+  // Read again before writing: an ask made while this ran stays for the next tick.
+  const left = await readMergeAsks($, r.root)
+  for (const key of prs) delete left[key]
+  await $.store.set(MERGE_ASK(r.root), left).catch(() => undefined)
+  return added.length === 0 ? r : { ...r, ships: [...r.ships, ...added] }
+}
+
+// The person's request to merge a PR the run did not build (1.25.0). `via` is 'tool' for
+// merge_pr (the model, in a turn the person opened) or 'approve' for /auto-claude approve <pr>
+// (the person's own typed command). A PR changing protected files lands only on the typed
+// command: through merge_pr the model would choose which protected change lands.
+export async function personMerge($: EngineInterface, r: AutoRecord, pr: number, via: 'tool' | 'approve'): Promise<string> {
+  if (r.remote === LOCAL) return 'This repository has no remote, so there is no PR to merge.'
+  const facts = await prFacts($, r, pr)
+  if (facts === undefined) return `PR #${pr} could not be read (gh pr view failed); try again in a moment.`
+  const why = unadoptable(facts, r.defaultBranch, r.ships, pr)
+  if (why !== undefined) return `Not merged: ${why}.`
+  const sha = await prHead($, r, facts.headRefName)
+  if (sha === '') return `Not merged: the head of PR #${pr} (${r.remote}/${facts.headRefName}) could not be fetched.`
+  const guarded = await protectedFor($, r, `${r.remote}/${facts.headRefName}`)
+  if (guarded.hits.length > 0) {
+    if (via === 'tool') return `PR #${pr} changes protected files (${guarded.hits.slice(0, 5).join(', ')}), so only the person's own command lands it. Tell the person to type exactly: /${COMMAND} approve ${pr}`
+    await $.store.set(APPROVE(r.root), { ...(await readApprovals($, r.root)), [String(pr)]: { sha, at: await $.clock.now() } })
+  }
+  await $.store.set(MERGE_ASK(r.root), { ...(await readMergeAsks($, r.root)), [String(pr)]: { headRef: facts.headRefName, title: facts.title, at: await $.clock.now() } })
+  await appendLog($, r.root, { event: 'merge-asked', run: r.startedAt, pr, sha, via })
+  if (!r.on) return `Recorded PR #${pr} at ${sha.slice(0, 8)}, but the run is ${r.phase}: /${COMMAND} resume lets auto-claude merge it, or merge it on GitHub.`
+  if (activeRoot === r.root) $.clock.after(100, () => void tickNow?.())
+  return `PR #${pr} (${facts.headRefName} at ${sha.slice(0, 8)}) is queued to merge: auto-claude squash-merges it once its required checks are green${guarded.hits.length > 0 ? ' (protected files: approved by your command)' : ''}${r.deploy !== undefined ? ', then deploys' : ''}, and tells you if it cannot. Its branch is kept.`
+}
+
 // A pending line may start: it waits on nothing, or its `:: after:` passed.
+// A line adopting a PR (`:: pr:`) is never built: adoptLines ships the PR instead.
 function readyOf(r: Pick<AutoRecord, 'waits'>): (item: QueueItem) => boolean {
-  return item => item.after === undefined || r.waits?.[item.condition]?.ok === true
+  return item => item.pr === undefined && (item.after === undefined || r.waits?.[item.condition]?.ok === true)
 }
 
 // Polls the `:: after:` of each waiting line (every WAIT_POLL_MS), and its
@@ -2362,7 +2541,7 @@ function awaitingPolicy(lines: readonly string[]): string {
   return [
     '# auto-claude: waiting on the person',
     ...lines.map(l => `- ${l}`),
-    `auto-claude does not merge these PRs by itself, and you never merge them, tag or release their work yourself. When the person asks about merging, releasing or deploying this work, or why it has not happened, say so plainly: the PR waits for their review, and typing \`/${COMMAND} approve <pr>\` (only the person can) makes auto-claude merge it and deploy as after its own merge. Never say auto-claude will merge it on its own.`,
+    `auto-claude does not merge these PRs by itself, and you never merge them, tag or release their work yourself (merge_pr refuses them: they change protected files). When the person asks about merging, releasing or deploying this work, or why it has not happened, say so plainly: the PR waits for their review, and typing \`/${COMMAND} approve <pr>\` (only the person can) makes auto-claude merge it and deploy as after its own merge. Never say auto-claude will merge it on its own.`,
   ].join('\n')
 }
 
@@ -2371,12 +2550,20 @@ function awaitingPolicy(lines: readonly string[]): string {
 // composer, or Remote Control); one a plugin or the model ran is refused.
 const PERSON_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge'])
 
+// Why merge_pr is refused for the turn's opener; undefined when the person opened it. Pure.
+export function mergeToolRefusal(origin: string | undefined): string | undefined {
+  if (origin !== undefined && PERSON_ORIGINS.has(origin)) return undefined
+  return `Refused: merge_pr counts only in a turn the person opened with their own message (this turn came from ${origin ?? 'an unknown origin'}). Nobody asked to merge: auto-claude ships its own milestones by itself.`
+}
+
 async function approveCommand($: EngineInterface, r: AutoRecord, arg: string | undefined, origin: PromptOrigin | undefined): Promise<string> {
   if (origin === undefined || !PERSON_ORIGINS.has(origin.kind)) return `Refused: /${COMMAND} approve counts only when the person types it (this came from ${origin?.kind ?? 'an unknown origin'}).`
   const waiting = awaitingHuman(r.ships)
-  if (waiting.length === 0) return 'No PR waits for a person in this run.'
   const wanted = arg === undefined ? undefined : Number(arg.replace(/^#/, ''))
-  if (wanted !== undefined && !Number.isInteger(wanted)) return `Usage: /${COMMAND} approve [pr number]`
+  if (wanted !== undefined && (!Number.isInteger(wanted) || wanted <= 0)) return `Usage: /${COMMAND} approve [pr number]`
+  // A PR the run did not build (1.25.0): the person's word merges it like a merge by hand.
+  if (wanted !== undefined && !r.ships.some(s => s.pr === wanted)) return personMerge($, r, wanted, 'approve')
+  if (waiting.length === 0) return 'No PR waits for a person in this run.'
   const names = waiting.map(s => `#${s.pr ?? '?'}`).join(', ')
   const item = wanted === undefined ? (waiting.length === 1 ? waiting[0] : undefined) : waiting.find(s => s.pr === wanted)
   if (item === undefined) return wanted === undefined ? `More than one PR waits; name one: ${names}.` : `PR #${wanted} does not wait for a person in this run (waiting: ${names}).`
@@ -2586,6 +2773,12 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     await $.tool.register({
+      name: MERGE_TOOL,
+      description: `auto-claude: the person asked, in their own message of this turn, to merge a PR (one the run did not build, or any open PR of this repository). auto-claude squash-merges it once its required checks are green and deploys as after its own merge. Only in a turn the person opened; never on your own initiative. A PR changing protected files needs the person's /${COMMAND} approve <pr> instead.`,
+      inputSchema: { type: 'object', properties: { pr: { type: 'number', description: 'The PR number the person asked to merge.' } }, required: ['pr'] },
+      isDeferred: false,
+    })
+    await $.tool.register({
       name: WAIT_TOOL,
       description: 'auto-claude run only: the current milestone needs a job with its own clock to finish first (a training run, a cache build, a file another milestone lands). Commit, call this with a shell command that exits 0 once it is done (and, for a training run, a progress command), then end the turn. auto-claude polls it every few minutes, reports the progress to the person, builds other milestones meanwhile, and restarts this one from its branch when it passes.',
       inputSchema: {
@@ -2662,6 +2855,12 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // Who opened the turn (1.25.0): merge_pr counts only in one the person opened.
+  on('prompt.submit', async ($, e, next) => {
+    lastPromptOrigin = e.origin?.kind
+    return next(e)
+  })
+
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
@@ -2713,6 +2912,18 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: WAIT_TOOL_ID }, async ($, e) => {
     if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: AGENT_PARKS }
     return waitCall($, e as unknown as Record<string, unknown>)
+  })
+
+  on('tool.call', { tool: MERGE_TOOL_ID }, async ($, e): Promise<{ result: string }> => {
+    if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: 'Refused: a subagent does not merge; the main thread calls merge_pr when the person asks.' }
+    const refused = mergeToolRefusal(lastPromptOrigin)
+    if (refused !== undefined) return { result: refused }
+    const pr = Number((e as unknown as { pr?: unknown }).pr)
+    if (!Number.isInteger(pr) || pr <= 0) return { result: 'merge_pr needs the PR number: { "pr": 123 }.' }
+    const root = activeRoot ?? (await sessionRoot($)).root
+    const r = root === undefined ? undefined : await readRecord($, root)
+    if (r === undefined) return { result: 'No auto-claude run in this repository: nothing refuses gh pr merge here, so merge it directly.' }
+    return { result: await personMerge($, r, pr, 'tool') }
   })
 
   on('tool.call', { tool: READY_TOOL_ID }, async ($): Promise<{ result: string }> => {

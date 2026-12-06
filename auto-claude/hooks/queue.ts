@@ -7,6 +7,7 @@
 //   - [ ] fix add() :: check: pytest -q tests/test_counter.py
 //   - [x] fix add() :: check: pytest -q <!-- done 2026-10-24T13:10Z goal/01-fix-add, 4 checks -->
 //   - [ ] make CI green on PR #4 :: check: gh pr checks 4 :: base: goal/03-x   (worktree starts from that ref)
+//   - [ ] the parser fix lands :: check: pytest -q :: pr: 116   (an open PR adopted as it is: nothing is built)
 //
 // A line that waits on something with its own clock (a training run, a cache
 // build, a file another milestone lands) names it as shell commands after its
@@ -37,6 +38,9 @@ export type QueueItem = {
   // Reported while the line waits: how far the job is, every `everyMs`.
   progress?: string
   everyMs?: number
+  // An open PR of the repository adopted as this line's work (` :: pr: 116`):
+  // the driver ships that PR instead of building a worktree (1.25.0).
+  pr?: number
   note?: string
 }
 
@@ -46,6 +50,8 @@ const CHECK = ' :: check:'
 const BASE = /\s+:: base:\s*(\S+)\s*$/
 // `:: within:` and `:: every:` take one duration each, wherever they stand.
 const DURATION_FIELD = /\s+:: (within|every):\s*(\S+)(?=\s+::\s|\s*$)/g
+// `:: pr:` takes one PR number, wherever it stands among the fields.
+const PR_FIELD = /\s+:: pr:\s*#?(\d+)(?=\s+::\s|\s*$)/
 const ALIVE = ' :: alive:'
 const AFTER = ' :: after:'
 const PROGRESS = ' :: progress:'
@@ -88,6 +94,11 @@ export function parseQueue(text: string): QueueItem[] {
       note = (noteMatch[1] ?? '').trim()
       body = body.slice(0, noteMatch.index)
     }
+    let pr: number | undefined
+    body = body.replace(PR_FIELD, (_, n: string) => {
+      pr = Number(n)
+      return ''
+    })
     let base: string | undefined
     const baseMatch = body.match(BASE)
     if (baseMatch !== null) {
@@ -121,6 +132,7 @@ export function parseQueue(text: string): QueueItem[] {
       ...(progress !== undefined ? { progress } : {}),
       ...(everyMs !== undefined ? { everyMs } : {}),
       ...(base !== undefined ? { base } : {}),
+      ...(pr !== undefined && pr > 0 ? { pr } : {}),
       note,
     })
   })

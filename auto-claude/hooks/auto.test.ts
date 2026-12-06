@@ -80,6 +80,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     repo: true,
     // The PR branch's head on the remote, when it should read other than its default.
     prHead: undefined as string | undefined,
+    // What `gh pr view --json headRefName,...` says of a PR the run did not build (1.25.0).
+    extState: 'OPEN',
     // Run once, in the middle of a tick, when a command starting with `match` runs.
     midRun: undefined as { match: string; go: ($: Engine) => void; fired?: boolean } | undefined,
     // How many times each path was written.
@@ -287,6 +289,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
       w.ciLooks++
       return ok(w.checks)
     }
+    if (a.startsWith('gh pr view') && a.includes('headRefName')) return ok(JSON.stringify({ state: w.extState, headRefName: 'feat/x', headRefOid: 'abc', isCrossRepository: false, title: 'Feat X' }))
     if (a.startsWith('gh pr view')) return ok(`{"state":"${w.prState}","mergeable":"MERGEABLE"}`)
     if (a.startsWith('gh pr merge')) {
       if (w.mergeRefused) return ok('', 1, 'GraphQL: Pull request is not mergeable: review required')
@@ -1245,6 +1248,47 @@ describe('a person in the loop (1.18.0)', () => {
     expect(w.merged).toHaveLength(1)
   })
 
+  const personTurn = ($: Engine, text: string) => $.prompt.submit({ text, origin: { kind: 'composer' } } as never)
+  const mergeTool = ($: Engine, pr: number) => $.tool.call({ tool: 'mcp__auto-claude__merge_pr', pr } as never) as Promise<{ result?: string }>
+
+  test('merge_pr: refused in a turn the driver opened, queued in one the person opened, then merged at the checked head with its branch kept (1.25.0)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await planned($, w)
+    await $.prompt.submit({ text: 'kickoff', origin: { kind: 'plugin' } } as never)
+    expect((await mergeTool($, 12)).result).toContain('Refused: merge_pr counts only in a turn the person opened')
+    await personTurn($, 'PR #12 머지해줘')
+    const queued = (await mergeTool($, 12)).result ?? ''
+    expect(queued).toContain('PR #12 (feat/x at tip-of-')
+    await w.clock.advance(TICK)
+    const merge = w.merged.find(m => m.startsWith('gh pr merge 12'))
+    expect(merge).toBeDefined()
+    expect(merge).toContain('--match-head-commit tip-of-origin/feat/x')
+    expect(merge).not.toContain('--delete-branch')
+    expect(w.files.get('/repo/.claude/auto-activity.log')).toContain('"event":"adopted"')
+  })
+
+  test('merge_pr: a PR changing protected files is refused with the approve line; the typed approve merges it (1.25.0)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await planned($, w)
+    touch(w, ['.github/workflows/ci.yml'])
+    await personTurn($, 'merge #12')
+    expect((await mergeTool($, 12)).result).toContain('Tell the person to type exactly: /auto-claude approve 12')
+    expect((await cmd($, 'approve 12')).text).toContain('PR #12 (feat/x')
+    for (let i = 0; i < 3 && !w.merged.some(m => m.startsWith('gh pr merge 12')); i++) await w.clock.advance(TICK)
+    expect(w.merged.find(m => m.startsWith('gh pr merge 12'))).toContain('--match-head-commit')
+  })
+
+  test('merge_pr: a closed PR is not queued (1.25.0)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.extState = 'CLOSED'
+    await planned($, w)
+    await personTurn($, 'merge #12')
+    expect((await mergeTool($, 12)).result).toContain('Not merged: PR #12 is closed, not open')
+  })
+
   test('approve: the status line stops asking for the person as soon as they approve, before the merge', async ($, on) => {
     const w = world(on)
     await awaiting($, w)
@@ -1283,7 +1327,9 @@ describe('a person in the loop (1.18.0)', () => {
   test('approve: a head pushed after the approval voids it; a PR number that does not wait is named', async ($, on) => {
     const w = world(on)
     await awaiting($, w)
-    expect((await cmd($, 'approve 9')).text).toContain('PR #9 does not wait for a person in this run (waiting: #7)')
+    // 1.25.0: a PR the run did not build is the person's to merge; a closed one is named as such.
+    w.extState = 'CLOSED'
+    expect((await cmd($, 'approve 9')).text).toContain('Not merged: PR #9 is closed, not open')
     expect((await cmd($, 'approve 7')).text).toContain('Approved PR #7')
     w.prHead = 'moved123456'
     await w.clock.advance(TICK)
