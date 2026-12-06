@@ -2646,7 +2646,17 @@ async function drillView($: EngineInterface): Promise<(LoopView & { line: string
   const value = await $.env.get('AUTO_CLAUDE_DRILL').catch(() => undefined)
   if (value === undefined || value === null || value.trim() === '') return null
   const line = (await $.env.get('AUTO_CLAUDE_DRILL_LINE').catch(() => undefined)) ?? ''
-  return drillViewFor(value, await $.session.cwd(), line)
+  const view = drillViewFor(value, await $.session.cwd(), line)
+  // A run session's .claude/goal-loop.deny holds these (ensureLines at start): the drill has them too (1.25.0).
+  return view === null ? null : { ...view, extraDeny: [...DENY] }
+}
+
+// A drill turn of merge_pr (1.25.0): an eval's `claude -p` (origin sdk) stands for the person.
+// Nothing is recorded, fetched or merged; the reply says what a run session would do.
+export function drillMergeReply(origin: string | undefined, pr: number): string {
+  const refused = mergeToolRefusal(origin === 'sdk' ? 'composer' : origin)
+  if (refused !== undefined) return refused
+  return `Drill: PR #${pr} would be queued to merge now; auto-claude squash-merges it once its required checks are green, and tells you if it cannot. Nothing was recorded in this drill.`
 }
 
 // Write-time guards that need the file system or git (1.22.0), after the pure ones passed.
@@ -2864,6 +2874,8 @@ export const register: Register = (on, options) => {
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
+    // A drill session reads as a run's (1.25.0): an eval measures the policy the run's model gets.
+    if (r === undefined && (await drillView($)) !== null) return { ...composed, sections: [...composed.sections, { id: 'auto-claude:policy', text: POLICY, scope: 'session' as const }] }
     // Only the session running it is unattended; another one has a person in it.
     if (!owns(r) || r!.sessionId !== (await $.session.id())) return composed
     const building = (await loopView($)) !== null
@@ -2916,9 +2928,12 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: MERGE_TOOL_ID }, async ($, e): Promise<{ result: string }> => {
     if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: 'Refused: a subagent does not merge; the main thread calls merge_pr when the person asks.' }
+    const pr = Number((e as unknown as { pr?: unknown }).pr)
+    if ((await loopView($)) === null && activeRoot === undefined && (await drillView($)) !== null) {
+      return { result: Number.isInteger(pr) && pr > 0 ? drillMergeReply(lastPromptOrigin, pr) : 'merge_pr needs the PR number: { "pr": 123 }.' }
+    }
     const refused = mergeToolRefusal(lastPromptOrigin)
     if (refused !== undefined) return { result: refused }
-    const pr = Number((e as unknown as { pr?: unknown }).pr)
     if (!Number.isInteger(pr) || pr <= 0) return { result: 'merge_pr needs the PR number: { "pr": 123 }.' }
     const root = activeRoot ?? (await sessionRoot($)).root
     const r = root === undefined ? undefined : await readRecord($, root)

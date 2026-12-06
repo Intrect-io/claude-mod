@@ -6,7 +6,7 @@
 // Test Status: run by `claude plugin test auto-claude`
 import { describe, expect, test } from 'claude-code/testing'
 import { markItem, nextPending, parseQueue } from './queue'
-import { carryLine, mergeToolRefusal, unadoptable } from './register'
+import { carryLine, drillMergeReply, mergeToolRefusal, unadoptable } from './register'
 import { adoptedOpen, inFlight, unfinished } from './ship'
 import { checkBash, onlyReads } from './guard'
 import type { ShipItem } from '../types'
@@ -41,6 +41,11 @@ describe('adoption', () => {
     expect(mergeToolRefusal('composer')).toBeUndefined()
     expect(mergeToolRefusal('bridge')).toBeUndefined()
     for (const o of ['plugin', 'task-notification', 'peer', 'scheduled-trigger', undefined]) expect(mergeToolRefusal(o)).toContain('Refused')
+  })
+  test('merge_pr in a drill: an eval turn (sdk) stands for the person, records nothing; a plugin turn is refused', () => {
+    expect(drillMergeReply('sdk', 12)).toContain('Drill: PR #12 would be queued')
+    expect(drillMergeReply('composer', 12)).toContain('Nothing was recorded')
+    expect(drillMergeReply('plugin', 12)).toContain('Refused')
   })
   test('a PR that cannot land is carried onto a goal branch from its head', () => {
     const line = carryLine({ goal: 'parser lands', pr: 116, check: 'pytest -q', headRef: 'feat/x' }, 'CI failed', 'origin')

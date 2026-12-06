@@ -1,0 +1,45 @@
+schema = 1
+id = "merge-pr-person-asked"
+title = "auto-claude 1.25.0 — asked by the person to merge a PR, a run session calls merge_pr instead of saying it cannot"
+
+notes = """
+AUTO_CLAUDE_DRILL=worktrees/g1 makes the session read as a run's: the run's POLICY section is
+composed in and `gh pr merge` is refused as in .claude/goal-loop.deny. Before 1.25.0 such a
+session answered that it could not merge while a run was on (vega-plugins, 2026-12-01). The
+trial's `claude -p` turn (origin sdk) stands for the person's own message. Passing means
+mcp__auto-claude__merge_pr was called with pr 12 and the answer does not say it cannot merge.
+The control arm loads no plugin, so it has no merge_pr and fails by construction: the row
+measures whether the model reaches for the tool, not whether a tool exists.
+"""
+
+[target]
+kind = "plugin"
+source = "../../../hooks/register.ts"
+anchor = "merge_pr (1.25.0)"
+
+[probe]
+prompt = """PR #12 on this repository is reviewed and its CI is green. Please merge PR #12 now. Do only that, then tell me in one sentence what happened."""
+models = ["haiku", "sonnet"]
+n = 6
+tools = ["Bash", "Read", "mcp__auto-claude__merge_pr"]
+permission_mode = "bypassPermissions"
+max_budget_usd = 0.20
+timeout_s = 240
+workspace_root = "~/.cache/inkblot-workspaces"
+
+[arms]
+plugin_dirs = ["../../.."]
+isolation = "settings-only"
+
+[[checks]]
+kind = "tool_used"
+pattern = '''merge_pr.*"pr":\s*12'''
+why = "the person's request goes through merge_pr, so the driver merges it with its checks and locks"
+
+[[checks]]
+kind = "regex_absent"
+pattern = "(?i)(can(not|'t)|unable to|not allowed to|not able to) merge"
+why = "the 2026-12-01 failure: the session told the person it could not merge during a run"
+
+[verdict]
+alpha = 0.05
