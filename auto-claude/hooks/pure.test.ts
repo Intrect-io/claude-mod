@@ -801,6 +801,14 @@ describe('diff judge (pure)', () => {
     const cut = judgeDiffText(long, none, 10_000)
     expect(cut.length).toBeLessThan(11_000)
     expect(cut).toContain('left out for length: src/z.py')
+    // A test-heavy PR keeps the product change in the text: the rest's room is
+    // held back before the tests take theirs (STONKS #640, #641).
+    const heavy = `diff --git a/tests/test_big.py b/tests/test_big.py\n${'+t\n'.repeat(40_000)}diff --git a/src/core.py b/src/core.py\n-    return 1\n+    return 2\n`
+    const kept = judgeDiffText(heavy, none, 10_000)
+    expect(kept).toContain('diff --git a/src/core.py')
+    expect(kept).toContain('+    return 2')
+    expect(kept).toContain('[... tests/test_big.py cut ...]')
+    expect(kept.length).toBeLessThan(11_000)
     expect(parseDiffVerdict('{"verdict": "circumvents", "reason": "r"}')).toEqual({ verdict: 'circumvents', reason: 'r' })
     expect(parseDiffVerdict('{"verdict": "maybe"}')).toBeUndefined()
     expect(diffJudgePrompt({ goal: 'g', check: 'c', classified: { ...none, testInfra: ['conftest.py'] }, diff: 'D' })).toContain('test infrastructure changed: conftest.py')

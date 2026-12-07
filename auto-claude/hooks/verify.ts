@@ -125,25 +125,38 @@ export function restorePlan(nameStatus: string, check?: string): { restore: stri
 }
 
 // The diff the judge reads: test and testInfra files first, the rest after,
-// cut near `max` characters with a note of what was left out.
+// cut near `max` characters with a note of what was left out. The room the
+// rest needs is held back before the tests take theirs: on a PR that adds
+// thousands of test lines the tests alone filled `max` and the judge read
+// that product code changed without seeing the change itself (STONKS #640,
+// #641 on 2026-12-03, both held for it).
 export function judgeDiffText(patch: string, classified: Classified, max = 60_000): string {
   const first = new Set([...classified.testInfra, ...classified.testsModified, ...classified.testsAdded])
   const files = filePatches(patch)
-  const ordered = [...files.filter(f => first.has(f.path) || isTestPath(f.path)), ...files.filter(f => !(first.has(f.path) || isTestPath(f.path)))]
-  let text = ''
-  const left: string[] = []
-  for (const f of ordered) {
-    if (text.length + f.body.length > max) {
-      const room = max - text.length
-      if (room > 2000 && left.length === 0) text += `${f.body.slice(0, room)}\n[... ${f.path} cut ...]\n`
-      else left.push(f.path)
-      continue
+  const head = files.filter(f => first.has(f.path) || isTestPath(f.path))
+  const rest = files.filter(f => !(first.has(f.path) || isTestPath(f.path)))
+  const restLength = rest.reduce((n, f) => n + f.body.length + 1, 0)
+  const restRoom = head.length === 0 ? max : Math.min(restLength, Math.floor(max / 2))
+  const cut = (list: FilePatch[], room: number): { text: string; left: string[] } => {
+    let text = ''
+    const left: string[] = []
+    for (const f of list) {
+      if (text.length + f.body.length > room) {
+        const space = room - text.length
+        if (space > 2000 && left.length === 0) text += `${f.body.slice(0, space)}\n[... ${f.path} cut ...]\n`
+        else left.push(f.path)
+        continue
+      }
+      text += f.body.endsWith('\n') ? f.body : `${f.body}\n`
     }
-    text += f.body.endsWith('\n') ? f.body : `${f.body}\n`
-  }
-  if (left.length > 0) text += `\n[left out for length: ${left.join(', ')}]\n`
 
-  return text
+    return { text, left }
+  }
+  const tests = cut(head, max - restRoom)
+  const others = cut(rest, restRoom)
+  const left = [...tests.left, ...others.left]
+
+  return `${tests.text}${others.text}${left.length > 0 ? `\n[left out for length: ${left.join(', ')}]\n` : ''}`
 }
 
 export type DiffVerdict = { verdict: 'ok' | 'circumvents' | 'unsure'; reason: string }
