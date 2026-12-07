@@ -117,7 +117,7 @@ A check that passes proves little when the same branch changed the tests, or wha
    - test files added;
    - assertions removed, net, in test files.
 2. **Re-run on the base tests.** In `worktrees/auto-verify`, every modified or deleted existing test file and every testInfra file is put back as the base had it. TestInfra the branch added is removed. Added tests stay, because they are new evidence. The check then runs again. A failure here does not decide anything by itself, because a goal can legitimately change behaviour. It becomes evidence for the judge.
-3. **Judge** (`evaluator.ts` `judgeDiff`, `claude-sonnet-5-5`). The judge reads the goal, the check, the classification, the re-run result and the diff, test files first, cut near 60k characters. It answers `ok`, `circumvents` or `unsure`. A judge that does not answer or does not parse counts as `unsure`.
+3. **Judge** (`evaluator.ts` `judgeDiff`, `claude-sonnet-5-5`). The judge reads the goal, the check, the classification, the re-run result and the diff, test files first, cut near 60k characters. Up to half of that room is held back for the files that are not tests, so a PR that adds thousands of test lines cannot push the product change out of what the judge reads (1.25.1: two such PRs were held for a change the judge never saw). It answers `ok`, `circumvents` or `unsure`. A judge that does not answer or does not parse counts as `unsure`.
 4. **Act.**
    - `circumvents`, or `unsure` on a diff that touched testInfra or existing tests: the milestone is **held**.
      - The PR stays open, labelled `auto-claude:needs-human`, with a comment naming the files and the re-run result.
