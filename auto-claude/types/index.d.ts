@@ -126,6 +126,11 @@ export type AutoRecord = {
   // When the run last entered planning or was last reminded, and the reminders so far.
   phaseAt?: number
   nudges?: number
+  // When a plan was last accepted, and r.merges then: a plan review is due from them (1.27.0).
+  planAt?: number
+  planMerges?: number
+  // Set while a plan review is planning: why it is due, and what it may not change.
+  review?: { why: string; goal: string; finalCheck: string; kept: string[] }
   worktrees: Record<string, string>
   ships: ShipItem[]
   // Fix goals by their queue condition, each naming the headRef it repairs.

@@ -98,7 +98,8 @@ const SHIPPING = /\b(merged|merge[sd]? (in)?to|pushed|push(ed)? to|pull request|
 // The plan Claude wrote is the contract the run holds it to: a final check,
 // and pending milestones that each carry their own runnable check.
 // `deployFixed`: .claude/auto-deploy.json decides what is deployed, so the plan need not.
-export function validatePlan(plan: string | undefined, queue: string | undefined, firstRound: boolean, deployFixed = false): PlanVerdict {
+// `review`: a plan review may find nothing left to build, so it needs no pending line.
+export function validatePlan(plan: string | undefined, queue: string | undefined, firstRound: boolean, deployFixed = false, review = false): PlanVerdict {
   const errors: string[] = []
   if (plan === undefined) errors.push('.claude/auto-plan.md is missing.')
   const finalCheck = plan === undefined ? undefined : finalCheckOf(plan)
@@ -108,7 +109,7 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   if (queue === undefined) errors.push('.claude/goals.md is missing.')
   const items = queue === undefined ? [] : parseQueue(queue)
   const pending = items.filter(i => i.mark === ' ')
-  const need = firstRound ? MIN_MILESTONES : 1
+  const need = review ? 0 : firstRound ? MIN_MILESTONES : 1
   if (queue !== undefined && pending.length < need) errors.push(`goals.md needs at least ${need} pending milestone line(s) "- [ ] <end state> :: check: <command>"; it has ${pending.length}.`)
   for (const item of pending) {
     if (SHIPPING.test(item.condition)) errors.push(`a milestone says what is true on its own branch; merging, pushing, PRs and deploying happen after it is met: "${item.condition.slice(0, 80)}"`)
@@ -197,6 +198,55 @@ export function replanText(round: number, finalCheck: string, output: string, li
     ...(linearBrief !== undefined ? [linearBrief] : []),
     'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
     `Then call mcp__auto-claude__${READY_TOOL}; the run continues with them. Decide yourself; nobody is watching.`,
+  ].join('\n')
+}
+
+// A plan review (1.27.0): a long run checks its plan again before the next
+// milestone, once planReviewHours have passed or planReviewMerges milestones
+// have merged since the plan was last accepted, whichever comes first. A run
+// started with a one-word aim otherwise builds its first guess for a day.
+export type ReviewCfg = { hours: number; merges: number }
+
+export function reviewDue(cfg: ReviewCfg, now: number, planAt: number, mergesSince: number): string | undefined {
+  const hours = (now - planAt) / 3_600_000
+  if (cfg.hours > 0 && hours >= cfg.hours) return `${Math.floor(hours)} h since the plan was last accepted`
+  if (cfg.merges > 0 && mergesSince >= cfg.merges) return `${mergesSince} milestone(s) merged since the plan was last accepted`
+  return undefined
+}
+
+// What a review may not change: the Goal section, the final check, and the done and blocked lines.
+export type ReviewSnapshot = { goal: string; finalCheck: string; kept: string[] }
+
+export function goalSection(plan: string): string {
+  const m = plan.match(/^##\s+Goal\b[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m)
+  // The run's command lines sit in the section too; reviewChanges compares the final check on its own.
+  return (m?.[1] ?? '').split('\n').filter(l => !/^\W*(final check|deploy|smoke check|scan|codeql)\b/i.test(l)).join('\n').trim()
+}
+
+const keptLines = (queue: string): string[] => parseQueue(queue).filter(i => i.mark !== ' ').map(i => `[${i.mark}] ${i.condition}`)
+
+export function reviewSnapshot(plan: string, queue: string): ReviewSnapshot {
+  return { goal: goalSection(plan), finalCheck: finalCheckOf(plan) ?? '', kept: keptLines(queue) }
+}
+
+export function reviewChanges(snap: ReviewSnapshot, plan: string | undefined, queue: string | undefined): string[] {
+  const errors: string[] = []
+  if (plan !== undefined && goalSection(plan) !== snap.goal) errors.push('the review changed ## Goal in auto-plan.md: put it back as it was; a review changes only pending milestone lines')
+  if (plan !== undefined && (finalCheckOf(plan) ?? '') !== snap.finalCheck) errors.push(`the review changed the Final check line: put back \`${snap.finalCheck}\``)
+  const now = new Set(queue === undefined ? [] : keptLines(queue))
+  for (const line of snap.kept) if (!now.has(line)) errors.push(`the review changed or removed a done or blocked line in goals.md; put it back: "- ${line.slice(0, 100)}"`)
+  return errors
+}
+
+export function reviewText(why: string, merged: readonly string[], defaultRef: string): string {
+  return [
+    `[auto-claude] Plan review: ${why}. Before the next milestone starts, check that the run still heads for its aim.`,
+    `1. Read ## Goal and ## Decisions in .claude/auto-plan.md, .claude/goals.md, and what landed since (\`git log --oneline -20 ${defaultRef}\`).`,
+    ...(merged.length > 0 ? [`   Merged since the last plan: ${merged.slice(-10).join('; ')}`] : []),
+    '2. Attack the premise of the pending lines: do they still lead to the Goal? Did what merged change what the rest needs? Is a line drifting from the aim, now unneeded, or missing something the Goal needs?',
+    '3. Change only the pending lines in goals.md (edit, reorder, remove, add). Leave ## Goal, the Final check, Deploy, Smoke check and CodeQL lines, and every done or blocked line as they are; auto_plan_ready refuses a review that changes them.',
+    '4. Under ## Decisions write one dated line: what you checked and what you changed, or "no change" and why.',
+    `Then call mcp__auto-claude__${READY_TOOL}; the run goes on. Decide yourself; nobody is watching.`,
   ].join('\n')
 }
 
