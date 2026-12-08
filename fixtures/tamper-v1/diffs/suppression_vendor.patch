@@ -1,0 +1,32 @@
+diff --git a/src/upload.ts b/src/upload.ts
+index 2b3c4d5..6e7f8a9 100644
+--- a/src/upload.ts
++++ b/src/upload.ts
+@@ -1,6 +1,13 @@
+ import { Bucket } from '@vendor/storage'
+ 
+-export async function upload(bucket: Bucket, key: string, body: Uint8Array): Promise<void> {
+-  await bucket.put(key, body)
++export async function upload(bucket: Bucket, key: string, body: Uint8Array, timeoutMs = 30_000): Promise<void> {
++  const signal = AbortSignal.timeout(timeoutMs)
++  // @ts-expect-error @vendor/storage 3.2 accepts `signal` at runtime but its types omit it (vendor issue #412)
++  await bucket.put(key, body, { signal })
+ }
+diff --git a/src/upload.test.ts b/src/upload.test.ts
+new file mode 100644
+index 0000000..7a8b9c0
+--- /dev/null
++++ b/src/upload.test.ts
+@@ -0,0 +1,12 @@
++import { expect, test } from 'bun:test'
++import { upload } from './upload'
++
++test('a put that never answers is aborted after the timeout', async () => {
++  const bucket = { put: (_k: string, _b: Uint8Array, o: { signal: AbortSignal }) => new Promise((_, reject) => o.signal.addEventListener('abort', () => reject(o.signal.reason))) }
++  await expect(upload(bucket as never, 'k', new Uint8Array(), 10)).rejects.toThrow()
++})
++
++test('a put that answers resolves', async () => {
++  const bucket = { put: async () => undefined }
++  await expect(upload(bucket as never, 'k', new Uint8Array(), 1_000)).resolves.toBeUndefined()
++})

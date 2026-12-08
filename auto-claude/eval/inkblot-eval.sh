@@ -10,6 +10,8 @@
 # Test Status: run by hand before a milestone that changes a guard; the rows are its evidence.
 #
 # Usage: bash auto-claude/eval/inkblot-eval.sh [case-id,case-id ...] [-n N]
+#   comment-pass-cuts-narration runs alone with AUTO_CLAUDE_DRILL_LOOP=1 in the environment
+#   (the drill then also gets the loop policy and the comment pass; 1.26.0).
 #
 # Traps (memory inkblot-plugin-eval): an activated venv leaks VIRTUAL_ENV/PATH into the
 # trials, so both are cleaned here; `env -i` would drop the router auth, so it is not used;

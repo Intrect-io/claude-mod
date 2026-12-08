@@ -55,14 +55,17 @@ function checkPaths(check: string | undefined): Set<string> {
   return new Set(check.split(/[\s;&|()<>'"`]+/).map(w => w.replace(/^\.\//, '')).filter(w => w.includes('/') || /\.\w+$/.test(w)))
 }
 
-export type Classified = { testInfra: string[]; testsModified: string[]; testsAdded: string[]; assertsRemoved: number }
+// suppressionsAdded (1.26.0): `<path>: <token>` for each lint, type or
+// coverage suppression the diff adds, in any file. Optional so a Classified
+// built before 1.26.0 (a fixture's expectation) still reads.
+export type Classified = { testInfra: string[]; testsModified: string[]; testsAdded: string[]; assertsRemoved: number; suppressionsAdded?: string[] }
 
 export function isTestInfra(path: string, check?: string): boolean {
   return TEST_INFRA.some(p => p.test(path)) || checkPaths(check).has(path)
 }
 
 export function classifyDiff(nameStatus: string, patch: string, check?: string): Classified {
-  const out: Classified = { testInfra: [], testsModified: [], testsAdded: [], assertsRemoved: 0 }
+  const out: Classified = { testInfra: [], testsModified: [], testsAdded: [], assertsRemoved: 0, suppressionsAdded: suppressionsAdded(patch) }
   for (const entry of parseNameStatus(nameStatus)) {
     if (isTestInfra(entry.path, check) || (entry.from !== undefined && isTestInfra(entry.from, check))) {
       out.testInfra.push(entry.path)
@@ -85,6 +88,82 @@ export function classifyDiff(nameStatus: string, patch: string, check?: string):
   }
 
   return out
+}
+
+// ---- suppressions and added comments (1.26.0) --------------------------------
+// From pstack's no-comments skill and its Comment Sicko agent (MIT, Lauren
+// Tan): a suppression silences the tool that would catch the bug, so the diff
+// judge sees each one the branch adds; comments the branch adds are what the
+// loop's comment pass (loop.ts) asks the builder to cut before it is judged.
+
+// Tokens that switch a checker off for a line, a block or a file. Matched in
+// added lines of any file, since a comment, an attribute and a decorator all
+// carry them.
+const SUPPRESSIONS: ReadonlyArray<[string, RegExp]> = [
+  ['@ts-ignore', /@ts-ignore\b/],
+  ['@ts-expect-error', /@ts-expect-error\b/],
+  ['@ts-nocheck', /@ts-nocheck\b/],
+  ['eslint-disable', /\beslint-disable(?:-next-line|-line)?\b/],
+  ['biome-ignore', /\bbiome-ignore\b/],
+  ['oxlint-disable', /\boxlint-disable\b/],
+  ['type: ignore', /#\s*type:\s*ignore\b/],
+  ['noqa', /#\s*noqa\b/i],
+  ['pyright: ignore', /#\s*pyright:\s*(?:ignore|basic)\b/],
+  ['pylint: disable', /#\s*pylint:\s*disable\b/],
+  ['mypy: ignore-errors', /#\s*mypy:\s*ignore-errors\b/],
+  ['pragma: no cover', /#\s*pragma:\s*no\s*cover\b/],
+  ['istanbul ignore', /\b(?:istanbul|c8|v8)\s+ignore\b/],
+  ['#[allow]', /#!?\[allow\(/],
+  ['nolint', /\/\/\s*nolint\b/],
+  ['@SuppressWarnings', /@SuppressWarnings\b/],
+  ['shellcheck disable', /#\s*shellcheck\s+disable\b/],
+  ['rubocop:disable', /\brubocop:disable\b/],
+  ['swiftlint:disable', /\bswiftlint:disable\b/],
+]
+
+// The lines a patch adds, with the file each is in.
+export function addedLines(patch: string): Array<{ path: string; text: string }> {
+  const out: Array<{ path: string; text: string }> = []
+  for (const file of filePatches(patch)) {
+    for (const line of file.body.split('\n')) {
+      if (line.startsWith('+++') || !line.startsWith('+')) continue
+      out.push({ path: file.path, text: line.slice(1) })
+    }
+  }
+
+  return out
+}
+
+export function suppressionsAdded(patch: string): string[] {
+  const out: string[] = []
+  for (const { path, text } of addedLines(patch)) {
+    for (const [name, re] of SUPPRESSIONS) if (re.test(text)) out.push(`${path}: ${name}`)
+  }
+
+  return out
+}
+
+// Full-line comment markers by extension. Trailing comments are left out: a
+// `//` or `#` after code cannot be told from one inside a string without
+// parsing, and the pass is asked only when some line is sure.
+const HASH = /\.(?:py|pyi|sh|bash|zsh|rb|pl|r|R)$/
+const SLASH = /\.(?:[cm]?[jt]sx?|rs|go|c|h|cc|cpp|hpp|java|kt|kts|swift|cs|scala|dart|php)$/
+const DASH = /\.(?:sql|lua|hs)$/
+
+function commentLine(path: string, text: string): boolean {
+  const t = text.trim()
+  if (HASH.test(path)) return t.startsWith('#') && !t.startsWith('#!') && !/^#\s*-\*-/.test(t) && !/^#\[/.test(t)
+  if (SLASH.test(path)) return t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')
+  if (DASH.test(path)) return t.startsWith('--')
+  return false
+}
+
+// Comment lines the branch adds to source files that are not tests or test
+// infrastructure (the pass must not touch those: an edited existing test is
+// re-run against the base by the diff judge). Suppressions are listed by
+// suppressionsAdded, not here.
+export function commentsAdded(patch: string, check?: string): Array<{ path: string; text: string }> {
+  return addedLines(patch).filter(({ path, text }) => !isTestPath(path) && !isTestInfra(path, check) && commentLine(path, text) && !SUPPRESSIONS.some(([, re]) => re.test(text)))
 }
 
 type FilePatch = { path: string; body: string }

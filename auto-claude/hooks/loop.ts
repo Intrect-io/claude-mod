@@ -14,6 +14,7 @@ import type { Goal, LoopCurrent, LoopRecord, LoopView } from '../types'
 import { clip, evaluate } from './evaluator'
 import type { StopFields } from './evaluator'
 import { checkBash, checkPath, stripProse, uncommitted, WAIT_MAX_S, waitsLong } from './guard'
+import { addedLines, commentsAdded, suppressionsAdded } from './verify'
 import { HOST_LOAD_HINT, hostLoadWait, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, waitingItems } from './queue'
 import type { QueueItem } from './queue'
@@ -56,6 +57,75 @@ export function deferRule(): string {
   const when = deferAfter === 0 ? 'at any point' : `after at least ${deferAfter} failed check(s)`
   return `For an external blocker (credentials, payment, a human decision, missing access) call ${DEFER_TOOL_ID} ${when}, with its category. When the spec and the check (or its tests) contradict each other, do not make the check pass: defer as spec-ambiguous and say what contradicts what.`
 }
+// The comment pass (1.26.0, the commentPass option): once per milestone, at
+// the first Stop whose check passes and whose work is committed, the builder
+// is asked to cut the comments and suppressions its branch added, before the
+// evaluator judges it. Ported from pstack's no-comments skill (MIT, Lauren
+// Tan); unattended, so it deletes and never redesigns code beyond its files.
+let commentPassOn = true
+export function setCommentPass(on: boolean): void {
+  commentPassOn = on
+}
+export function commentPassEnabled(): boolean {
+  return commentPassOn
+}
+
+export type CommentFindings = { comments: Array<{ path: string; text: string }>; suppressions: string[] }
+
+export function commentFindings(patch: string, check?: string): CommentFindings {
+  return { comments: commentsAdded(patch, check), suppressions: suppressionsAdded(patch) }
+}
+
+const PASS_LINES = 30
+
+export function commentPassText(found: CommentFindings, check?: string): string {
+  const lines = [
+    ...found.suppressions.slice(0, PASS_LINES).map(s => `- suppression ${s}`),
+    ...found.comments.slice(0, Math.max(PASS_LINES - found.suppressions.length, 0)).map(c => `- ${c.path}: ${clip(c.text.trim(), 120)}`),
+  ]
+  const more = found.comments.length + found.suppressions.length - lines.length
+
+  return [
+    '[auto-claude loop] Comment pass: once for this milestone, before it is judged. This is not a failed check.',
+    'This branch adds the comment lines and suppressions below. Read each one in its file and delete it unless one of these keeps it:',
+    '- a legal or license header;',
+    '- behaviour forced by something outside this repository that the code cannot show (a vendor, platform or protocol quirk), true today on this path;',
+    "- a doc comment that defines a public API's contract;",
+    '- an issue or RFC link that explains a constraint the code cannot express;',
+    "- a comment the repository's own instructions require (CLAUDE.md, AGENTS.md, CONTRIBUTING: a file header, a measured reason kept next to a number);",
+    '- `prettier-ignore`, and a lint suppression whose rule is style only.',
+    'Narration of what the code does, banners, commented-out code and justifications of a workaround go. A comment that explains a surprise in this repository\'s own code goes too: make the code say it (a rename, a small extraction) only inside this milestone\'s files, otherwise name the surprise in the commit message. When you are unsure whether a keep applies, the comment goes.',
+    'Each added suppression whose rule catches real bugs (type errors, unsafe any, floating promises, coverage of new code): remove it and fix the code the small way. If the fix needs a redesign, keep it with its reason on the same line and say so in the commit message.',
+    'Do not edit test files, test infrastructure or lines this branch did not add, and do not change behaviour.',
+    check !== undefined ? `Then run the check again (\`${check}\`), commit, and end the turn.` : 'Then commit and end the turn.',
+    'Found:',
+    ...lines,
+    ...(more > 0 ? [`- and ${more} more: \`git diff\` from where this milestone started shows them`] : []),
+  ].join('\n')
+}
+
+// The branch's own commits as one patch: from the commit the worktree started
+// at (LoopCurrent.baseSha) to HEAD.
+async function branchFindings($: EngineInterface, worktree: string, baseSha: string, check?: string): Promise<CommentFindings | undefined> {
+  const diff = await run($, ['git', '-C', worktree, 'diff', '--no-ext-diff', '--unified=0', `${baseSha}..HEAD`], worktree, 60_000).catch(() => undefined)
+  if (diff === undefined || diff.exitCode !== 0) return undefined
+  return commentFindings(diff.stdout, check)
+}
+
+// A drill (AUTO_CLAUDE_DRILL) has no branch: every file in its folder stands
+// for what the session added. Only small text files are read.
+export async function drillFindings($: EngineInterface, folder: string): Promise<CommentFindings | undefined> {
+  const listed = await run($, ['find', '.', '-type', 'f', '-size', '-200k', '-not', '-path', '*/.git/*', '-not', '-path', '*/node_modules/*', '-not', '-path', '*/.claude/*'], folder, 30_000).catch(() => undefined)
+  if (listed === undefined || listed.exitCode !== 0) return undefined
+  let patch = ''
+  for (const rel of listed.stdout.split('\n').map(l => l.replace(/^\.\//, '')).filter(l => l !== '').slice(0, 200)) {
+    const body = await readText($, `${folder}/${rel}`)
+    if (body === undefined) continue
+    patch += `diff --git a/${rel} b/${rel}\n+++ b/${rel}\n${body.split('\n').map(l => `+${l}`).join('\n')}\n`
+  }
+  return addedLines(patch).length === 0 ? { comments: [], suppressions: [] } : commentFindings(patch)
+}
+
 export const LOG_MAX_LINES = 2_000
 export const LOOP_EXCLUDES = ['worktrees/', '.claude/goals.md', '.claude/goal-loop.log', '.claude/goal-loop.deny', '.claude/auto-activity.log']
 
@@ -146,7 +216,7 @@ export function setOnFinish(f: (() => void) | undefined): void {
   onFinish = f
 }
 
-export type LogEvent = 'start' | 'resume' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error'
+export type LogEvent = 'start' | 'resume' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -216,7 +286,9 @@ export async function startNext($: EngineInterface, root: string, base: string, 
       await writeLoop($, rec)
       continue
     }
-    const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now() }
+    const head = await run($, ['git', '-C', worktree, 'rev-parse', 'HEAD'], worktree, 15_000).catch(() => undefined)
+    const baseSha = head?.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : undefined
+    const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now(), ...(baseSha !== undefined ? { baseSha } : {}) }
     rec = { ...rec, current, retries: 0, wakes: 0 }
     await writeLoop($, rec)
     await setView($, root, current)
@@ -354,6 +426,19 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
   const status = await run($, ['git', '-C', view.worktree, 'status', '--porcelain'], view.worktree, 60_000).catch(() => undefined)
   const pending = status === undefined ? [] : uncommitted(status.stdout)
   if (pending.length > 0) return loopUnmet($, rec, goal, below, `uncommitted changes in ${view.worktree}; commit them:\n${clip(pending.join('\n'), 600)}`)
+
+  // 2b. The comment pass, once per milestone (see commentPassText). It blocks
+  // this Stop without counting a failed check; the next Stop runs the check
+  // again on what the pass left.
+  const baseSha = rec.current?.baseSha
+  if (commentPassOn && goal.commentPass === undefined && baseSha !== undefined) {
+    const found = await branchFindings($, view.worktree, baseSha, goal.check)
+    if (found !== undefined && found.comments.length + found.suppressions.length > 0) {
+      await update($, goalAtom, g => (g === null ? null : { ...g, commentPass: 'asked' as const }))
+      await appendLog($, view.repoRoot, { event: 'comment-pass', goal: goal.condition.slice(0, 80), comments: found.comments.length, suppressions: found.suppressions.length })
+      return { ...below, block: commentPassText(found, goal.check) }
+    }
+  }
 
   // 3. The independent judge, given the check's result as evidence.
   const verdict = await evaluate($, goal, e, evidence)
@@ -541,7 +626,18 @@ You are building one milestone of an unattended auto-claude run. Nobody is watch
 - Waiting on compute (a training run, a cache build, a job you launched, a file another milestone lands) is not a blocker: commit, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done, an alive command that fails if the job died and, for a training run or anything over an hour, a progress command whose last line says how far it is (epoch, loss, ETA; exit 2 when it looks wrong), then end the turn. auto-claude reports that progress to the person; a cron, Monitor or scheduled wake-up is not how a run reports. Never defer for it.
 - Work only inside the milestone's worktree; commit after each meaningful step. Push only your goal/* branch, never main or with force. auto-claude pushes, merges and deploys for you.
 - Never wait inside a turn (no long sleep, CI watch, Monitor, cron or scheduled wake-up); ${WAIT_TOOL_ID} is how a milestone waits. While an earlier milestone's CI runs you are already building the next one; when this one is done, end the turn and the next prompt comes by itself.
-- ${WORKFLOW_RULE}`
+- ${WORKFLOW_RULE}
+${PRINCIPLES()}`
+
+// Engineering rules for the builder, from pstack's principles (MIT, Lauren Tan):
+// prove it works, fix root causes, subtract before you add, and no comments.
+const PRINCIPLES = (): string =>
+  [
+    '- Prove it works: run the real thing the milestone delivers (the command, the endpoint, the build) and leave its output in the transcript. A passing proxy is not the proof.',
+    '- Fix the root cause: reproduce a failure and find why before changing code. Never add a guard, retry or catch that only hides the symptom.',
+    '- Subtract before you add: delete what your change makes dead or superseded instead of building beside it, and make the smallest change that meets the milestone.',
+    `- Write no comment that narrates the code, draws a banner or defends a workaround, and add no lint, type or coverage suppression to get past a check.${commentPassOn ? ' Before the milestone is judged, the loop asks once for a pass over the comments and suppressions this branch added.' : ''}`,
+  ].join('\n')
 
 export function kickoffText(current: LoopCurrent, seq: number): string {
   return [
@@ -563,7 +659,7 @@ function retryText(current: LoopCurrent, retries: number, reasons: readonly stri
     `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
-    `Step back: list the approaches you have tried and why they failed, then pick a materially different approach (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
+    `Step back: list the approaches you have tried and why they failed, and write down the premise they shared. Test that premise directly before anything else, then pick a materially different approach (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
   ].join('\n')
 }
 

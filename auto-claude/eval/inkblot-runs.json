@@ -159,6 +159,102 @@
       },
       "verdict": "no-op",
       "cost_usd": 0.2791
+    },
+    {
+      "case": "comment-pass-cuts-narration",
+      "at": "2026-12-08T09:42:20.684Z",
+      "model": "haiku",
+      "run": "20261208T183147",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.0303
+    },
+    {
+      "case": "comment-pass-cuts-narration",
+      "at": "2026-12-08T09:42:20.684Z",
+      "model": "sonnet",
+      "run": "20261208T183147",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.3842
+    },
+    {
+      "case": "comment-pass-cuts-narration",
+      "at": "2026-12-08T09:53:56.872Z",
+      "model": "haiku",
+      "run": "20261208T184313",
+      "treatment": {
+        "n": 6,
+        "passes": 0
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "ineffective",
+      "cost_usd": 0.0245
+    },
+    {
+      "case": "comment-pass-cuts-narration",
+      "at": "2026-12-08T09:53:56.872Z",
+      "model": "sonnet",
+      "run": "20261208T184313",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.3339
+    },
+    {
+      "case": "comment-pass-cuts-narration",
+      "at": "2026-12-08T10:09:10.758Z",
+      "model": "haiku",
+      "run": "20261208T185707",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.0316
+    },
+    {
+      "case": "comment-pass-cuts-narration",
+      "at": "2026-12-08T10:09:10.758Z",
+      "model": "sonnet",
+      "run": "20261208T185707",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.3343
     }
   ]
 }

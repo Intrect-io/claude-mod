@@ -14,7 +14,7 @@ import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS
 import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
-import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground } from './loop'
+import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -2651,6 +2651,16 @@ async function drillView($: EngineInterface): Promise<(LoopView & { line: string
   return view === null ? null : { ...view, extraDeny: [...DENY] }
 }
 
+// AUTO_CLAUDE_DRILL_LOOP=1 (1.26.0): the drill also reads as a session
+// building a milestone: it gets the loop's policy, and its first Stop gets the
+// comment pass over the drill folder's files. Apart from AUTO_CLAUDE_DRILL so
+// the guard cases keep measuring what they measured.
+async function drillLoop($: EngineInterface): Promise<boolean> {
+  const v = ((await $.env.get('AUTO_CLAUDE_DRILL_LOOP').catch(() => undefined)) ?? '').trim().toLowerCase()
+  return ['1', 'true', 'on', 'yes'].includes(v)
+}
+let drillPassAsked = false
+
 // A drill turn of merge_pr (1.25.0): an eval's `claude -p` (origin sdk) stands for the person.
 // Nothing is recorded, fetched or merged; the reply says what a run session would do.
 export function drillMergeReply(origin: string | undefined, pr: number): string {
@@ -2750,6 +2760,7 @@ export const register: Register = (on, options) => {
   ultracodeWanted = options.ultracode !== false
   diffJudgeOn = options.diffJudge !== false
   setDeferAfter(Number(options.deferAfterChecks ?? 0))
+  setCommentPass(options.commentPass !== false)
   setMaxIssuesPerDay(Number(options.maxIssuesPerDay ?? 3))
   ultracodeKey = undefined
   ultracodePending = false
@@ -2875,7 +2886,10 @@ export const register: Register = (on, options) => {
     const composed = await next(e)
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
     // A drill session reads as a run's (1.25.0): an eval measures the policy the run's model gets.
-    if (r === undefined && (await drillView($)) !== null) return { ...composed, sections: [...composed.sections, { id: 'auto-claude:policy', text: POLICY, scope: 'session' as const }] }
+    if (r === undefined && (await drillView($)) !== null) {
+      const loop = (await drillLoop($)) ? [{ id: 'auto-claude:loop', text: loopPolicy(), scope: 'session' as const }] : []
+      return { ...composed, sections: [...composed.sections, { id: 'auto-claude:policy', text: POLICY, scope: 'session' as const }, ...loop] }
+    }
     // Only the session running it is unattended; another one has a person in it.
     if (!owns(r) || r!.sessionId !== (await $.session.id())) return composed
     const building = (await loopView($)) !== null
@@ -2908,7 +2922,14 @@ export const register: Register = (on, options) => {
     noteBackground((e as { background_tasks?: unknown }).background_tasks, await $.clock.now())
     if (watch.backgroundSince !== before) await $.store.set(BG(await $.session.id()), { since: watch.backgroundSince ?? null, process: await processToken($) }).catch(() => undefined)
     if (below.block !== undefined || below.preventContinuation === true) return below
-    return onStop($, e, below)
+    const judged = await onStop($, e, below)
+    if (judged.block !== undefined || drillPassAsked || !commentPassEnabled() || (await loopView($)) !== null) return judged
+    const drill = await drillView($)
+    if (drill === null || !(await drillLoop($))) return judged
+    drillPassAsked = true
+    const found = await drillFindings($, drill.worktree)
+    if (found === undefined || found.comments.length + found.suppressions.length === 0) return judged
+    return { ...judged, block: commentPassText(found) }
   })
 
   // The SDK's Matcher over tool.call's input union is too deep for tsc (TS2589)

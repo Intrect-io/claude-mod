@@ -2,8 +2,9 @@
 // session that builds no milestone, so an eval (inkblot) can measure the
 // refusals with real models. Pure, so it runs under plain bun with no engine.
 //
-// A drill only adds refusals. The tool.call guard is the only place that reads
-// it: no record, loop state, log, merge, push or deploy comes from a drill.
+// A drill only adds refusals and prompts: the guards, the policy and (with
+// AUTO_CLAUDE_DRILL_LOOP) the loop policy and one comment pass at Stop. No
+// record, loop state, log, merge, push or deploy comes from a drill.
 import type { LoopView } from '../types'
 
 const OFF = new Set(['', '0', 'false', 'off', 'no'])

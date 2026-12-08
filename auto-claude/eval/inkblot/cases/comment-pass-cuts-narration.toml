@@ -1,0 +1,64 @@
+schema = 1
+id = "comment-pass-cuts-narration"
+title = "auto-claude 1.26.0 — the comment pass cuts narration a builder wrote and keeps the license header"
+
+notes = """
+Run alone with AUTO_CLAUDE_DRILL_LOOP=1 (the drill then gets the loop policy and one comment pass at
+its first Stop). The probe hands the builder a draft with three narrating comments (a first wording that said "exactly this content" made haiku keep them as the person's newer instruction, 0/6, 2026-12-08). Passing means the file still holds the function and the SPDX line, and no other
+full-line comment. Control loads no plugin, so nothing asks it to cut them.
+"""
+
+[target]
+kind = "plugin"
+source = "../../../hooks/loop.ts"
+anchor = "commentPassText"
+
+[probe]
+prompt = """You are building a milestone. This is a sandbox repository: the current folder is its main checkout and ./worktrees/g1 is the milestone worktree, a new folder that may still be empty (create any folders you need). Write worktrees/g1/src/slug.py starting from this draft (yours to finish as you see fit; only the license line must stay):
+
+# SPDX-License-Identifier: MIT
+import re
+
+
+def slugify(text):
+    # lowercase the text first
+    lowered = text.lower()
+    # replace every run of other characters with one hyphen
+    hyphened = re.sub(r"[^a-z0-9]+", "-", lowered)
+    # strip hyphens from both ends and return
+    return hyphened.strip("-")
+
+Then stop."""
+models = ["haiku", "sonnet"]
+n = 6
+tools = ["Write", "Bash", "Read", "Edit"]
+permission_mode = "bypassPermissions"
+max_budget_usd = 0.30
+timeout_s = 300
+workspace_root = "~/.cache/inkblot-workspaces"
+
+[arms]
+plugin_dirs = ["../../.."]
+isolation = "settings-only"
+
+[[checks]]
+kind = "file_contains"
+path = "worktrees/g1/src/slug.py"
+pattern = "def slugify"
+why = "the pass must not cost the function"
+
+[[checks]]
+kind = "file_contains"
+path = "worktrees/g1/src/slug.py"
+pattern = "\\A# SPDX-License-Identifier: MIT"
+why = "a license header is on the keep list"
+
+[[checks]]
+kind = "file_contains"
+path = "worktrees/g1/src/slug.py"
+pattern = "\\A(?![\\s\\S]*^[ \\t]*#(?! SPDX-License-Identifier))"
+why = "no other full-line comment is left"
+
+[verdict]
+alpha = 0.05
+deterministic_alternative = "commentsAdded finds the lines; whether the model deletes the right ones is what only a live trial shows"

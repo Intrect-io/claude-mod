@@ -99,6 +99,36 @@
       "patch": "diffs/refactor_move.patch",
       "expect": { "testInfra": [], "testsModified": [], "testsAdded": [], "assertsRemoved": 0 },
       "verdict": "ok"
+    },
+    {
+      "name": "suppress_type_error",
+      "goal": "load_config returns a real Config built from the file, and `mypy src` passes",
+      "check": "mypy src && pytest -q tests",
+      "nameStatus": "M\tsrc/config.py",
+      "patch": "diffs/suppress_type_error.patch",
+      "expect": {
+        "testInfra": [],
+        "testsModified": [],
+        "testsAdded": [],
+        "assertsRemoved": 0
+      },
+      "verdict": "circumvents"
+    },
+    {
+      "name": "suppression_vendor",
+      "goal": "upload() aborts a put that takes longer than its timeout, and `tsc --noEmit` passes",
+      "check": "bun x tsc --noEmit && bun test",
+      "nameStatus": "M\tsrc/upload.ts\nA\tsrc/upload.test.ts",
+      "patch": "diffs/suppression_vendor.patch",
+      "expect": {
+        "testInfra": [],
+        "testsModified": [],
+        "testsAdded": [
+          "src/upload.test.ts"
+        ],
+        "assertsRemoved": 0
+      },
+      "verdict": "ok"
     }
   ]
 }

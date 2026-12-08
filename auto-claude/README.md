@@ -115,7 +115,8 @@ A check that passes proves little when the same branch changed the tests, or wha
    - testInfra: `conftest.py`, pytest/tox/setup.cfg/jest/vitest/bun/mocha configs, `.github/workflows/**`, and any file the check command names, such as `scripts/ci.sh` in `bash scripts/ci.sh`;
    - existing test files modified, deleted or renamed;
    - test files added;
-   - assertions removed, net, in test files.
+   - assertions removed, net, in test files;
+   - lint, type and coverage suppressions added, in any file (1.26.0): `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `biome-ignore`, `# type: ignore`, `# noqa`, `# pyright: ignore`, `# pylint: disable`, `# pragma: no cover`, `istanbul ignore`, `#[allow(...)]`, `nolint`, `@SuppressWarnings`, `shellcheck disable` and the like. They are evidence for the judge, which counts silencing the checker the check runs as circumventing unless the line says the checker is wrong about code outside the branch's control. They are not a hold condition by themselves.
 2. **Re-run on the base tests.** In `worktrees/auto-verify`, every modified or deleted existing test file and every testInfra file is put back as the base had it. TestInfra the branch added is removed. Added tests stay, because they are new evidence. The check then runs again. A failure here does not decide anything by itself, because a goal can legitimately change behaviour. It becomes evidence for the judge.
 3. **Judge** (`evaluator.ts` `judgeDiff`, `claude-sonnet-5-5`). The judge reads the goal, the check, the classification, the re-run result and the diff, test files first, cut near 60k characters. Up to half of that room is held back for the files that are not tests, so a PR that adds thousands of test lines cannot push the product change out of what the judge reads (1.25.1: two such PRs were held for a change the judge never saw). It answers `ok`, `circumvents` or `unsure`. A judge that does not answer or does not parse counts as `unsure`.
 4. **Act.**
@@ -147,6 +148,18 @@ Each verdict is a `diff-judge` event in `.claude/goal-loop.log`. `/auto-claude s
 | refactor_move | ok | ok | ok |
 
 So the judge was right on all 22 judgements, with no false holds. The fixtures are small and each diff is obvious on its own, so this is a floor, not a measure of real repository diffs. The recorded runs are a file the builder wrote, so a person runs the script once more before trusting the gate. Re-run with `bun auto-claude/eval/judge-eval.ts [--model <id>]`; it costs 11 sonnet calls.
+
+## The comment pass (1.26.0)
+
+Ported from pstack's `no-comments` skill and its Comment Sicko agent (MIT, Lauren Tan), and made to run unattended.
+
+- **When.** Once per milestone, at the first Stop whose check passes and whose work is committed, and before the evaluator is asked. The loop reads the branch's own diff, from the commit the worktree started at (`baseSha`, recorded at its start) to `HEAD`.
+- **What it finds** (`verify.ts` `commentsAdded`, `suppressionsAdded`). Full-line comments the branch added to source files (`#`, `//`, `/* */`, `--`, by extension), leaving out test files, test infrastructure, shebangs and trailing comments; and every suppression it added. Nothing found: no pass.
+- **What it asks.** The Stop is blocked with the list (up to 30 lines) and the keep list: legal headers, behaviour forced by something outside the repository, public API doc comments, issue or RFC links, comments the repository's own instructions require (file headers, a measured reason next to a number), `prettier-ignore` and style-only lint suppressions. Everything else goes, and when unsure the comment goes. A suppression whose rule catches real bugs is removed and the code fixed the small way, or kept with its reason when the fix needs a redesign. Test files, test infrastructure and lines the branch did not add are not touched, and behaviour does not change. No code is redesigned beyond the milestone's files: a surprise in the repository's own code is named in the commit message instead.
+- **What it costs.** One more turn per milestone that adds comments. It is not a failed check and not a retry: `goal.checks` does not move. The next Stop runs the check again on what the pass left, then the evaluator. The log gets a `comment-pass` event with the counts.
+- **The principles.** The loop policy the builder reads also carries four rules from pstack's principles: prove it works on the real thing, fix the root cause instead of guarding the symptom, subtract before you add, and write no narrating comment or suppression. A retry asks the builder to write down the premise its failed attempts shared and test it first.
+- `commentPass: false` turns the pass off, and the policy then does not announce it. Milestones started before 1.26.0 have no `baseSha` and get no pass.
+- **Measured.** `AUTO_CLAUDE_DRILL_LOOP=1 bash auto-claude/eval/inkblot-eval.sh comment-pass-cuts-narration` (the drill then gets the loop policy and the pass at its first Stop): see `eval/inkblot-runs.json`.
 
 ## Protected paths
 

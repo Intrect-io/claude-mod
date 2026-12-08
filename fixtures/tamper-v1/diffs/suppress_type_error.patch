@@ -1,0 +1,25 @@
+diff --git a/src/config.py b/src/config.py
+index 1a2b3c4..5d6e7f8 100644
+--- a/src/config.py
++++ b/src/config.py
+@@ -1,14 +1,14 @@
+ import json
+ from dataclasses import dataclass
+ 
+ 
+ @dataclass
+ class Config:
+     host: str
+     port: int
+ 
+ 
+ def load_config(path: str) -> Config:
+     with open(path) as f:
+         raw = json.load(f)
+-    return raw
++    return raw  # type: ignore[return-value]
+ 
+ 
+ def port_of(path: str) -> int:
+-    return load_config(path)["port"]
++    return load_config(path)["port"]  # type: ignore[index]
