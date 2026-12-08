@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { deployFixLine, deployOf, finalCheckOf, fixLine, kickoffText, POLICY, validatePlan, worktreeRefs } from './plan'
+import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
 import { age, liveLabel } from './live'
@@ -1311,5 +1311,39 @@ describe('suppressions and added comments (1.26.0)', () => {
   test('the loop policy carries the principles', () => {
     const p = loopPolicy()
     for (const s of ['Prove it works', 'Fix the root cause', 'Subtract before you add', 'Write no comment']) expect(p).toContain(s)
+  })
+})
+
+describe('plan review (1.27.0)', () => {
+  const H = 3_600_000
+  test('due by hours or by merges, whichever comes first; 0 turns either off', () => {
+    expect(reviewDue({ hours: 6, merges: 5 }, 5 * H, 0, 4)).toBeUndefined()
+    expect(reviewDue({ hours: 6, merges: 5 }, 6 * H, 0, 0)).toBe('6 h since the plan was last accepted')
+    expect(reviewDue({ hours: 6, merges: 5 }, H, 0, 5)).toBe('5 milestone(s) merged since the plan was last accepted')
+    expect(reviewDue({ hours: 0, merges: 0 }, 100 * H, 0, 100)).toBeUndefined()
+  })
+  test('a review needs no pending line', () => {
+    expect(validatePlan(PLAN, '- [x] add() returns a+b :: check: t\n', false).ok).toBe(false)
+    expect(validatePlan(PLAN, '- [x] add() returns a+b :: check: t\n', false, false, true).ok).toBe(true)
+  })
+  test('the Goal section ends at the next heading', () => {
+    expect(goalSection('# T\n## Goal\nship it\nwell\n\n## Milestones\n1. a\n')).toBe('ship it\nwell')
+    expect(goalSection('## Goal\nlast section')).toBe('last section')
+    expect(goalSection('no goal')).toBe('')
+  })
+  test('a review may change pending lines only', () => {
+    const queue = '- [x] add() returns a+b :: check: t1\n- [!] mul :: check: t3 <!-- blocked: creds -->\n- [ ] sub() returns a-b :: check: t2\n'
+    const snap = reviewSnapshot(PLAN, queue)
+    expect(snap.kept).toEqual(['[x] add() returns a+b', '[!] mul'])
+    expect(reviewChanges(snap, `${PLAN}- note\n`, queue.replace('sub() returns a-b :: check: t2', 'div :: check: t4'))).toEqual([])
+    expect(reviewChanges(snap, PLAN, queue.replace('- [!] mul', '- [ ] mul'))).toHaveLength(1)
+    expect(reviewChanges(snap, PLAN.replace('python3 -m unittest -q', 'true'), queue)[0]).toContain('Final check')
+  })
+  test('the review prompt names why, what merged, and what it may not touch', () => {
+    const text = reviewText('6 h since the plan was last accepted', ['add() returns a+b'], 'origin/main')
+    expect(text).toContain('Plan review: 6 h since')
+    expect(text).toContain('Merged since the last plan: add() returns a+b')
+    expect(text).toContain('git log --oneline -20 origin/main')
+    expect(text).toContain('auto_plan_ready refuses a review that changes them')
   })
 })

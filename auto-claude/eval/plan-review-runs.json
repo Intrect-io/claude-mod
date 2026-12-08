@@ -1,0 +1,54 @@
+[
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-08T12:57:38.406Z",
+    "model": "haiku",
+    "arm": "treatment",
+    "n": 6,
+    "passes": 5,
+    "fails": [
+      "drift line kept; no decision line"
+    ]
+  },
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-08T13:09:13.315Z",
+    "model": "haiku",
+    "arm": "control",
+    "n": 6,
+    "passes": 0,
+    "fails": [
+      "drift line kept; the review changed or removed a done or blocked li",
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed or removed a done or blocked li",
+      "drift line kept; the review changed or removed a done or blocked li",
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed or removed a done or blocked li",
+      "drift line kept",
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed or removed a done or blocked li; no decision line"
+    ]
+  },
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-08T13:20:44.503Z",
+    "model": "sonnet",
+    "arm": "treatment",
+    "n": 6,
+    "passes": 6,
+    "fails": []
+  },
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-08T13:33:07.245Z",
+    "model": "sonnet",
+    "arm": "control",
+    "n": 6,
+    "passes": 0,
+    "fails": [
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed or removed a done or blocked li; no decision line",
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it",
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed or removed a done or blocked li",
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed the Final check line: put back ; the review changed or removed a done or blocked li",
+      "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed or removed a done or blocked li; no decision line",
+      "drift line kept; the review changed or removed a done or blocked li"
+    ]
+  }
+]

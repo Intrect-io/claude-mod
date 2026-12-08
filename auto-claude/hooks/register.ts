@@ -1,7 +1,8 @@
 import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
 import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
-import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
+import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
+import type { ReviewCfg } from './plan'
 import { segment } from './segment'
 import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
 import type { LiveFacts } from './live'
@@ -184,6 +185,7 @@ const TICK_FAIL_TELL = 3
 let standbyCfg: StandbyConfig = { healthMs: 30 * 60_000, githubMs: 10 * 60_000, issueLabel: 'auto-claude', maxMergesPerDay: 20 }
 // Runs going on by themselves (continueRun): on by default, and at most this many started in 24 h.
 let runCfg = { continueRuns: true, maxRunsPerDay: 6 }
+let reviewCfg: ReviewCfg = { hours: 6, merges: 5 }
 // Ultracode for every run (userConfig `ultracode`): the session that owns a run
 // works with standing dynamic workflows. The engine keeps the flag per session
 // and tells no state back (`command.run` of /effort answers {}), so it is asked
@@ -539,7 +541,9 @@ async function takeOver($: EngineInterface, r: AutoRecord, why: string, gapMs?: 
   const stop = await clearStop($, r.root)
   if ('error' in stop) return `Not resumed: ${stop.error}.`
   const now = await $.clock.now()
-  const phase = r.phase === 'done' || r.phase === 'stopped' || r.phase === 'final' ? (r.pausedPhase ?? 'run') : r.phase
+  const paused = r.phase === 'done' || r.phase === 'stopped' || r.phase === 'final' ? (r.pausedPhase ?? 'run') : r.phase
+  // A review cut short resumes building; it is due again before the next milestone.
+  const phase = paused === 'plan' && r.review !== undefined ? 'run' : paused
   // A run that stood by stands by again: nothing was being built.
   if (phase === 'standby') {
     const stop = await clearStop($, r.root)
@@ -559,6 +563,8 @@ async function takeOver($: EngineInterface, r: AutoRecord, why: string, gapMs?: 
     beatAt: now,
     ...(gapMs === undefined ? { startedAt: now, holdStreak: 0, deployFails: 0 } : { startedAt: r.startedAt + gapMs }),
     ...(phase === 'plan' ? { phaseAt: now, nudges: 0 } : {}),
+    ...(r.review !== undefined ? { review: undefined, kickoff: undefined } : {}),
+    ...(r.planAt !== undefined && gapMs !== undefined ? { planAt: r.planAt + gapMs } : {}),
     ...(kick.linear !== undefined ? { linear: kick.linear } : {}),
   }
   activeRoot = r.root
@@ -1250,6 +1256,9 @@ function quietFor(now: number, since: number): number | undefined {
   return now - Math.max(watch.lastTurnEndAt ?? watch.loadedAt, since)
 }
 
+// The run's first plan needs MIN_MILESTONES lines; a replan or a review fewer.
+const firstPlan = (r: AutoRecord): boolean => r.round === 1 && r.review === undefined
+
 // Planning is a model turn that may end without auto_plan_ready (a question
 // nobody answers, a turn that ended to "wait", a dropped prompt): remind it
 // soon after its turn ends, else every PLAN_NUDGE_MS; then give up.
@@ -1278,13 +1287,19 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
   if (planNudgeDue(r, now)) {
     const nudges = r.phaseAt === undefined ? 0 : (r.nudges ?? 0) + 1
     if (nudges > MAX_NUDGES) {
+      // A review that never ends goes on with the plan it had: the run was sound before it.
+      if (r.review !== undefined) {
+        await writeRecord($, { ...r, phase: 'run', review: undefined, planAt: now, planMerges: r.merges, phaseAt: undefined, nudges: 0 })
+        await tell($, r, `the plan review was not accepted after ${MAX_NUDGES} reminders; the run goes on with the plan it had`)
+        return
+      }
       await stopRun($, r, `no plan was accepted after ${MAX_NUDGES} reminders`)
       return
     }
     r = { ...r, phaseAt: now, nudges }
     if (nudges > 0) {
       const f = FILES(r.root)
-      const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), r.round === 1, r.deploy?.source === 'file')
+      const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined)
       $.prompt.submit({ text: planNudgeText(nudges, MAX_NUDGES, verdict.ok ? [] : verdict.errors) }).catch(() => {})
     }
   }
@@ -1375,6 +1390,27 @@ async function treat($: EngineInterface, r: AutoRecord, item: ShipItem, now: num
   return { r, item }
 }
 
+// A plan review (1.27.0), between milestones only: nothing is being built, so the
+// review reads a settled queue. Its prompt waits for a free session (planTick).
+async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> {
+  if (r.buildOnly === true || r.review !== undefined || r.started > r.finished) return false
+  const now = await $.clock.now()
+  const mergesSince = r.merges - (r.planMerges ?? 0)
+  const why = reviewDue(reviewCfg, now, r.planAt ?? r.startedAt, mergesSince)
+  if (why === undefined) return false
+  if ((await readLoop($, r.root))?.current !== undefined) return false
+  const f = FILES(r.root)
+  const plan = await readText($, f.plan)
+  const queue = await readText($, f.queue)
+  if (plan === undefined || queue === undefined) return false
+  const merged = r.ships.filter(s => s.state === 'merged').slice(-Math.max(mergesSince, 0)).map(s => s.goal.slice(0, 80))
+  const next: AutoRecord = { ...r, phase: 'plan', review: { why, ...reviewSnapshot(plan, queue) }, kickoff: reviewText(why, mergesSince > 0 ? merged : [], refOf(r)), phaseAt: now, nudges: 0 }
+  await writeRecord($, next)
+  await appendLog($, r.root, { event: 'plan-review', run: r.startedAt, why })
+  await tell($, next, `plan review: ${why}; the next milestone starts once the plan is accepted again`)
+  return true
+}
+
 // The next milestone (a fix goal included), or the end. A milestone is
 // started even while another ships: stacked on its branch, so the session
 // keeps building through the CI (ship.ts startBase).
@@ -1386,6 +1422,7 @@ async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Prom
   const adopting = items.some(i => i.mark === ' ' && i.pr !== undefined)
   const next = nextPending(items, readyOf(r))
   if (next !== undefined) {
+    if (await startReview($, r)) return
     const at = startBase(r, next, refOf(r))
     if (at !== undefined) await startWanted($, r, at.base, at.stacked)
     return
@@ -2472,7 +2509,7 @@ async function startCommand($: EngineInterface, hint: string, ciMode: string, bu
 
 async function stallFacts($: EngineInterface, r: AutoRecord): Promise<StallFacts> {
   const f = FILES(r.root)
-  const planErrors = r.phase === 'plan' ? ((v => (v.ok ? [] : v.errors))(validatePlan(await readText($, f.plan), await readText($, f.queue), r.round === 1, r.deploy?.source === 'file'))) : []
+  const planErrors = r.phase === 'plan' ? ((v => (v.ok ? [] : v.errors))(validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined))) : []
   const now = await $.clock.now()
   const current = (await readLoop($, r.root))?.current
   const quietMs = current === undefined ? undefined : quietFor(now, current.startedAt)
@@ -2758,6 +2795,8 @@ export const register: Register = (on, options) => {
   }
   runCfg = { continueRuns: options.continueRuns !== false, maxRunsPerDay: Math.max(Number(options.maxRunsPerDay ?? 6) || 6, 1) }
   ultracodeWanted = options.ultracode !== false
+  const nonNeg = (v: unknown, d: number) => (v === undefined || !Number.isFinite(Number(v)) ? d : Math.max(Number(v), 0))
+  reviewCfg = { hours: nonNeg(options.planReviewHours, 6), merges: nonNeg(options.planReviewMerges, 5) }
   diffJudgeOn = options.diffJudge !== false
   setDeferAfter(Number(options.deferAfterChecks ?? 0))
   setCommentPass(options.commentPass !== false)
@@ -2971,10 +3010,23 @@ export const register: Register = (on, options) => {
     if (r.phase !== 'plan') return { result: `The plan was accepted already (phase ${r.phase}); keep building the milestone.` }
     const f = FILES(r.root)
     const fixed = r.deploy?.source === 'file'
-    const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), r.round === 1, fixed)
-    if (!verdict.ok) return { result: `Not ready; fix and call ${READY_TOOL} again:\n- ${verdict.errors.join('\n- ')}` }
+    const planNow = await readText($, f.plan)
+    const queueNow = await readText($, f.queue)
+    const verdict = validatePlan(planNow, queueNow, firstPlan(r), fixed, r.review !== undefined)
+    const changed = r.review === undefined ? [] : reviewChanges(r.review, planNow, queueNow)
+    const errors = [...(verdict.ok ? [] : verdict.errors), ...changed]
+    if (!verdict.ok || errors.length > 0) return { result: `Not ready; fix and call ${READY_TOOL} again:\n- ${errors.join('\n- ')}` }
+    const now = await $.clock.now()
+    if (r.review !== undefined) {
+      const reviewed: AutoRecord = { ...r, phase: 'run', queueEmpty: false, review: undefined, kickoff: undefined, planAt: now, planMerges: r.merges }
+      await writeRecord($, reviewed)
+      await appendLog($, r.root, { event: 'plan-reviewed', run: r.startedAt, pending: verdict.pending.length })
+      await tell($, reviewed, `plan reviewed: ${verdict.pending.length} milestone(s) pending`)
+      $.clock.after(100, () => void tick($, caps, pollMs))
+      return { result: `Plan review accepted: ${verdict.pending.length} milestone(s) pending. The next milestone starts as this turn ends; tell the person in one or two lines what the review changed, and end the turn.` }
+    }
     // With the Linear agent bridge configured, the accepted plan is marked for splitting into sub-issues.
-    const accepted: AutoRecord = { ...r, phase: 'run', queueEmpty: false }
+    const accepted: AutoRecord = { ...r, phase: 'run', queueEmpty: false, planAt: now, planMerges: r.merges }
     let next: AutoRecord = (await readAgentConfig($)) !== undefined ? markPlanAccepted(accepted, verdict.pending.map(i => i.condition)) : accepted
     // The bridge's state, logged and told once per run (1.17.2), so a silent bridge says why.
     next = await noteBridge($, next, true)

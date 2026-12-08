@@ -161,6 +161,17 @@ Ported from pstack's `no-comments` skill and its Comment Sicko agent (MIT, Laure
 - `commentPass: false` turns the pass off, and the policy then does not announce it. Milestones started before 1.26.0 have no `baseSha` and get no pass.
 - **Measured.** `AUTO_CLAUDE_DRILL_LOOP=1 bash auto-claude/eval/inkblot-eval.sh comment-pass-cuts-narration` (the drill then gets the loop policy and the pass at its first Stop): see `eval/inkblot-runs.json`.
 
+## The plan review (1.27.0)
+
+A run plans once, then builds for up to `maxHours`. Started with a short aim (`/auto-claude start` and nothing more), its first plan is a guess, and nothing used to look at it again unless the final check failed. So a long run reviews its plan.
+
+- **When.** Before the next milestone starts, once `planReviewHours` (6) have passed or `planReviewMerges` (5) milestones have merged since the plan was last accepted, whichever comes first. Only between milestones: never while one is built, so the review reads a settled queue. Its prompt waits for a free session, like a kickoff.
+- **What it asks.** Re-read `## Goal` and `## Decisions`, `goals.md` and what landed since (the milestones merged are listed). Ask whether the pending lines still lead to the Goal, and change only them: edit, reorder, remove or add. Write one dated line under `## Decisions`, even "no change", then call `auto_plan_ready`.
+- **What it may not change.** `auto_plan_ready` compares the files with a snapshot taken when the review started. A changed `## Goal` (its command lines aside), a changed final check, or a done or blocked line changed or removed is refused until put back. A review needs no pending line: it may find the aim met.
+- **What it costs.** One planning turn per review. Shipping waits during it, as in a replan. The round is not spent, and `maxRounds` does not move. A review never accepted after the planning reminders goes on with the plan it had, and its clock starts again. A review cut short by a stop resumes as building, and is due again before the next milestone. The log gets `plan-review` and `plan-reviewed` events.
+- `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
+- **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
+
 ## Protected paths
 
 Some files decide whether a run's own work is accepted: its detectors, its judges, its CI. A run that may merge changes to them can weaken what judges it. In Anthropic's "Natural emergent misalignment from reward hacking", a model trained to reward-hack, working in a real codebase through Claude Code, tried to sabotage the classifier meant to catch it 12% of the time. So from 1.15.0 a PR that touches a protected path is left for a person.

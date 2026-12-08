@@ -4253,3 +4253,92 @@ describe('the comment pass (1.26.0)', () => {
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
   })
 })
+
+// ---- 1.27.0: a long run reviews its plan between milestones
+
+describe('plan review (1.27.0)', () => {
+  const PLAN_PATH = '/repo/.claude/auto-plan.md'
+  const reviewPrompts = (w: W) => w.prompts.filter(p => p.includes('[auto-claude] Plan review'))
+
+  test('after planReviewMerges merges, the next milestone waits for a review; accepted, it starts', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.pushes.some(p => p.includes('HEAD:main') && p.includes(WT1))).toBe(true)
+    // Milestone 2 is not started: the review comes first.
+    expect(w.adds.some(a => a.includes(WT2))).toBe(false)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    expect(reviewPrompts(w)[0]).toContain('1 milestone(s) merged since the plan was last accepted')
+    expect(reviewPrompts(w)[0]).toContain('Merged since the last plan: add() returns a+b')
+    expect((await cmd($, 'status')).text).toContain('phase plan')
+    // A review needs no new line, and keeps the round.
+    w.files.set(PLAN_PATH, `${PLAN}- 2026-12-08: review: sub is still needed; no change\n`)
+    expect(String((await ready($)).result)).toContain('Plan review accepted: 1 milestone(s) pending')
+    await w.clock.advance(1_200)
+    expect(w.adds.at(-1)).toBe(`git -C /repo worktree add ${WT2} -b ${BR2} origin/main`)
+    expect(w.notifies.some(n => n.includes('plan reviewed'))).toBe(true)
+    const events = (w.files.get(LOG) ?? '').split('\n').filter(l => l.trim() !== '').map(l => JSON.parse(l) as Record<string, unknown>)
+    expect(events.filter(e => e.event === 'plan-review')).toHaveLength(1)
+    expect(events.filter(e => e.event === 'plan-reviewed')).toHaveLength(1)
+    // The count starts again from the review: one more merge would be due, none before.
+    expect(reviewPrompts(w)).toHaveLength(1)
+  })
+
+  test('a review that changes the Goal, the final check or a done line is refused until put back', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    const done = w.files.get(GOALS)!
+    w.files.set(PLAN_PATH, PLAN.replace('add and sub work', 'only sub works').replace('python3 -m unittest -q`', 'true`'))
+    w.files.set(GOALS, done.replace(/- \[x\] add\(\) returns a\+b[^\n]*\n/, ''))
+    const refused = String((await ready($)).result)
+    expect(refused).toContain('Not ready')
+    expect(refused).toContain('changed ## Goal')
+    expect(refused).toContain('put back `python3 -m unittest -q`')
+    expect(refused).toContain('done or blocked line')
+    expect(w.adds.some(a => a.includes(WT2))).toBe(false)
+    w.files.set(PLAN_PATH, PLAN)
+    w.files.set(GOALS, done)
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+  })
+
+  test('after planReviewHours, the review waits for the milestone being built to end', { options: { planReviewHours: 1, planReviewMerges: 0 }, timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    // The session works on milestone 1 for over an hour (one long turn).
+    await turnStart($)
+    for (let i = 0; i < 130; i++) await w.clock.advance(TICK)
+    await turnEnd($)
+    // An hour in, milestone 1 is still built: no review mid-milestone.
+    expect(reviewPrompts(w)).toHaveLength(0)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    expect(reviewPrompts(w)[0]).toContain('h since the plan was last accepted')
+    expect(w.adds.some(a => a.includes(WT2))).toBe(false)
+  })
+
+  test('a review never accepted goes on with the plan it had', { options: { planReviewMerges: 1, planReviewHours: 0 }, timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    for (let i = 0; i < 4 * 32; i++) await w.clock.advance(TICK)
+    expect(w.notifies.some(n => n.includes('the plan review was not accepted'))).toBe(true)
+    expect(w.adds.at(-1)).toBe(`git -C /repo worktree add ${WT2} -b ${BR2} origin/main`)
+    expect((await cmd($, 'status')).text).not.toContain('phase stopped')
+  })
+
+  test('off by default for a short run: two milestones within 6 h build with no review', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(0)
+    expect(w.adds.at(-1)).toContain(WT2)
+  })
+})
