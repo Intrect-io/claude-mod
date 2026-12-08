@@ -269,6 +269,8 @@ export type Goal = {
   deferCategory?: 'credentials' | 'payment' | 'human-decision' | 'access' | 'spec-ambiguous'
   // wait_until: applied at the next Stop, like deferPending.
   waitPending?: { after: string; alive?: string; within?: string; progress?: string; every?: string; reason: string }
+  // The comment pass was asked for (1.26.0): once per milestone.
+  commentPass?: 'asked'
 }
 
 // What the guards need while a goal runs in this session.
@@ -285,6 +287,8 @@ export type LoopCurrent = {
   worktree: string
   branch: string
   startedAt: number
+  // The commit the worktree started at (1.26.0): the comment pass reads the branch's own diff from it.
+  baseSha?: string
 }
 
 // The loop's own state, under `loop:<root>` in this plugin's store.

@@ -130,6 +130,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     protectedJson: '',
     nameStatus: '',
     patch: '',
+    // The comment pass (1.26.0): what `git rev-parse HEAD` prints in a new worktree (empty: nothing, so no pass) and the branch's own diff.
+    headSha: '',
+    branchPatch: '',
+    // `find` in a drill folder (the drill's comment pass).
+    findOut: '',
     // The linear-agent Worker behind curl: events served once each, every call, and whether it is down.
     agent: { events: [] as unknown[], calls: [] as Array<{ method: string; path: string; body: any }>, down: false, failPosts: false, nextIssue: 101, fingerprints: [] as string[], issueFails: 0, triaged: true, closed: [] as string[], issueReadFails: false, slack: false, decisions: {} as Record<string, { choice: string; user: string; at: number }> },
     store: new Map<string, unknown>(),
@@ -306,6 +311,9 @@ function world(on: On, store: Record<string, unknown> = {}) {
     }
     if (a.startsWith('gh run list')) return ok(w.runList)
     if (a.startsWith('gh issue list')) return ok(w.issueList)
+    if (e.argv[0] === 'find') return ok(w.findOut)
+    if (a.endsWith(' rev-parse HEAD') && w.headSha !== '') return ok(`${w.headSha}\n`)
+    if (a.includes(' diff --no-ext-diff --unified=0 ')) return ok(w.branchPatch)
     if (/ rev-parse (origin\/)?main$/.test(a)) return ok(`${w.tip}\n`)
     if (e.argv[0] === 'test' && e.argv[1] === '-d') return ok('', w.gone.has(String(e.argv[2])) ? 1 : 0)
     if (e.argv[0] === 'test' && e.argv[1] === '-e') return ok('', w.missing.has(String(e.argv[2])) ? 1 : 0)
@@ -4178,5 +4186,70 @@ describe('the event feed and slackLevel (1.24.0)', () => {
     expect(e).toHaveLength(500)
     expect(e.at(-1)!.id).toBeGreaterThan(10_000_000_000_519)
     expect(e.some(x => x.text === 'old 0')).toBe(false)
+  })
+})
+
+describe('the comment pass (1.26.0)', () => {
+  const SHA = 'a'.repeat(40)
+  const PATCH = 'diff --git a/counter.py b/counter.py\n+++ b/counter.py\n@@ -0,0 +1,3 @@\n+# increment the counter by one\n+def inc(n):\n+    return n + 1  # type: ignore\n'
+
+  test('asked once at the first passing Stop, before the judge and without counting a failed check', async ($, on) => {
+    const w = world(on)
+    w.headSha = SHA
+    w.branchPatch = PATCH
+    await planned($, w)
+    const first = await $.classic.Stop(STOP)
+    expect(first.block).toContain('Comment pass')
+    expect(first.block).toContain('counter.py: # increment the counter by one')
+    expect(first.block).toContain('suppression counter.py: type: ignore')
+    expect(w.evaluations).toBe(0)
+    expect(w.runs.some(r => r.includes(`diff --no-ext-diff --unified=0 ${SHA}..HEAD`))).toBe(true)
+    expect(w.files.get(LOG)).toContain('"event":"comment-pass"')
+    // The next Stop is judged even though the comments are still there.
+    w.verdicts.push('{"met": true, "reason": "tests pass"}')
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect(w.evaluations).toBe(1)
+    expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b .*0 failed checks/)
+  })
+
+  test('not asked while the check fails, nor when the branch adds no comment', async ($, on) => {
+    const w = world(on)
+    w.headSha = SHA
+    w.branchPatch = PATCH
+    await planned($, w)
+    w.checkExit = 1
+    expect((await $.classic.Stop(STOP)).block).toContain('exited 1')
+    w.checkExit = 0
+    w.branchPatch = 'diff --git a/counter.py b/counter.py\n+++ b/counter.py\n+def inc(n):\n+    return n + 1\n'
+    w.verdicts.push('{"met": true, "reason": "tests pass"}')
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect(w.files.get(LOG) ?? '').not.toContain('comment-pass')
+  })
+
+  test('off by the commentPass option: judged at once, and the policy announces no pass', { options: { commentPass: false } }, async ($, on) => {
+    const w = world(on)
+    w.headSha = SHA
+    w.branchPatch = PATCH
+    await planned($, w)
+    const sections = (await compose($)).sections.map((x: { text: string }) => x.text).join('\n')
+    expect(sections).toContain('Subtract before you add')
+    expect(sections).not.toContain('asks once for a pass')
+    w.verdicts.push('{"met": true, "reason": "tests pass"}')
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect(w.evaluations).toBe(1)
+  })
+
+  test('a drill with AUTO_CLAUDE_DRILL_LOOP gets the loop policy and one pass over its folder', async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_DRILL = '/ws/worktrees/g1'
+    w.env.AUTO_CLAUDE_DRILL_LOOP = '1'
+    w.findOut = './src/app.py\n'
+    w.files.set('/ws/worktrees/g1/src/app.py', "# SPDX-License-Identifier: MIT\n# print the greeting\nprint('hello')\n")
+    await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: false })
+    const sections = (await compose($)).sections.map((x: { text: string }) => x.text).join('\n')
+    expect(sections).toContain('auto-claude milestone')
+    const first = await $.classic.Stop(STOP)
+    expect(first.block).toContain('src/app.py: # print the greeting')
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
   })
 })

@@ -11,6 +11,8 @@ import { bashEffects, shellWrites } from './shell'
 import type { ShipState } from '../types'
 import { ciEvent, cycleLine, DAY_MS, dayCapHit, dueSources, eventLines, failedRuns, issueEvent, lineGhIssues, MAX_EVENT_LINES, nextRunBlock, nextTimers, openIssues, recentMerges, sourcesOf, withCycle } from './standby'
 import { hostLoadWait } from './plan'
+import { addedLines, classifyDiff, commentsAdded, suppressionsAdded } from './verify'
+import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
@@ -1241,5 +1243,73 @@ describe('progress while a line waits (1.23.0)', () => {
   test('the wait refusal and the milestone policy point a long job at progress, not a cron', () => {
     expect(guardRefusal({ tool: 'CronCreate' }, null, true)).toContain('progress command')
     expect(guardRefusal({ tool: 'CronCreate' }, null, true)).toContain('every hour')
+  })
+})
+
+describe('suppressions and added comments (1.26.0)', () => {
+  const patch = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1,2 +1,5 @@',
+    '-// old comment, removed',
+    '+// loop over the items',
+    '+// @ts-expect-error vendor types lie',
+    '+const url = "http://x" // trailing is left out',
+    '+ * part of a block comment',
+    'diff --git a/tools/run.sh b/tools/run.sh',
+    '+++ b/tools/run.sh',
+    '+#!/usr/bin/env bash',
+    '+# shellcheck disable=SC2086',
+    '+echo $X',
+    'diff --git a/tests/test_a.py b/tests/test_a.py',
+    '+++ b/tests/test_a.py',
+    '+# a test comment',
+    '+x = f()  # type: ignore',
+    'diff --git a/lib.rs b/lib.rs',
+    '+++ b/lib.rs',
+    '+#[allow(dead_code)]',
+    '+/// Public contract',
+  ].join('\n')
+
+  test('suppressions are found in every file the diff adds to, removed lines ignored', () => {
+    expect(suppressionsAdded(patch)).toEqual(['src/a.ts: @ts-expect-error', 'tools/run.sh: shellcheck disable', 'tests/test_a.py: type: ignore', 'lib.rs: #[allow]'])
+    expect(suppressionsAdded('diff --git a/a.py b/a.py\n+++ b/a.py\n-x = 1  # noqa\n')).toEqual([])
+  })
+
+  test('comments: full lines in source files, not tests, shebangs, suppressions or trailing ones', () => {
+    expect(commentsAdded(patch).map(c => `${c.path}|${c.text.trim()}`)).toEqual(['src/a.ts|// loop over the items', 'src/a.ts|* part of a block comment', 'lib.rs|/// Public contract'])
+    expect(commentsAdded('diff --git a/README.md b/README.md\n+++ b/README.md\n+# Title\n')).toEqual([])
+    expect(addedLines(patch)).toHaveLength(11)
+  })
+
+  test('test infrastructure the check names is left to the diff judge', () => {
+    const ci = 'diff --git a/scripts/ci.sh b/scripts/ci.sh\n+++ b/scripts/ci.sh\n+# run all\n'
+    expect(commentsAdded(ci, 'bash scripts/ci.sh')).toEqual([])
+    expect(commentsAdded(ci)).toHaveLength(1)
+  })
+
+  test('classifyDiff lists suppressions and the judge reads them', () => {
+    const c = classifyDiff('M\tsrc/a.ts\n', patch)
+    expect(c.suppressionsAdded).toContain('src/a.ts: @ts-expect-error')
+    const prompt = diffJudgePrompt({ goal: 'g', check: 'tsc', classified: c, diff: patch })
+    expect(prompt).toContain('lint, type or coverage suppressions added: src/a.ts: @ts-expect-error')
+    expect(diffJudgePrompt({ goal: 'g', classified: { testInfra: [], testsModified: [], testsAdded: [], assertsRemoved: 0 }, diff: '' })).toContain('suppressions added: none')
+  })
+
+  test('the pass text names the keep list, the lines found and the check, capped', () => {
+    const many = Array.from({ length: 40 }, (_, i) => `+# note ${i}`).join('\n')
+    const text = commentPassText(commentFindings(`diff --git a/m.py b/m.py\n+++ b/m.py\n${many}\n`), 'pytest -q')
+    expect(text).toContain('license header')
+    expect(text).toContain("repository's own instructions require")
+    expect(text).toContain('m.py: # note 0')
+    expect(text).not.toContain('m.py: # note 35')
+    expect(text).toContain('and 10 more')
+    expect(text).toContain('`pytest -q`')
+    expect(text).toContain('Do not edit test files')
+  })
+
+  test('the loop policy carries the principles', () => {
+    const p = loopPolicy()
+    for (const s of ['Prove it works', 'Fix the root cause', 'Subtract before you add', 'Write no comment']) expect(p).toContain(s)
   })
 })
