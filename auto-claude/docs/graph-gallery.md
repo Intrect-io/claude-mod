@@ -534,15 +534,17 @@ named in brackets:
    Its condition is clipped before the words that name it, or two nodes draw the same text.
 3. **Focus** [focus, next]. The node being built, or the next one, is not on the first screen
    (about 20 lines), pushed down by finished work or by boxes for lines that only wait.
-4. **Progress** [header, urgent]. How far the run is (N/M) is not on the first line, or a count
-   that needs a person (waits for a person, held, blocked) is cut from it.
+4. **Progress** [header, urgent, tally, glance]. How far the run is (N/M) is not on the first
+   line, a count that needs a person (waits for a person, held, blocked) is cut from it, an
+   overflow is a bare number, or the minimized glance does not say what its node is doing.
 5. **States.** Two states look the same without colour. The glyph and the label must tell
    building, in CI, held, waiting, blocked, adopted and done apart.
 6. **The end** [final]. The run's Final check is not drawn, or its state is not shown.
-7. **Detail** [note]. What a line waits on, its note's deferral category, PR or cost is lost, or
-   it repeats what the head says.
-8. **Noise.** Lines that carry nothing a reader needs, such as connectors, empty rows or
-   repeated labels, take room the nodes need.
+7. **Detail** [note, waits, why, stamps, own]. What a line waits on, its note's deferral category
+   or reason, PR or cost is lost, a raw timestamp takes the room, an elided title says nothing of
+   its own, or it repeats what the head says.
+8. **Noise** [frame]. Lines that carry nothing a reader needs, such as bare frame, connectors,
+   empty rows or repeated labels, take room the nodes need.
 
 When every invariant passes and none of these can be pointed at a specific block, the graph view
 is done. A planner that reaches that point says so and plans no further run.

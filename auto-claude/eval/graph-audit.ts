@@ -1,7 +1,7 @@
 // Created: 2026-12-09
 // Purpose: The instrument for the graph view (`/auto-claude graph` and its pane). It draws real
 //   and synthetic queues with buildGraph and graphText from hooks/graph.ts at several widths and
-//   checks nine invariants. Nobody watches the pane during an unattended run, so each
+//   checks sixteen invariants. Nobody watches the pane during an unattended run, so each
 //   improvement to the drawing is held to a command that can fail:
 //     width   no drawn line is wider than the width it was drawn for (Bun.stringWidth cells)
 //     title   for every line not marked [x], by its position in the queue, the first 24
@@ -11,7 +11,9 @@
 //             the middle of a word fails: wrap at spaces and clip a word longer than the line.
 //     focus   in the 20-line case (lines 1-14 done, 15 building) drawn at 60 columns, node 15 is
 //             the only building node and its head is drawn once, among the first 20 lines
-//     header  the first drawn line carries N/M: N the lines marked [x], M every line of the queue
+//     header  the first drawn line carries N/M: N the lines marked [x], M every line of the queue,
+//             where a CI fix line (plan.ts fixLine: `Make PR #N ("...") pass again: ...` or
+//             `Make branch B (...`) is part of its parent milestone and counts in neither
 //     final   the last node head drawn (a glyph, then a name) is exactly "Final check"
 //     distinct  two lines not marked [x] whose conditions differ never draw the same node text
 //             once their `N.` heads are stripped
@@ -25,6 +27,22 @@
 //             `(spec-ambiguous)`, shows that category at 30, 40, 60 and 100 columns; a waiting
 //             node of real-20261129-phase1b at 72 columns shows the last word of its wait command,
 //             or how long it has waited
+//     tally   at 30, 40, 60 and 100 columns the first line holds no bare `+N`: a count that does
+//             not fit is a number followed by a word, as in `5 more`
+//     glance  glanceLines at 30 and 60 columns is at most 3 lines and names the focus node's state
+//             (`waits for a person`, `held`, `blocked`, `building`), and for a blocked or held node
+//             whose note names a deferral category, that category
+//     waits   at 40, 60 and 100 columns every waiting node, boxed or a row, shows the last word of
+//             its wait command or how long it has waited
+//     frame   at 40 columns every box has at most one line that carries none of its node's text:
+//             its border rules (top and bottom, a state tag on the rule included) and any line of
+//             frame alone count, so a box keeps one border and spends no line on bare frame
+//     why     at 40 columns a blocked or held node whose note reads `(category): reason` shows the
+//             first three words of the reason, in order
+//     stamps  at 30, 40, 60 and 100 columns no drawn line carries a raw ISO timestamp
+//             (`YYYY-MM-DDTHH:MM`)
+//     own     at 30, 40, 60 and 100 columns a node whose title opens with `…` (a prefix shared with
+//             the node above, elided) shows at least three words of its own that are not a timestamp
 //   Every queue, the focus case included, is drawn under width, title, header, final, distinct,
 //   urgent and note at 30, 60 and 100 (urgent and note at 40 too).
 //   The definitions and thresholds above are fixed. A later renderer may change the layout, so
@@ -40,7 +58,7 @@
 //   bun auto-claude/eval/graph-audit.ts --gallery --check   exit 1 when the gallery is not current
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildGraph, graphText } from '../hooks/graph'
+import { buildGraph, focusNode, glanceLines, graphText } from '../hooks/graph'
 import type { GraphNode } from '../hooks/graph'
 import { parseQueue } from '../hooks/queue'
 import type { QueueItem } from '../hooks/queue'
@@ -61,7 +79,15 @@ const OPEN_WIDTH = 72
 const OPEN_LINES = 15
 const URGENT_WIDTHS = [40, 60, 100]
 const NOTE_WIDTHS = [30, 40, 60, 100]
-const NAMES = ['width', 'title', 'focus', 'header', 'final', 'distinct', 'urgent', 'next', 'note'] as const
+const TALLY_WIDTHS = [30, 40, 60, 100]
+const GLANCE_WIDTHS = [30, 60]
+const GLANCE_LINES = 3
+const WAITS_WIDTHS = [40, 60, 100]
+const FRAME_WIDTH = 40
+const WHY_WIDTH = 40
+const WHY_WORDS = 3
+const OWN_WORDS = 3
+const NAMES = ['width', 'title', 'focus', 'header', 'final', 'distinct', 'urgent', 'next', 'note', 'tally', 'glance', 'waits', 'frame', 'why', 'stamps', 'own'] as const
 type Name = (typeof NAMES)[number]
 
 // What the run tells the renderer beside the queue: the milestone being built, the ship items,
@@ -201,8 +227,11 @@ const collapse = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 type Result = { pass: boolean; failures: string[] }
 
-// What the header must count: the lines done ([x]) out of every line of the queue.
-const doneOf = (s: Scenario) => s.items.filter(i => i.mark === 'x').length
+// A CI fix line, as plan.ts fixLine writes it: part of its parent milestone, not one of its own.
+const FIX_LINE = /^Make (?:PR #\d+|branch \S+) \(/
+const milestonesOf = (s: Scenario) => s.items.filter(i => !FIX_LINE.test(i.condition))
+// What the header must count: the milestone lines done ([x]) out of every milestone line.
+const doneOf = (s: Scenario) => milestonesOf(s).filter(i => i.mark === 'x').length
 
 // The counts urgent looks for, by node state.
 const URGENT: Record<string, string> = { 'awaiting-human': 'waits for a person', held: 'held', blocked: 'blocked' }
@@ -210,6 +239,30 @@ const URGENT: Record<string, string> = { 'awaiting-human': 'waits for a person',
 const CATEGORY = /\((credentials|payment|human-decision|access|spec-ambiguous)\)/
 // How long a wait has run, as in `waiting 3h` or `waited 2d 4h`.
 const WAITED = /\bwait(?:s|ed|ing)?\b\D{0,12}\b\d+\s?(?:s|m|h|d)\b/
+// The state words a glance names for its focus node.
+const STATE_WORDS: Record<string, string> = { 'awaiting-human': 'waits for a person', held: 'held', blocked: 'blocked', building: 'building' }
+// A raw ISO timestamp, and any timestamp a reader would not count as a word of a title.
+const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/
+const STAMP_WORD = /^(?:\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?|\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2})?Z?|[\d:.TZ-]+…?)$/
+// A drawn line that is only frame: box characters and spaces.
+const isFrameOnly = (line: string) => line.replace(/[┌┐└┘╭╮╰╯│├┤─\s]/g, '') === ''
+// The words of a node's own text (its title before any expansion from the node above).
+function ownText(text: string, id: number): string | undefined {
+  const lines = nodeLines(text, id)
+  if (lines === undefined) return undefined
+  const [head, ...rest] = lines
+  return collapse([head!.replace(headOf(id), ''), ...rest].join(' '))
+}
+// The waiting nodes of a drawing, with what each shows: the last word of its wait, or a time.
+function waitFailures(s: Scenario, w: number): string[] {
+  const { nodes, text } = draw(s, w)
+  return nodes.flatMap(n => {
+    if (n.state !== 'waiting') return []
+    const last = collapse(n.waitsOn ?? '').split(' ').at(-1) ?? ''
+    const got = nodeText(text, n.id) ?? ''
+    return (last !== '' && got.includes(last)) || WAITED.test(got) ? [] : [`${s.name} @${w}: node ${n.id} shows neither "${last}" nor how long it has waited`]
+  })
+}
 
 const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> = {
   width: all =>
@@ -250,7 +303,7 @@ const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> =
     all.flatMap(s =>
       AUDIT_WIDTHS.flatMap(w => {
         const first = draw(s, w).text.split('\n')[0] ?? ''
-        const want = `${doneOf(s)}/${s.items.length}`
+        const want = `${doneOf(s)}/${milestonesOf(s).length}`
         return new RegExp(`(^|[^\\d])${want}([^\\d]|$)`).test(first) ? [] : [`${s.name} @${w}: first line is "${first.slice(0, 48)}", want ${want} in it`]
       }),
     ),
@@ -332,16 +385,89 @@ const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> =
     )
     const phase1b = all.find(s => s.name === 'real-20261129-phase1b')
     if (phase1b === undefined) return [...out, 'real-20261129-phase1b: the queue is missing']
-    const { nodes, text } = draw(phase1b, OPEN_WIDTH)
-    const waiting = nodes.filter(n => n.state === 'waiting')
-    if (waiting.length === 0) out.push(`${phase1b.name}: no node is waiting`)
-    for (const n of waiting) {
-      const last = collapse(n.waitsOn ?? '').split(' ').at(-1) ?? ''
-      const got = nodeText(text, n.id) ?? ''
-      if (!(last !== '' && got.includes(last)) && !WAITED.test(got)) out.push(`${phase1b.name} @${OPEN_WIDTH}: node ${n.id} shows neither "${last}" nor how long it has waited`)
-    }
-    return out
+    if (!draw(phase1b, OPEN_WIDTH).nodes.some(n => n.state === 'waiting')) out.push(`${phase1b.name}: no node is waiting`)
+    return [...out, ...waitFailures(phase1b, OPEN_WIDTH)]
   },
+  // A count that does not fit says what it counts.
+  tally: all =>
+    all.flatMap(s =>
+      TALLY_WIDTHS.flatMap(w => {
+        const first = draw(s, w).text.split('\n')[0] ?? ''
+        return /(^|\s)\+\d+(\s|$)/.test(first) ? [`${s.name} @${w}: first line "${first}" holds a bare +N`] : []
+      }),
+    ),
+  // The minimized pane names what it shows and why it stopped.
+  glance: all =>
+    all.flatMap(s =>
+      GLANCE_WIDTHS.flatMap(w => {
+        const { nodes } = draw(s, w)
+        const lines = glanceLines(nodes, w)
+        const out = lines.length > GLANCE_LINES ? [`${s.name} @${w}: the glance is ${lines.length} lines`] : []
+        const n = focusNode(nodes)
+        if (n === undefined) return out
+        const got = collapse(lines.join(' '))
+        const word = STATE_WORDS[n.state]
+        if (word !== undefined && !got.includes(word)) out.push(`${s.name} @${w}: the glance "${got.slice(0, 60)}" does not name "${word}" for node ${n.id}`)
+        const category = n.state === 'held' || n.state === 'blocked' ? CATEGORY.exec(n.note ?? '')?.[1] : undefined
+        if (category !== undefined && !got.includes(category)) out.push(`${s.name} @${w}: the glance "${got.slice(0, 60)}" does not show "${category}"`)
+        return out
+      }),
+    ),
+  // Every waiting node says what it waits on, or for how long.
+  waits: all => all.flatMap(s => WAITS_WIDTHS.flatMap(w => waitFailures(s, w))),
+  // A box spends at most one line on frame alone.
+  frame: all =>
+    all.flatMap(s => {
+      const lines = draw(s, FRAME_WIDTH).text.split('\n')
+      const out: string[] = []
+      let top = -1
+      lines.forEach((line, i) => {
+        if (isTop(line)) top = i
+        if (top >= 0 && isBottom(line)) {
+          const empty = lines.slice(top, i + 1).filter(line => isTop(line) || isBottom(line) || isFrameOnly(line)).length
+          if (empty > 1) out.push(`${s.name} @${FRAME_WIDTH}: the box on lines ${top + 1}-${i + 1} has ${empty} lines without node text`)
+          top = -1
+        }
+      })
+      return out
+    }),
+  // A stop shows its reason, not only its category.
+  why: all =>
+    all.flatMap(s => {
+      const { nodes, text } = draw(s, WHY_WIDTH)
+      return nodes.flatMap(n => {
+        if (n.state !== 'held' && n.state !== 'blocked') return []
+        const m = new RegExp(`${CATEGORY.source}:\\s*(.*)$`, 's').exec(n.note ?? '')
+        if (m === null) return []
+        const words = collapse(m[2]!).split(' ').filter(Boolean).slice(0, WHY_WORDS).join(' ')
+        if (words === '') return []
+        const got = nodeText(text, n.id) ?? ''
+        return got.includes(words) ? [] : [`${s.name} @${WHY_WIDTH}: node ${n.id} does not show "${words}"`]
+      })
+    }),
+  // Timestamps are drawn short.
+  stamps: all =>
+    all.flatMap(s =>
+      TALLY_WIDTHS.flatMap(w =>
+        draw(s, w)
+          .text.split('\n')
+          .flatMap((line, i) => (ISO.test(line) ? [`${s.name} @${w}: line ${i + 1} "${collapse(unframe(line)).slice(0, 50)}" carries a raw ISO timestamp`] : [])),
+      ),
+    ),
+  // An elided title keeps words of its own.
+  own: all =>
+    all.flatMap(s =>
+      TALLY_WIDTHS.flatMap(w => {
+        const { nodes, text } = draw(s, w)
+        return nodes.flatMap(n => {
+          if (n.final !== undefined) return []
+          const own = ownText(text, n.id)
+          if (own === undefined || !own.startsWith('… ')) return []
+          const words = own.slice(2).split(' ').filter(word => /\p{L}/u.test(word) && !STAMP_WORD.test(word))
+          return words.length >= OWN_WORDS ? [] : [`${s.name} @${w}: node ${n.id} reads "${own.slice(0, 50)}", fewer than ${OWN_WORDS} words of its own`]
+        })
+      }),
+    ),
 }
 
 function audit(): Record<Name, Result> {
@@ -397,15 +523,17 @@ named in brackets:
    Its condition is clipped before the words that name it, or two nodes draw the same text.
 3. **Focus** [focus, next]. The node being built, or the next one, is not on the first screen
    (about 20 lines), pushed down by finished work or by boxes for lines that only wait.
-4. **Progress** [header, urgent]. How far the run is (N/M) is not on the first line, or a count
-   that needs a person (waits for a person, held, blocked) is cut from it.
+4. **Progress** [header, urgent, tally, glance]. How far the run is (N/M) is not on the first
+   line, a count that needs a person (waits for a person, held, blocked) is cut from it, an
+   overflow is a bare number, or the minimized glance does not say what its node is doing.
 5. **States.** Two states look the same without colour. The glyph and the label must tell
    building, in CI, held, waiting, blocked, adopted and done apart.
 6. **The end** [final]. The run's Final check is not drawn, or its state is not shown.
-7. **Detail** [note]. What a line waits on, its note's deferral category, PR or cost is lost, or
-   it repeats what the head says.
-8. **Noise.** Lines that carry nothing a reader needs, such as connectors, empty rows or
-   repeated labels, take room the nodes need.
+7. **Detail** [note, waits, why, stamps, own]. What a line waits on, its note's deferral category
+   or reason, PR or cost is lost, a raw timestamp takes the room, an elided title says nothing of
+   its own, or it repeats what the head says.
+8. **Noise** [frame]. Lines that carry nothing a reader needs, such as bare frame, connectors,
+   empty rows or repeated labels, take room the nodes need.
 
 When every invariant passes and none of these can be pointed at a specific block, the graph view
 is done. A planner that reaches that point says so and plans no further run.

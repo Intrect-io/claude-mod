@@ -226,17 +226,24 @@ A pane left from 1.30.0 or earlier says there is no run until the next status up
 
 ### Checking the drawing
 
-`bun auto-claude/eval/graph-audit.ts` checks nine properties of the text on recorded queues and writes `eval/graph-audit.json`:
+`bun auto-claude/eval/graph-audit.ts` checks sixteen properties of the text on recorded queues and writes `eval/graph-audit.json`:
 
 - `width`: no line is wider than the width it was drawn for.
 - `title`: every open milestone's title can be read from its node.
 - `focus`: the milestone being built is drawn once and early in a long run.
-- `header`: the first line counts the merged milestones out of all of them.
+- `header`: the first line counts the merged milestones out of all of them; a CI fix line (`Make PR #N (...) pass again`) is part of its milestone and counts in neither number.
 - `final`: the Final check is the last node.
 - `distinct`: two open milestones whose conditions differ never draw the same node.
 - `urgent`: the first line names how many milestones wait for a person, are held or are blocked (every count from 40 columns, at least one at 30).
 - `next`: the next milestone is within the first 20 lines of the synthetic queue at 40 columns, and a five-line queue with nothing started fits in 15 lines at 72.
 - `note`: a held or blocked milestone shows its deferral category (`spec-ambiguous`), and a waiting one shows the end of its wait command or how long it has waited.
+- `tally`: a count that does not fit on the first line is a number with a word (`5 more`), never a bare `+5`.
+- `glance`: the widget glance (at 30 and 60 columns) is at most three lines and names its milestone's state, and for a held or blocked one its deferral category.
+- `waits`: every waiting milestone, boxed or a row, shows the end of its wait command or how long it has waited (40 columns and wider).
+- `frame`: at 40 columns a box spends at most one line on its border, a state tag on the rule included, and none on bare frame.
+- `why`: a held or blocked milestone shows the first three words of its deferral reason at 40 columns, not only the category.
+- `stamps`: no line carries a raw ISO timestamp.
+- `own`: a title drawn with `…` for the prefix it shares with the node above still shows three words of its own that are not a timestamp.
 
 The report keeps a `baseline`, what failed on the renderer each invariant was first run against. `--require width,title,focus,header,final` exits 1 when a named invariant fails, and 2 on an unknown name. `--gallery` writes [`docs/graph-gallery.md`](docs/graph-gallery.md), the same queues drawn at 40, 72 and 110 columns with what to look for, and `--gallery --check` fails when it is out of date.
 
