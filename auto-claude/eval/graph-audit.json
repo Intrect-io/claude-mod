@@ -47,12 +47,13 @@
     },
     "tally": {
       "pass": false,
-      "count": 7,
+      "count": 8,
       "failures": [
         "real-20261129-phase1 @30: first line \"1/7 merged · 2 blocked · +4\" holds a bare +N",
         "real-20261129-phase1 (replayed: line 1 building) @30: first line \"0/7 merged · 1 building · +4\" holds a bare +N",
         "real-20261129-phase1b @30: first line \"3/5 merged · 1 blocked · +1\" holds a bare +N",
         "real-20261129-phase1b (replayed: line 1 building) @30: first line \"0/5 merged · 1 building · +3\" holds a bare +N",
+        "synthetic-fix @30: first line \"3/5 merged · 1 fixing CI · +1\" holds a bare +N",
         "synthetic @30: first line \"1/9 merged · 1 held · +5\" holds a bare +N",
         "synthetic @40: first line \"1/9 merged · 1 held · 1 blocked · +4\" holds a bare +N",
         "synthetic @60: first line \"1/9 merged · 1 held · 1 blocked · 2 in CI · 1 building · +1\" holds a bare +N"
@@ -90,7 +91,7 @@
     },
     "frame": {
       "pass": false,
-      "count": 27,
+      "count": 30,
       "failures": [
         "real-20261120-run-a (replayed: line 1 building) @40: the box on lines 3-6 has 2 lines without node text",
         "real-20261120-run-a (replayed: line 1 building) @40: the box on lines 7-10 has 2 lines without node text",

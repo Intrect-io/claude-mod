@@ -67,10 +67,22 @@ export function buildGraph(
   building: string | undefined,
   isReady: (item: QueueItem) => boolean = i => i.after === undefined,
   costs: Readonly<Record<string, NodeCost>> = {},
-  run: { final?: FinalState } = {},
+  run: { final?: FinalState; fixes?: Readonly<Record<string, string>> } = {},
 ): GraphNode[] {
   const nodes: GraphNode[] = []
+  const fixCosts = new Map<ShipItem, NodeCost[]>()
   for (const [i, item] of items.entries()) {
+    const fixRef = run.fixes?.[item.condition]
+    const parent = fixRef === undefined ? undefined : ships.find(s => s.headRef === fixRef)
+    if (parent !== undefined && item.mark !== '!') {
+      const open = item.condition === building ? 'building' : !isReady(item) ? 'waiting' : 'pending'
+      const state: NodeState = item.mark === 'x' ? SHIP_STATES[parent.state] : open
+      nodes.push({ id: i + 1, title: item.condition, state, ...(parent.pr !== undefined ? { pr: parent.pr } : {}), ...(item.check !== undefined ? { check: item.check } : {}) })
+      const cost = costs[item.condition]
+      const seen = fixCosts.get(parent) ?? []
+      if (cost !== undefined && !items.slice(0, i).some(o => o.condition === item.condition)) fixCosts.set(parent, [...seen, cost])
+      continue
+    }
     if (item.pr !== undefined && item.mark !== '!') {
       const ship = ships.find(s => s.pr === item.pr)
       const state: NodeState = ship !== undefined ? SHIP_STATES[ship.state] : item.mark === 'x' ? 'merged' : 'pending'
@@ -96,6 +108,10 @@ export function buildGraph(
       ...(ship !== undefined ? shipFacts(ship, state) : {}),
       ...(costs[item.condition] !== undefined ? { cost: costs[item.condition] } : {}),
     })
+  }
+  for (const [parent, extra] of fixCosts) {
+    const node = nodes.find(n => !isFixTitle(n.title) && ((parent.pr !== undefined && n.pr === parent.pr) || n.title === parent.goal))
+    if (node !== undefined) node.cost = addCosts([node.cost, ...extra])
   }
   const lined = new Set(items.flatMap(i => (i.pr !== undefined ? [i.pr] : [])))
   for (const ship of ships) {
@@ -129,6 +145,23 @@ function noteText(n: GraphNode): string | undefined {
   if (n.state === 'fixing' && n.red !== undefined && n.red > 0) return `red ${n.red}${n.note !== undefined ? ` · ${n.note}` : ''}`
   return n.note
 }
+
+const FIX_TITLE = /^Make (?:PR #\d+|branch \S+) \(/
+const isFixTitle = (title: string) => FIX_TITLE.test(title)
+const OPEN: readonly NodeState[] = ['pending', 'waiting', 'building']
+
+function addCosts(list: readonly (NodeCost | undefined)[]): NodeCost {
+  const out: NodeCost = {}
+  for (const c of list) {
+    if (c === undefined) continue
+    if (c.ms !== undefined) out.ms = (out.ms ?? 0) + c.ms
+    if (c.tokens !== undefined) out.tokens = (out.tokens ?? 0) + c.tokens
+    if (out.model === undefined && c.model !== undefined) out.model = c.model
+  }
+  return out
+}
+
+const causeOf = (title: string) => title.replace(/\s+/g, ' ').replace(/^.*?\) pass again:\s*/, '')
 
 function costParts(c: NodeCost | undefined): string[] {
   if (c === undefined) return []
@@ -249,10 +282,11 @@ const FOLD_KEEP = 3
 const TALLY: readonly NodeState[] = ['awaiting-human', 'held', 'blocked', 'fixing', 'ci', 'push', 'building', 'waiting']
 
 function headerText(steps: readonly GraphNode[], width: number): string {
-  const lines = steps.filter(n => n.person !== true)
+  const lines = steps.filter(n => n.person !== true && !isFixTitle(n.title))
   const done = lines.filter(n => n.state === 'merged').length
+  const counted = steps.filter(n => !isFixTitle(n.title) || OPEN.includes(n.state))
   const tally = TALLY.flatMap(state => {
-    const count = steps.filter(n => n.state === state).length
+    const count = counted.filter(n => n.state === state).length
     return count > 0 ? [{ text: `${count} ${LABEL[state]}`, count }] : []
   })
   const ms = steps.reduce((sum, n) => sum + (n.cost?.ms ?? 0), 0)
@@ -270,7 +304,7 @@ function headerText(steps: readonly GraphNode[], width: number): string {
   return clip(first, width)
 }
 
-function boxOf(n: GraphNode, title: string, width: number, isNext: boolean): string[] {
+function boxOf(n: GraphNode, title: string, width: number, isNext: boolean, extra: readonly string[] = []): string[] {
   const inner = width - 4
   const row = (text: string) => `│ ${pad(clip(text, inner), inner)} │`
   const tag = clip([LABEL[n.state], ...(n.pr !== undefined ? [`PR #${n.pr}`] : []), ...(n.adopted === true ? ['adopted'] : []), ...(isNext ? ['next'] : [])].join(' · '), width - 6)
@@ -278,6 +312,7 @@ function boxOf(n: GraphNode, title: string, width: number, isNext: boolean): str
   return [
     `┌─ ${tag} ${'─'.repeat(width - 5 - cells(tag))}┐`,
     ...wrapTitle(`${MARK[n.state]} ${n.id}. `, title, inner).map(row),
+    ...extra.map(row),
     ...(spent !== '' ? [row(`  ${spent}`)] : []),
     ...(n.waitsOn !== undefined ? waitLines(n.waitsOn, inner).map(row) : []),
     ...(noteText(n) !== undefined ? wrapTitle('  ', shortStamps(noteText(n)!), inner).map(row) : []),
@@ -331,16 +366,29 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
   const w = Math.max(Math.floor(width), MIN_WIDTH)
   const next = (steps.find(n => n.state === 'pending') ?? steps.find(n => n.state === 'waiting'))?.id
   const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ''] }]
-  const lead = steps.findIndex(n => n.state !== 'merged')
-  const leading = lead < 0 ? steps.length : lead
+  const parentOf = (n: GraphNode) => (isFixTitle(n.title) && n.pr !== undefined ? steps.find(p => p.pr === n.pr && !isFixTitle(p.title)) : undefined)
+  const main = steps.filter(n => parentOf(n) === undefined)
+  const lead = main.findIndex(n => n.state !== 'merged')
+  const leading = lead < 0 ? main.length : lead
   const folded = leading > FOLD_OVER ? leading - FOLD_KEEP : 0
-  if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${steps[0]!.id}-${steps[folded - 1]!.id} · ${folded} merged`, w)] })
+  if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${main[0]!.id}-${main[folded - 1]!.id} · ${folded} merged`, w)] })
   let above: GraphNode | undefined
-  for (const n of steps.slice(folded)) {
+  const drawNode = (n: GraphNode, extra: string[] = []) => {
     const title = sharedTail(above?.state === 'merged' ? undefined : above?.title, n.title)
-    const lines = n.state === 'merged' ? [mergedRow(n, w)] : ROWS.includes(n.state) && n.id !== next ? rowOf(n, title, w) : boxOf(n, title, w, n.id === next)
-    out.push({ key: nodeKey(n.id), state: n.state, lines })
+    const lines = n.state === 'merged' ? [mergedRow(n, w)] : ROWS.includes(n.state) && n.id !== next ? rowOf(n, title, w) : boxOf(n, title, w, n.id === next, extra)
+    out.push({ key: nodeKey(n.id), state: n.state, lines: ROWS.includes(n.state) && n.id !== next ? [...lines, ...extra.map(e => clip(e, w))] : lines })
     above = n
+  }
+  for (const n of main.slice(folded)) {
+    drawNode(n)
+    const fixes = steps.filter(f => parentOf(f) === n)
+    const met = new Map<string, GraphNode[]>()
+    for (const f of fixes) if (!OPEN.includes(f.state)) met.set(f.title, [...(met.get(f.title) ?? []), f])
+    for (const [title, same] of met) {
+      const count = same.length > 1 ? ` ×${same.length}` : ''
+      out.push({ key: `fix:${same[0]!.id}`, state: same[0]!.state, lines: [clip(`  ↳ fix of ${n.id}${count}: ${causeOf(title)}`, w)] })
+    }
+    for (const f of fixes) if (OPEN.includes(f.state)) drawNode(f, [`  fix of ${n.id} · ${causeOf(f.title)}`])
   }
   const final = nodes.find(n => n.final !== undefined)
   if (final?.final !== undefined) out.push({ key: nodeKey(final.id), state: final.state, lines: [clip(`${MARK[final.state]} ${final.title} · ${FINAL_LABEL[final.final]}`, w)] })

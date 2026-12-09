@@ -341,6 +341,87 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ○ Final check · pending
 ```
 
+## synthetic-fix
+
+### 40 columns
+
+```text
+3/5 merged · 1 fixing CI · 1 building
+
+● 1. auto-claude/eval/graph-audit.ts ex…
+● 2. auto-claude 1.30.0: graphText draw…
+● 3. auto-claude 1.31.0: the gra… · #101
+  ↳ fix of 3 ×2: CI failed (gh pr check…
+┌─ fixing CI · PR #102 ────────────────┐
+│ ◑ 4. auto-claude 1.32.0: in the      │
+│   graph pane each node is a Button … │
+│   red 1 · CI failed: pane.test.tsx   │
+│   refuses a Box inside a Button on … │
+└──────────────────────────────────────┘
+┌─ building · PR #102 ─────────────────┐
+│ ◐ 7. Make PR #102 ("auto-claude      │
+│   1.32.0: in the graph pane each …   │
+│   fix of 4 · CI failed (gh pr check… │
+└──────────────────────────────────────┘
+┌─ pending · next ─────────────────────┐
+│ ○ 8. auto-claude 1.33.0: graphText's │
+│   first line orders its counts by …  │
+└──────────────────────────────────────┘
+○ Final check · pending
+```
+
+### 72 columns
+
+```text
+3/5 merged · 1 fixing CI · 1 building
+
+● 1. auto-claude/eval/graph-audit.ts exists and reads every queue in au…
+● 2. auto-claude 1.30.0: graphText draws at the width it is given with …
+● 3. auto-claude 1.31.0: the graph pane draws from the node mode… · #101
+  ↳ fix of 3 ×2: CI failed (gh pr checks --required)
+┌─ fixing CI · PR #102 ────────────────────────────────────────────────┐
+│ ◑ 4. auto-claude 1.32.0: in the graph pane each node is a Button     │
+│   keyed node:<id> whose press toggles its detail                     │
+│   red 1 · CI failed: pane.test.tsx refuses a Box inside a Button on  │
+│   2.1.311                                                            │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ building · PR #102 ─────────────────────────────────────────────────┐
+│ ◐ 7. Make PR #102 ("auto-claude 1.32.0: in the graph pane each node  │
+│   is a Button ") pass again: CI failed (gh pr checks --required)     │
+│   fix of 4 · CI failed (gh pr checks --required)                     │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ pending · next ─────────────────────────────────────────────────────┐
+│ ○ 8. auto-claude 1.33.0: graphText's first line orders its counts by │
+│   urgency                                                            │
+└──────────────────────────────────────────────────────────────────────┘
+○ Final check · pending
+```
+
+### 110 columns
+
+```text
+3/5 merged · 1 fixing CI · 1 building
+
+● 1. auto-claude/eval/graph-audit.ts exists and reads every queue in auto-claude/eval/graph-queues/
+● 2. auto-claude 1.30.0: graphText draws at the width it is given with no 30-column floor
+● 3. auto-claude 1.31.0: the graph pane draws from the node model, not from drawn text · #101
+  ↳ fix of 3 ×2: CI failed (gh pr checks --required)
+┌─ fixing CI · PR #102 ──────────────────────────────────────────────────────────────────────────────────────┐
+│ ◑ 4. auto-claude 1.32.0: in the graph pane each node is a Button keyed node:<id> whose press toggles its   │
+│   detail                                                                                                   │
+│   red 1 · CI failed: pane.test.tsx refuses a Box inside a Button on 2.1.311                                │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌─ building · PR #102 ───────────────────────────────────────────────────────────────────────────────────────┐
+│ ◐ 7. Make PR #102 ("auto-claude 1.32.0: in the graph pane each node is a Button ") pass again: CI failed   │
+│   (gh pr checks --required)                                                                                │
+│   fix of 4 · CI failed (gh pr checks --required)                                                           │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ ○ 8. auto-claude 1.33.0: graphText's first line orders its counts by urgency                               │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+○ Final check · pending
+```
+
 ## synthetic
 
 ### 40 columns

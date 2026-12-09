@@ -1529,6 +1529,57 @@ describe('the graph from the run record (1.35.0)', () => {
   })
 })
 
+describe('CI fix goals in their milestone (1.36.0)', () => {
+  const goal = 'harness 0.8.0: report_problem'
+  const fix = (cause: string, mark = ' ') => fixLine(goal, 107, cause, 't', 'goal/68').replace('- [ ]', `- [${mark}]`)
+  const cond = (line: string) => parseQueue(line)[0]!.condition
+  const parent = (state: string) => ({ goal, headRef: 'goal/68', branch: 'goal/68', state, pr: 107, red: 1, since: 0 }) as never
+
+  test('a met fix line carries its parent PR and state, is not merged while the parent is not, and is not counted in N/M (1.36.0)', () => {
+    const met = fix('CI failed (gh pr checks --required)', 'x')
+    const q = `- [x] ${goal} :: check: t\n${met}\n${met}\n- [ ] next one :: check: t`
+    const nodes = buildGraph(parseQueue(q), [parent('ci')], undefined, undefined, {}, { fixes: { [cond(met)]: 'goal/68' } })
+    expect(nodes.slice(1, 3).map(n => [n.state, n.pr])).toEqual([['ci', 107], ['ci', 107]])
+    expect(graphText(nodes, 100).split('\n')[0]).toBe('0/2 merged · 1 in CI')
+    // Merged with its parent.
+    const done = buildGraph(parseQueue(q), [parent('merged')], undefined, undefined, {}, { fixes: { [cond(met)]: 'goal/68' } })
+    expect(done.slice(1, 3).every(n => n.state === 'merged')).toBe(true)
+    expect(graphText(done, 100).split('\n')[0]).toBe('1/2 merged')
+  })
+
+  test('a fix line adds its cost to its parent once, however many times the same line was queued (1.36.0)', () => {
+    const met = fix('CI failed', 'x')
+    const q = `- [x] ${goal} :: check: t\n${met}\n${met}`
+    const nodes = buildGraph(parseQueue(q), [parent('ci')], undefined, undefined, { [goal]: { ms: 60_000, tokens: 1000 }, [cond(met)]: { ms: 30_000, tokens: 500 } }, { fixes: { [cond(met)]: 'goal/68' } })
+    expect(nodes[0]!.cost).toEqual({ ms: 90_000, tokens: 1500 })
+    expect(nodes.slice(1).every(n => n.cost === undefined)).toBe(true)
+    expect(graphText(nodes, 100).split('\n')[0]).toBe('0/1 merged · 1m · 1.5k tok · 1 in CI')
+  })
+
+  test('met fixes fold under their parent into one row per cause with a count, and an open fix is drawn under it naming its parent (1.36.0)', () => {
+    const met = fix('CI failed (gh pr checks --required)', 'x')
+    const open = fix('CI failed again')
+    const q = `- [x] ${goal} :: check: t\n- [ ] next one :: check: t\n${met}\n${met}\n${open}`
+    const nodes = buildGraph(parseQueue(q), [parent('fixing')], cond(open), undefined, {}, { fixes: { [cond(met)]: 'goal/68', [cond(open)]: 'goal/68' } })
+    const lines = graphText(nodes, 72).split('\n')
+    const at = (s: string) => lines.findIndex(l => l.includes(s))
+    expect(lines).toContain('  ↳ fix of 1 ×2: CI failed (gh pr checks --required)')
+    expect(at('◑ 1. harness')).toBeLessThan(at('↳ fix of 1'))
+    expect(at('↳ fix of 1')).toBeLessThan(at('◐ 5. Make PR #107'))
+    expect(at('◐ 5. Make PR #107')).toBeLessThan(at('○ 2. next one'))
+    expect(lines.some(l => l.includes('fix of 1 · CI failed again'))).toBe(true)
+    expect(lines[0]).toBe('0/2 merged · 1 fixing CI · 1 building')
+  })
+
+  test('a fix line with no parent in the record is drawn as a line of its own (1.36.0)', () => {
+    const met = fix('CI failed', 'x')
+    const nodes = buildGraph(parseQueue(`- [ ] one :: check: t\n${met}`), [], undefined)
+    expect(nodes[1]).toMatchObject({ state: 'merged' })
+    expect(graphText(nodes, 100)).toContain('● 2. Make PR #107')
+    expect(graphText(nodes, 100).split('\n')[0]).toBe('0/1 merged')
+  })
+})
+
 describe('model and time per milestone (1.29.0)', () => {
   test('a model is labelled by its family and effort', () => {
     expect(modelLabel('claude-opus-5-5', 'high')).toBe('opus·high')

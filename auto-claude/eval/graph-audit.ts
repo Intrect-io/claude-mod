@@ -91,7 +91,7 @@ const NAMES = ['width', 'title', 'focus', 'header', 'final', 'distinct', 'urgent
 type Name = (typeof NAMES)[number]
 
 // What the run tells the renderer beside the queue: the milestone being built, the ship items,
-// the waits that are over, and the state of the run's Final check.
+// the waits that are over, the state of the run's Final check, and the CI fix lines' parents.
 type Scenario = {
   name: string
   items: QueueItem[]
@@ -99,10 +99,11 @@ type Scenario = {
   building?: string
   ready: Set<string>
   final: 'pending' | 'running' | 'passed' | 'failed'
+  fixes?: Record<string, string>
 }
 
-// A queue file may open with `<!-- graph-audit: {json} -->` naming building, ships and ready.
-type Directive = { building?: string; ships?: Partial<ShipItem>[]; ready?: string[] }
+// A queue file may open with `<!-- graph-audit: {json} -->` naming building, ships, ready and fixes.
+type Directive = { building?: string; ships?: Partial<ShipItem>[]; ready?: string[]; fixes?: Record<string, string> }
 
 function directive(text: string): Directive {
   const m = text.match(/<!--\s*graph-audit:\s*([\s\S]*?)-->/)
@@ -126,7 +127,7 @@ function queueScenarios(): Scenario[] {
     const d = directive(text)
     const items = parseQueue(text)
     const name = file.replace(/\.md$/, '')
-    out.push({ name, items, ships: (d.ships ?? []).map(ship), ...(d.building !== undefined ? { building: d.building } : {}), ready: new Set(d.ready ?? []), final: 'pending' })
+    out.push({ name, items, ships: (d.ships ?? []).map(ship), ...(d.building !== undefined ? { building: d.building } : {}), ready: new Set(d.ready ?? []), final: 'pending', ...(d.fixes !== undefined ? { fixes: d.fixes } : {}) })
     // The same real queue replayed mid-run: every line open again, the first one being built.
     // Archived queues are mostly done, and done lines are exempt from the title invariant; the
     // replay puts their real conditions (200 to 900 characters) in front of it.
@@ -159,7 +160,7 @@ function focusScenario(): Scenario {
 function draw(s: Scenario, width: number): { nodes: GraphNode[]; text: string } {
   const isReady = (i: QueueItem) => i.after === undefined || s.ready.has(i.condition)
   const build = buildGraph as unknown as (...args: unknown[]) => GraphNode[]
-  const nodes = build(s.items, s.ships, s.building, isReady, {}, { final: s.final })
+  const nodes = build(s.items, s.ships, s.building, isReady, {}, { final: s.final, ...(s.fixes !== undefined ? { fixes: s.fixes } : {}) })
   return { nodes, text: graphText(nodes, width) }
 }
 
