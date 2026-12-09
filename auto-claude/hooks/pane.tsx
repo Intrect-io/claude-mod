@@ -66,7 +66,7 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
     const blocks = view === null || view.nodes.length === 0 ? [] : paneBlocks(view.nodes, e.props.bodyColumns)
     if (blocks.length === 0) return <Text color="inactive">{NO_RUN}</Text>
     return (
-      <Box flexDirection="column" overflowY="scroll">
+      <Box flexDirection="column">
         {blocks.map(b => (
           <Box key={b.key} flexDirection="column">
             {b.lines.map(line => (
