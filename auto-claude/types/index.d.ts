@@ -339,7 +339,9 @@ export type GraphNode = {
   final?: FinalState
 }
 
-export type GraphView = { nodes: GraphNode[] }
+// live (1.39.0): the status line's live label as of the last write, drawn under the header when it
+// starts with '!'.
+export type GraphView = { nodes: GraphNode[]; live?: string }
 
 declare module 'claude-code' {
   interface PluginState {

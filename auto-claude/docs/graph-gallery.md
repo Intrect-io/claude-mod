@@ -399,12 +399,96 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ○ Final check · pending
 ```
 
+## synthetic-person
+
+### 40 columns
+
+```text
+2/7 · 1 waits for a person · 1 blocked …
+
+● 1. wc2 1.0.0: wc2 prints the byte cou…
+● 2. wc2 1.0.1: --version prints the ve…
+┌─ waits for a person · PR #52 ────────┐
+│ ◈ 3. wc2 1.1.0: the CI workflow runs │
+│   the tests on Linux and macOS for … │
+│   /auto-claude approve 52 ·          │
+│   protected:                         │
+│   .github/workflows/ci.yml           │
+┌─ in CI · PR #53 ─────────────────────┐
+│ ◑ 4. wc2 1.2.0: -w counts words      │
+│   split on any run of whitespace, …  │
+┌─ building ───────────────────────────┐
+│ ◐ 5. wc2 1.3.0: -l counts lines in   │
+│   every file it is given, and a …    │
+│   25m · 310.0k tok                   │
+┌─ pending · next ─────────────────────┐
+│ ○ 6. wc2 1.4.0: -m counts            │
+│   characters, not bytes, in UTF-8    │
+┌─ blocked ────────────────────────────┐
+│ ✕ 7. wc2 2.0.0: a TUI dashboard of   │
+│   word counts over time              │
+│   (human-decision) the Goal names no │
+│   dashboard and the person has to …  │
+○ Final check · pending
+```
+
+### 72 columns
+
+```text
+2/7 merged · 1 waits for a person · 1 blocked · 1 in CI · 1 building
+
+● 1. wc2 1.0.0: wc2 prints the byte count of each file it is given, one…
+● 2. wc2 1.0.1: --version prints the version and exits 0
+┌─ waits for a person · PR #52 ────────────────────────────────────────┐
+│ ◈ 3. wc2 1.1.0: the CI workflow runs the tests on Linux and macOS    │
+│   for every pull request                                             │
+│   /auto-claude approve 52 · protected: .github/workflows/ci.yml      │
+┌─ in CI · PR #53 ─────────────────────────────────────────────────────┐
+│ ◑ 4. wc2 1.2.0: -w counts words split on any run of whitespace,      │
+│   unicode spaces included                                            │
+┌─ building ───────────────────────────────────────────────────────────┐
+│ ◐ 5. wc2 1.3.0: -l counts lines in every file it is given, and a     │
+│   total line follows                                                 │
+│   25m · 310.0k tok                                                   │
+┌─ pending · next ─────────────────────────────────────────────────────┐
+│ ○ 6. wc2 1.4.0: -m counts characters, not bytes, in UTF-8            │
+┌─ blocked ────────────────────────────────────────────────────────────┐
+│ ✕ 7. wc2 2.0.0: a TUI dashboard of word counts over time             │
+│   (human-decision) the Goal names no dashboard and the person has to │
+│   say which numbers it shows · deferred 12-02 09:00                  │
+○ Final check · pending
+```
+
+### 110 columns
+
+```text
+2/7 merged · 25m · 310.0k tok · 1 waits for a person · 1 blocked · 1 in CI · 1 building
+
+● 1. wc2 1.0.0: wc2 prints the byte count of each file it is given, one line per file
+● 2. wc2 1.0.1: --version prints the version and exits 0
+┌─ waits for a person · PR #52 ──────────────────────────────────────────────────────────────────────────────┐
+│ ◈ 3. wc2 1.1.0: the CI workflow runs the tests on Linux and macOS for every pull request                   │
+│   /auto-claude approve 52 · protected: .github/workflows/ci.yml                                            │
+┌─ in CI · PR #53 ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ ◑ 4. wc2 1.2.0: -w counts words split on any run of whitespace, unicode spaces included                    │
+┌─ building ─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ◐ 5. wc2 1.3.0: -l counts lines in every file it is given, and a total line follows                        │
+│   25m · 310.0k tok                                                                                         │
+┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ ○ 6. wc2 1.4.0: -m counts characters, not bytes, in UTF-8                                                  │
+┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ✕ 7. wc2 2.0.0: a TUI dashboard of word counts over time                                                   │
+│   (human-decision) the Goal names no dashboard and the person has to say which numbers it shows · deferred │
+│   12-02 09:00                                                                                              │
+○ Final check · pending
+```
+
 ## synthetic
 
 ### 40 columns
 
 ```text
-1/9 merged · 1 held · 1 blocked · +4
+1/9 · 1 held · 1 blocked · 2 in CI …
 
 ● 1. wc2 1.0.0: wc2 prints the byte cou…
 ┌─ held · PR #40 ──────────────────────┐

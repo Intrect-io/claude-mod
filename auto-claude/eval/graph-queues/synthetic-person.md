@@ -1,0 +1,9 @@
+<!-- graph-audit: {"building": "wc2 1.3.0: -l counts lines in every file it is given, and a total line follows", "ships": [{"goal": "wc2 1.1.0: the CI workflow runs the tests on Linux and macOS for every pull request", "headRef": "goal/03-wc2-1-1-0", "branch": "goal/03-wc2-1-1-0", "state": "awaiting-human", "pr": 52, "protectedFiles": [".github/workflows/ci.yml"]}, {"goal": "wc2 1.2.0: -w counts words split on any run of whitespace, unicode spaces included", "headRef": "goal/04-wc2-1-2-0", "branch": "goal/04-wc2-1-2-0", "state": "ci", "pr": 53}]} -->
+<!-- What needs a person in a narrow pane: one PR that waits for a person (it changes a protected path) and one blocked line, beside a PR in CI, the milestone being built and a pending one. Two urgent states only, so every urgent count fits the first line at 40 columns. Not a real-* queue. The comment above is read by graph-audit.ts. -->
+- [x] wc2 1.0.0: wc2 prints the byte count of each file it is given, one line per file :: check: true <!-- done 2026-12-01T10:00:00Z goal/01-wc2-1-0-0, 0 failed checks -->
+- [x] wc2 1.0.1: --version prints the version and exits 0 :: check: true <!-- done 2026-12-01T11:00:00Z goal/02-wc2-1-0-1, 0 failed checks -->
+- [ ] wc2 1.1.0: the CI workflow runs the tests on Linux and macOS for every pull request :: check: true
+- [ ] wc2 1.2.0: -w counts words split on any run of whitespace, unicode spaces included :: check: true
+- [ ] wc2 1.3.0: -l counts lines in every file it is given, and a total line follows :: check: true
+- [ ] wc2 1.4.0: -m counts characters, not bytes, in UTF-8 :: check: true
+- [!] wc2 2.0.0: a TUI dashboard of word counts over time :: check: true <!-- deferred 2026-12-02T09:00:00Z (human-decision): the Goal names no dashboard and the person has to say which numbers it shows -->

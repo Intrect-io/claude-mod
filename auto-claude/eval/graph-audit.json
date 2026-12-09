@@ -46,30 +46,14 @@
       "failures": []
     },
     "tally": {
-      "pass": false,
-      "count": 8,
-      "failures": [
-        "real-20261129-phase1 @30: first line \"1/7 merged · 2 blocked · +4\" holds a bare +N",
-        "real-20261129-phase1 (replayed: line 1 building) @30: first line \"0/7 merged · 1 building · +4\" holds a bare +N",
-        "real-20261129-phase1b @30: first line \"3/5 merged · 1 blocked · +1\" holds a bare +N",
-        "real-20261129-phase1b (replayed: line 1 building) @30: first line \"0/5 merged · 1 building · +3\" holds a bare +N",
-        "synthetic-fix @30: first line \"3/5 merged · 1 fixing CI · +1\" holds a bare +N",
-        "synthetic @30: first line \"1/9 merged · 1 held · +5\" holds a bare +N",
-        "synthetic @40: first line \"1/9 merged · 1 held · 1 blocked · +4\" holds a bare +N",
-        "synthetic @60: first line \"1/9 merged · 1 held · 1 blocked · 2 in CI · 1 building · +1\" holds a bare +N"
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     },
     "glance": {
-      "pass": false,
-      "count": 6,
-      "failures": [
-        "real-20261122-e2e2 @30: the glance \"3/6 merged · 3 blocked ✕ 4. [AGT-4926] e2e… · blocked\" does not show \"spec-ambiguous\"",
-        "real-20261122-e2e2 @60: the glance \"3/6 merged · 3 blocked ✕ 4. [AGT-4926] e2e 3: make the linea\" does not show \"spec-ambiguous\"",
-        "real-20261129-phase1 @30: the glance \"1/7 merged · 2 blocked · +4 ✕ 6. [AGT-4926] fol… · blocked\" does not show \"spec-ambiguous\"",
-        "real-20261129-phase1 @60: the glance \"1/7 merged · 2 blocked · 4 waiting ✕ 6. [AGT-4926] follow-up\" does not show \"spec-ambiguous\"",
-        "real-20261129-phase1b @30: the glance \"3/5 merged · 1 blocked · +1 ✕ 1. auto-claude 1.… · blocked\" does not show \"spec-ambiguous\"",
-        "real-20261129-phase1b @60: the glance \"3/5 merged · 1 blocked · 1 waiting ✕ 1. auto-claude 1.21.0: \" does not show \"spec-ambiguous\""
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     },
     "waits": {
       "pass": true,

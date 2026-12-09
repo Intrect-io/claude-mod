@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { buildGraph, cells, commandWidth, detailLines, finalStateOf, graphText } from './graph'
+import { buildGraph, cells, commandWidth, detailLines, finalStateOf, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -1416,9 +1416,11 @@ describe('the graph by urgency (1.33.0)', () => {
     const nodes = buildGraph(parseQueue(q), [ship('milestone 2', 'held', 2), ship('milestone 3', 'ci', 3)], 'milestone 4', undefined, { 'milestone 1': { ms: 600_000, tokens: 50_000 } })
     expect(header(graphText(nodes, 80))).toBe('1/5 merged · 10m · 50.0k tok · 1 held · 1 blocked · 1 in CI · 1 building')
     expect(header(graphText(nodes, 60))).toBe('1/5 merged · 1 held · 1 blocked · 1 in CI · 1 building')
-    expect(header(graphText(nodes, 45))).toBe('1/5 merged · 1 held · 1 blocked · +2')
-    expect(header(graphText(nodes, 30))).toBe('1/5 merged · 1 held · +3')
-    expect(header(graphText(nodes, 20))).toBe('1/5 merged · +4')
+    // Since 1.39.0 the word after N/M goes before a count does, and what is left is `N more`, or
+    // `…` where only that fits.
+    expect(header(graphText(nodes, 45))).toBe('1/5 · 1 held · 1 blocked · 1 in CI · 1 more')
+    expect(header(graphText(nodes, 30))).toBe('1/5 · 1 held · 1 blocked …')
+    expect(header(graphText(nodes, 20))).toBe('1/5 · 1 held …')
     for (const w of [16, 20, 30, 45, 60, 80]) expect(cells(header(graphText(nodes, w))!)).toBeLessThanOrEqual(w)
   })
 
@@ -1641,6 +1643,40 @@ describe('a stop says why (1.38.0)', () => {
   })
 })
 
+describe('what needs the person at any width (1.39.0)', () => {
+  const ship = (goal: string, state: string, pr: number) => ({ goal, headRef: goal, branch: goal, state, pr, red: 0, since: 0 }) as never
+  const q = ['- [x] a :: check: t', '- [ ] b :: check: t', '- [ ] c :: check: t', '- [ ] d :: check: t', '- [!] e :: check: t <!-- deferred 2026-12-02T09:00:00Z (human-decision): the person has to say which numbers it shows -->'].join('\n')
+  const nodes = buildGraph(parseQueue(q), [ship('b', 'awaiting-human', 52), ship('c', 'ci', 53)], 'd')
+
+  test('the first line never holds a bare +N, and keeps the urgent counts before the word after N/M (1.39.0)', () => {
+    for (const w of [16, 30, 40, 60, 100]) {
+      const first = graphText(nodes, w).split('\n')[0]!
+      expect(first).not.toMatch(/(^|\s)\+\d+(\s|$)/)
+      expect(cells(first)).toBeLessThanOrEqual(w)
+    }
+    expect(graphText(nodes, 40).split('\n')[0]).toBe('1/5 · 1 waits for a person · 1 blocked …')
+    expect(graphText(nodes, 30).split('\n')[0]).toBe('1/5 · 1 waits for a person …')
+  })
+
+  test('the glance keeps the focus state at 30 columns and gives a third line to the deferral or the live alarm, never more than three (1.39.0)', () => {
+    const glance = glanceLines(nodes, 30)
+    expect(glance[1]).toEndWith(' · waits for a person')
+    expect(glance).toHaveLength(2)
+    const blocked = buildGraph(parseQueue(q), [], undefined)
+    expect(glanceLines(blocked, 60)[2]).toStartWith('(human-decision) the person has to say')
+    const live = glanceLines(blocked, 60, { live: '!stalled: CI stuck #53 45m' })
+    expect(live).toHaveLength(3)
+    expect(live[2]).toStartWith('!stalled: CI stuck #53 45m · (human-decision)')
+    // A live label that is not an alarm is not drawn.
+    expect(glanceLines(blocked, 60, { live: 'working 3m' })[2]).toStartWith('(human-decision)')
+  })
+
+  test('a live alarm is drawn on the line after the header, and a calm label is not (1.39.0)', () => {
+    expect(graphText(nodes, 60, { live: '!needs you: approve #52 2h' }).split('\n').slice(0, 2)).toEqual(['1/5 · 1 waits for a person · 1 blocked · 1 in CI · 1 more', '!needs you: approve #52 2h'])
+    expect(graphText(nodes, 60, { live: 'working 3m' }).split('\n')[1]).toBe('')
+  })
+})
+
 describe('model and time per milestone (1.29.0)', () => {
   test('a model is labelled by its family and effort', () => {
     expect(modelLabel('claude-opus-5-5', 'high')).toBe('opus·high')
@@ -1705,7 +1741,7 @@ describe('the graph text at any width (1.30.0)', () => {
     const nodes = buildGraph(parseQueue(q), [ship('four', 'ci', 7)], 'three', undefined, { one: { ms: 600_000, tokens: 50_000 }, three: { ms: 120_000, tokens: 4_000 } }, { final: 'pending' })
     expect(graphText(nodes, 80).split('\n')[0]).toBe('2/5 merged · 12m · 54.0k tok · 1 in CI · 1 building')
     // The Final check is not a milestone: it is not counted.
-    expect(graphText(nodes, 12).split('\n')[0]!.startsWith('2/5 merged')).toBe(true)
+    expect(graphText(nodes, 12).split('\n')[0]!.startsWith('2/5 ')).toBe(true)
     expect(graphText(buildGraph(parseQueue(q), [], undefined), 80).split('\n')[0]).toBe('2/5 merged')
   })
 
