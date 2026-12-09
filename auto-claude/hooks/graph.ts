@@ -215,6 +215,8 @@ function boxOf(n: GraphNode, width: number, isNext: boolean): string[] {
 
 const MIN_WIDTH = 16
 
+export const nodeKey = (id: number): string => `node:${id}`
+
 export type GraphBlock = { key: string; state?: NodeState; lines: string[] }
 
 export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock[] {
@@ -227,9 +229,9 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
   const leading = lead < 0 ? steps.length : lead
   const folded = leading > FOLD_OVER ? leading - FOLD_KEEP : 0
   if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${steps[0]!.id}-${steps[folded - 1]!.id} · ${folded} merged`, w)] })
-  for (const n of steps.slice(folded)) out.push({ key: `node:${n.id}`, state: n.state, lines: n.state === 'merged' ? [mergedRow(n, w)] : boxOf(n, w, n.id === next) })
+  for (const n of steps.slice(folded)) out.push({ key: nodeKey(n.id), state: n.state, lines: n.state === 'merged' ? [mergedRow(n, w)] : boxOf(n, w, n.id === next) })
   const final = nodes.find(n => n.final !== undefined)
-  if (final?.final !== undefined) out.push({ key: `node:${final.id}`, state: final.state, lines: [clip(`${MARK[final.state]} ${final.title} · ${FINAL_LABEL[final.final]}`, w)] })
+  if (final?.final !== undefined) out.push({ key: nodeKey(final.id), state: final.state, lines: [clip(`${MARK[final.state]} ${final.title} · ${FINAL_LABEL[final.final]}`, w)] })
   return out
 }
 

@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { GraphNode } from '../types'
 import { cells, graphText } from './graph'
+import { scrollTarget } from './pane'
 
 const PANE = {
   plugin: 'auto-claude',
@@ -86,4 +87,17 @@ test('with no run written, or a run with no milestones, the pane says there is n
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text' }))?.text).toContain('No auto-claude run')
   await ui.unmount()
+})
+
+test('the pane is scrolled to the node being built once each time it changes, never twice for one node (1.31.0)', () => {
+  const at = (building: number | undefined): GraphNode[] => NODES.map(n => ({ ...n, state: n.id === building ? 'building' : n.state === 'building' ? 'merged' : n.state }))
+  let last: number | undefined
+  const scrolled: number[] = []
+  for (const building of [2, 2, 2, undefined, 2, 3, 3, 0, 0]) {
+    const to = scrollTarget(at(building), last)
+    if (to === undefined) continue
+    last = to
+    scrolled.push(to)
+  }
+  expect(scrolled).toEqual([2, 3, 0])
 })

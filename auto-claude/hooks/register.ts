@@ -3,9 +3,9 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
-import { buildGraph, finalStateOf, graphText } from './graph'
+import { buildGraph, finalStateOf, graphText, nodeKey } from './graph'
 import type { GraphNode, NodeCost } from './graph'
-import { GRAPH_PANE, NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, setGraphNodes } from './pane'
+import { GRAPH_PANE, NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollTarget, setGraphNodes } from './pane'
 import { segment } from './segment'
 import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
 import type { LiveFacts } from './live'
@@ -332,10 +332,11 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
     const items = queue === undefined ? [] : parseQueue(queue)
     detail = `M${items.filter(i => i.mark !== ' ').length}/${items.length}`
   }
-  const building = await refreshGraphPane($, r.root).catch(() => undefined)
-  if (building !== undefined && building !== scrolledTo) {
-    scrolledTo = building
-    await $.ui.scroll({ in: GRAPH_PANE, to: { key: `node:${building}` } }).catch(() => undefined)
+  const nodes = await refreshGraphPane($, r.root).catch(() => undefined)
+  const to = nodes === undefined ? undefined : scrollTarget(nodes, scrolledTo)
+  if (to !== undefined) {
+    scrolledTo = to
+    await $.ui.scroll({ in: GRAPH_PANE, to: { key: nodeKey(to) } }).catch(() => undefined)
   }
   const pr = inFlight(r.ships)?.pr
   await segment($, `${bang}auto·${what}·R${r.round}·${detail}${pr !== undefined ? `·PR#${pr}` : ''}`, undefined, REWRITE_MS)
@@ -2681,14 +2682,12 @@ async function graphNodes($: EngineInterface, root: string): Promise<GraphNode[]
   return buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r) })
 }
 
-// The open graph pane follows the run: its nodes are written with the status piece. Answers the
-// id of the node being built, if the pane is open and one is.
-async function refreshGraphPane($: EngineInterface, root: string): Promise<number | undefined> {
+// The open graph pane follows the run: its nodes are written with the status piece.
+async function refreshGraphPane($: EngineInterface, root: string): Promise<GraphNode[] | undefined> {
   if (!(await graphPaneOpen($))) return undefined
   const nodes = await graphNodes($, root)
-  if (nodes === undefined) return undefined
-  await setGraphNodes($, nodes)
-  return nodes.find(n => n.state === 'building')?.id
+  if (nodes !== undefined) await setGraphNodes($, nodes)
+  return nodes
 }
 
 async function statusText($: EngineInterface): Promise<string> {

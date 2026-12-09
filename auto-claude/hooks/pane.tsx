@@ -23,6 +23,12 @@ const STATE_COLOR: Record<NodeState, string | undefined> = {
   'awaiting-human': 'permission',
 }
 
+// The node to scroll the pane to: the one being built, once each time it changes.
+export function scrollTarget(nodes: readonly GraphNode[], last: number | undefined): number | undefined {
+  const building = nodes.find(n => n.state === 'building')?.id
+  return building !== undefined && building !== last ? building : undefined
+}
+
 export type PaneLine = { text: string; color?: string; bold?: boolean }
 
 export type PaneBlock = { key: string; lines: PaneLine[] }
