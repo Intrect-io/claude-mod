@@ -315,12 +315,9 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
 
 export const EMPTY_GRAPH = 'The queue is empty: no milestones to draw.'
 
-// The transcript indents a command's answer, so a graph drawn at the full terminal width wraps.
-const COMMAND_GUTTER = 6
-
 export function commandWidth(presentation: { columns?: number } | undefined): number {
   const columns = presentation?.columns
-  return typeof columns === 'number' && Number.isFinite(columns) && columns > 0 ? Math.floor(columns) - COMMAND_GUTTER : 72
+  return typeof columns === 'number' && Number.isFinite(columns) && columns > 0 ? Math.floor(columns) : 72
 }
 
 export function graphText(nodes: readonly GraphNode[], width = 72): string {

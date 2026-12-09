@@ -1465,9 +1465,9 @@ describe('the graph by urgency (1.33.0)', () => {
     expect(box(graphText(buildGraph(parseQueue(q), [], undefined), 120), 2)).toEqual(['◌ 2. milestone 2', '  waits: git fetch -q origin main && git show origin/main:auto-claude/hooks/register.ts | grep -q', '  forged-event-of-the-driver-that-is-long'])
   })
 
-  test('/auto-claude graph draws at the terminal width less the transcript indent, and at 72 where the engine does not say (1.33.0)', () => {
-    expect(commandWidth({ columns: 120 })).toBe(114)
-    expect(commandWidth({ columns: 50 })).toBe(44)
+  test('/auto-claude graph draws at the terminal width the command is given, and at 72 where the engine does not say (1.33.0)', () => {
+    expect(commandWidth({ columns: 120 })).toBe(120)
+    expect(commandWidth({ columns: 50 })).toBe(50)
     expect(commandWidth(undefined)).toBe(72)
     expect(commandWidth({})).toBe(72)
     expect(commandWidth({ columns: Number.NaN })).toBe(72)

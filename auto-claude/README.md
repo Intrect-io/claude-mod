@@ -211,7 +211,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - **What a milestone took** (1.29.0): its wall time, its tokens (every kind, subagents included) and the models its steps ran on, as `12m · 84.0k tok · opus·high +1` (the model that took most steps, and how many others took some). A milestone being built shows its live figures; a finished one keeps them. The `tokens` event in the log carries the same `models` count (steps per model), so `stats` and any reader of the log can tell which tier did the work.
 - **The last line is the run's Final check**: pending, running, passed, or failed (it runs again after the next round). A queue built with `--queue` has none. It is not a milestone, so it is never counted or marked `next`.
 
-The text is drawn for the width it is shown at, down to 16 columns, and no line is wider than that. Since 1.33.0 the command draws at the terminal's width as it runs (`presentation.columns`), less the 6 columns the transcript indents a command's answer by, so a box never wraps; where the engine does not say, at 72.
+The text is drawn for the width it is shown at, down to 16 columns, and no line is wider than that. Since 1.33.0 the command draws at the terminal's width as it runs (`presentation.columns`); where the engine does not say, at 72.
 
 ### The pane
 

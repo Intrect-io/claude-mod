@@ -4376,7 +4376,7 @@ describe('graph command (1.28.0)', () => {
       const text = (await $.command.run({ command: 'auto-claude', args: 'graph', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns } })).text
       const boxes = text.split('\n').filter(l => l.startsWith('┌') || l.startsWith('│') || l.startsWith('└'))
       expect(boxes.length).toBeGreaterThan(0)
-      for (const line of boxes) expect(cells(line)).toBe(columns - 6)
+      for (const line of boxes) expect(cells(line)).toBe(columns)
     }
   })
 
