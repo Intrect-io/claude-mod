@@ -63,8 +63,13 @@ async function appendLine($: EngineInterface, path: string, line: string): Promi
     const stat = await $.fs.stat(path).catch(() => undefined)
     const before = stat === undefined ? '' : await $.fs.read(path)
     const text = before === '' || before.endsWith('\n') ? `${before}${line}\n` : `${before}\n${line}\n`
-    const { isSet } = await $.fs.write(path, text, { ifVersion: stat?.version ?? 0 })
-    if (isSet) return
+    const written = await $.fs.write(path, text, { ifVersion: stat?.version ?? 0 })
+    if (written?.isSet) return
+    // claude-code 2.1.311 drops ifVersion, writes unconditionally and answers nothing: the read-back
+    // is what says whether the line landed.
+    if (written === undefined || written === null) {
+      if ((await $.fs.read(path)).split('\n').includes(line)) return
+    }
   }
   throw new Error(`${path} kept changing while it was written`)
 }
