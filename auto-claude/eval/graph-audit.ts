@@ -160,7 +160,10 @@ function focusScenario(): Scenario {
 function draw(s: Scenario, width: number): { nodes: GraphNode[]; text: string } {
   const isReady = (i: QueueItem) => i.after === undefined || s.ready.has(i.condition)
   const build = buildGraph as unknown as (...args: unknown[]) => GraphNode[]
-  const nodes = build(s.items, s.ships, s.building, isReady, {}, { final: s.final, ...(s.fixes !== undefined ? { fixes: s.fixes } : {}) })
+  // The building node carries what a live run draws for it: register.ts milestoneCosts gives the
+  // current milestone its time and tokens so far.
+  const costs = s.building === undefined ? {} : { [s.building]: { ms: 25 * 60_000, tokens: 310_000 } }
+  const nodes = build(s.items, s.ships, s.building, isReady, costs, { final: s.final, ...(s.fixes !== undefined ? { fixes: s.fixes } : {}) })
   return { nodes, text: graphText(nodes, width) }
 }
 
@@ -184,12 +187,12 @@ function nodeLines(text: string, id: number): string[] | undefined {
   const at = lines.findIndex(line => headOf(id).test(unframe(line)))
   if (at < 0) return undefined
   const top = lines.slice(0, at + 1).findLastIndex(isTop)
-  const inBox = top >= 0 && !lines.slice(top + 1, at).some(isBottom) && lines[at]!.startsWith('│')
+  const inBox = top >= 0 && lines.slice(top + 1, at + 1).every(line => line.startsWith('│'))
   if (!inBox) {
     const more = lines.slice(at + 1).findIndex(line => !/^ {2}\S/.test(line))
     return lines.slice(at, more < 0 ? undefined : at + 1 + more).map(unframe)
   }
-  const end = lines.findIndex((line, i) => i > at && isBottom(line))
+  const end = lines.findIndex((line, i) => i > at && !line.startsWith('│'))
   return lines.slice(at, end < 0 ? undefined : end).map(unframe)
 }
 
@@ -420,17 +423,15 @@ const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> =
   frame: all =>
     all.flatMap(s => {
       const lines = draw(s, FRAME_WIDTH).text.split('\n')
-      const out: string[] = []
-      let top = -1
-      lines.forEach((line, i) => {
-        if (isTop(line)) top = i
-        if (top >= 0 && isBottom(line)) {
-          const empty = lines.slice(top, i + 1).filter(line => isTop(line) || isBottom(line) || isFrameOnly(line)).length
-          if (empty > 1) out.push(`${s.name} @${FRAME_WIDTH}: the box on lines ${top + 1}-${i + 1} has ${empty} lines without node text`)
-          top = -1
-        }
+      return lines.flatMap((line, top) => {
+        if (!isTop(line)) return []
+        const rest = lines.slice(top + 1)
+        const body = rest.findIndex(l => !l.startsWith('│'))
+        const end = top + 1 + (body < 0 ? rest.length : body)
+        const box = lines.slice(top, end + (lines[end] !== undefined && isBottom(lines[end]!) ? 1 : 0))
+        const empty = box.filter(l => isTop(l) || isBottom(l) || isFrameOnly(l)).length
+        return empty > 1 ? [`${s.name} @${FRAME_WIDTH}: the box on lines ${top + 1}-${top + box.length} has ${empty} lines without node text`] : []
       })
-      return out
     }),
   // A stop shows its reason, not only its category.
   why: all =>

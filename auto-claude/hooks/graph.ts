@@ -5,6 +5,7 @@
 // model is this repository's own.
 import type { FinalState, GraphNode, NodeCost, NodeState, ShipItem } from '../types'
 import type { QueueItem } from './queue'
+import { age } from './live'
 import { shortCount, shortDuration } from './tokens'
 
 export type { FinalState, GraphNode, NodeCost, NodeState } from '../types'
@@ -67,7 +68,7 @@ export function buildGraph(
   building: string | undefined,
   isReady: (item: QueueItem) => boolean = i => i.after === undefined,
   costs: Readonly<Record<string, NodeCost>> = {},
-  run: { final?: FinalState; fixes?: Readonly<Record<string, string>> } = {},
+  run: { final?: FinalState; fixes?: Readonly<Record<string, string>>; now?: number; waits?: Readonly<Record<string, { since: number; progressOut?: string }>> } = {},
 ): GraphNode[] {
   const nodes: GraphNode[] = []
   const fixCosts = new Map<ShipItem, NodeCost[]>()
@@ -103,7 +104,7 @@ export function buildGraph(
       state,
       ...(ship?.pr !== undefined ? { pr: ship.pr } : {}),
       ...(item.check !== undefined ? { check: item.check } : {}),
-      ...(state === 'waiting' && item.after !== undefined ? { waitsOn: item.after } : {}),
+      ...(state === 'waiting' && item.after !== undefined ? { waitsOn: item.after, ...waitFacts(run.waits?.[item.condition], run.now) } : {}),
       ...(item.note !== undefined && (state === 'blocked' || state === 'held') ? { note: item.note } : {}),
       ...(ship !== undefined ? shipFacts(ship, state) : {}),
       ...(costs[item.condition] !== undefined ? { cost: costs[item.condition] } : {}),
@@ -144,6 +145,17 @@ function approveText(n: GraphNode): string | undefined {
 function noteText(n: GraphNode): string | undefined {
   if (n.state === 'fixing' && n.red !== undefined && n.red > 0) return `red ${n.red}${n.note !== undefined ? ` · ${n.note}` : ''}`
   return n.note
+}
+
+function waitFacts(w: { since: number; progressOut?: string } | undefined, now: number | undefined): Partial<GraphNode> {
+  if (w === undefined) return {}
+  const progress = w.progressOut?.replace(/\s+/g, ' ').trim()
+  return { ...(now !== undefined && now >= w.since ? { waitedMs: now - w.since } : {}), ...(progress !== undefined && progress !== '' ? { progress } : {}) }
+}
+
+function waitedText(n: GraphNode): string | undefined {
+  const parts = [...(n.waitedMs !== undefined ? [`waited ${age(n.waitedMs)}`] : []), ...(n.progress !== undefined ? [n.progress] : [])]
+  return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
 const FIX_TITLE = /^Make (?:PR #\d+|branch \S+) \(/
@@ -273,7 +285,19 @@ const ROW_MIN = 32
 function rowOf(n: GraphNode, title: string, width: number): string[] {
   const head = `${MARK[n.state]} ${n.id}. `
   const flat = `${head}${title.replace(/\s+/g, ' ').trim()}`
-  return cells(flat) <= width || width - 1 - cells(head) >= ROW_MIN ? [clip(flat, width)] : wrapTitle(head, title, width, false)
+  const lines = cells(flat) <= width || width - 1 - cells(head) >= ROW_MIN ? [clip(flat, width)] : wrapTitle(head, title, width, false)
+  if (n.waitsOn === undefined) return lines
+  const waited = waitedText(n)
+  return [...lines, ...waitTail(n.waitsOn, width), ...(waited !== undefined ? [clip(`  ${waited}`, width)] : [])]
+}
+
+function waitTail(waitsOn: string, width: number): string[] {
+  const words = waitsOn.replace(/\s+/g, ' ').trim().split(' ')
+  for (let from = 0; from < words.length; from++) {
+    const line = `  waits: ${from === 0 ? '' : '… '}${words.slice(from).join(' ')}`
+    if (cells(line) <= width) return [line]
+  }
+  return ['  waits: …', clip(`  ${words.at(-1) ?? ''}`, width)]
 }
 
 const FOLD_OVER = 6
@@ -315,9 +339,9 @@ function boxOf(n: GraphNode, title: string, width: number, isNext: boolean, extr
     ...extra.map(row),
     ...(spent !== '' ? [row(`  ${spent}`)] : []),
     ...(n.waitsOn !== undefined ? waitLines(n.waitsOn, inner).map(row) : []),
+    ...(waitedText(n) !== undefined ? wrapTitle('  ', waitedText(n)!, inner).map(row) : []),
     ...(noteText(n) !== undefined ? wrapTitle('  ', shortStamps(noteText(n)!), inner).map(row) : []),
     ...(approveText(n) !== undefined ? wrapAll(approveText(n)!, inner).map(row) : []),
-    `└${'─'.repeat(width - 2)}┘`,
   ]
 }
 
@@ -348,6 +372,8 @@ export function detailLines(n: GraphNode, width: number): string[] {
     ...(n.check !== undefined ? [`check: ${n.check}`] : []),
     ...(n.pr !== undefined ? [`PR #${n.pr}`] : []),
     ...(n.waitsOn !== undefined ? [`waits on: ${n.waitsOn}`] : []),
+    ...(n.waitedMs !== undefined ? [`waited: ${age(n.waitedMs)}`] : []),
+    ...(n.progress !== undefined ? [`progress: ${n.progress}`] : []),
     ...(noteText(n) !== undefined ? [`note: ${noteText(n)}`] : []),
     ...(approveText(n) !== undefined ? [`to merge it: ${approveText(n)}`] : []),
     ...(spent !== '' ? [`took: ${spent}`] : []),

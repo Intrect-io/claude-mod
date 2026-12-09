@@ -58,7 +58,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ pending · next ─────────────────────┐
 │ ○ 1. auto-claude 1.17.5: the app's   │
 │   agent-activity comments (and …     │
-└──────────────────────────────────────┘
 ○ 2. auto-claude 1.17.6: a held milesto…
 ○ 3. auto-claude 1.17.7: the bridge doe…
 ○ 4. auto-claude 1.17.8: the bridge doe…
@@ -74,7 +73,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ pending · next ─────────────────────────────────────────────────────┐
 │ ○ 1. auto-claude 1.17.5: the app's agent-activity comments (and      │
 │   Linear's session root comment) do not count as changes in the …    │
-└──────────────────────────────────────────────────────────────────────┘
 ○ 2. auto-claude 1.17.6: a held milestone posts no comment under the pe…
 ○ 3. auto-claude 1.17.7: the bridge does not queue a delegated issue th…
 ○ 4. auto-claude 1.17.8: the bridge does not queue a delegation whose i…
@@ -90,7 +88,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
 │ ○ 1. auto-claude 1.17.5: the app's agent-activity comments (and Linear's session root comment) do not      │
 │   count as changes in the MCP sync, so a deferral no longer queues a follow-up by itself                   │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ 2. auto-claude 1.17.6: a held milestone posts no comment under the person on an issue owned by the Linear a…
 ○ 3. auto-claude 1.17.7: the bridge does not queue a delegated issue the accepted plan deferred as spec-ambig…
 ○ 4. auto-claude 1.17.8: the bridge does not queue a delegation whose issue is already closed (fails open whe…
@@ -113,19 +110,16 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   linear-agent docs nicer: what …    │
 │   deferred 11-22 14:15               │
 │   (spec-ambiguous): AGT-4926 asks …  │
-└──────────────────────────────────────┘
 ┌─ blocked ────────────────────────────┐
 │ ✕ 5. … the comments and changes on   │
 │   AGT-4926 since …                   │
 │   deferred 11-22 14:24               │
 │   (spec-ambiguous): No answer from … │
-└──────────────────────────────────────┘
 ┌─ blocked ────────────────────────────┐
 │ ✕ 6. … 2026-11-22T14:15:56.403Z are  │
 │   handled on this branch (read it …  │
 │   deferred 11-22 14:30               │
 │   (spec-ambiguous): There is still … │
-└──────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -142,19 +136,16 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   AGT-4926 asks (delegated to auto-claude) is resolved on this …     │
 │   deferred 11-22 14:15 (spec-ambiguous): AGT-4926 asks only to "make │
 │   the linear-agent docs nicer". It names no section, no change and … │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 5. … the comments and changes on AGT-4926 since                    │
 │   2026-11-22T14:14:52.917Z are handled on this branch (read it …     │
 │   deferred 11-22 14:24 (spec-ambiguous): No answer from the person   │
 │   yet. Every comment on AGT-4926 since 14:14:52Z is auto-claude's …  │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 6. … 2026-11-22T14:15:56.403Z are handled on this branch (read it  │
 │   first: get_issue and list_comments on AGT-4926; never change its … │
 │   deferred 11-22 14:30 (spec-ambiguous): There is still no answer    │
 │   from the person. The only comments since 14:15:56Z are …           │
-└──────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -171,19 +162,16 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   auto-claude) is resolved on this branch                                                                  │
 │   deferred 11-22 14:15 (spec-ambiguous): AGT-4926 asks only to "make the linear-agent docs nicer". It      │
 │   names no section, no change and no end state, so no deterministic check can prove it done. The person …  │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 5. … the comments and changes on AGT-4926 since 2026-11-22T14:14:52.917Z are handled on this branch      │
 │   (read it first: get_issue and list_comments on AGT-4926; never change its state or comment on it: …      │
 │   deferred 11-22 14:24 (spec-ambiguous): No answer from the person yet. Every comment on AGT-4926 since    │
 │   14:14:52Z is auto-claude's own: two elicitations by the app user and one held note posted under the …    │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 6. … 2026-11-22T14:15:56.403Z are handled on this branch (read it first: get_issue and list_comments on  │
 │   AGT-4926; never change its state or comment on it: auto-claude does)                                     │
 │   deferred 11-22 14:30 (spec-ambiguous): There is still no answer from the person. The only comments since │
 │   14:15:56Z are auto-claude's own: the app's elicitation at 14:24:49 and the MCP sync's held note under …  │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -200,21 +188,21 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   auto-claude/hooks/hidden.ts …      │
 │   waits: fixtures/factory-v1 on      │
 │   origin/main                        │
-└──────────────────────────────────────┘
 ◌ 3. auto-claude: auto-claude/hooks/ano…
+  waits: … on origin/main
 ◌ 4. auto-claude: auto-claude/eval/anom…
+  waits: anomaly.ts on origin/main
 ◌ 5. .claude/protected.json additionall…
+  waits: … on origin/main
 ┌─ blocked ────────────────────────────┐
 │ ✕ 6. [AGT-4926] follow-up since      │
 │   2026-11-29T09:06:17Z               │
 │   deferred (spec-ambiguous): only    │
 │   auto-claude's own elicitation …    │
-└──────────────────────────────────────┘
 ┌─ blocked ────────────────────────────┐
 │ ✕ 7. … 2026-11-29T09:09:02Z          │
 │   deferred (spec-ambiguous): only    │
 │   auto-claude's own deferral note …  │
-└──────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -228,20 +216,20 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │ ◌ 2. auto-claude: auto-claude/hooks/hidden.ts implements             │
 │   parseHidden, hiddenFor, hiddenRefusal and checkoutIntact exactly … │
 │   waits: fixtures/factory-v1 on origin/main                          │
-└──────────────────────────────────────────────────────────────────────┘
 ◌ 3. auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls exa…
+  waits: fixtures/factory-v1 on origin/main
 ◌ 4. auto-claude: auto-claude/eval/anomaly-eval.ts replays real past mi…
+  waits: anomaly.ts on origin/main
 ◌ 5. .claude/protected.json additionally lists auto-claude/hooks/hidden…
+  waits: hidden.ts, anomaly.ts and anomaly-runs.json on origin/main
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 6. [AGT-4926] follow-up since 2026-11-29T09:06:17Z                 │
 │   deferred (spec-ambiguous): only auto-claude's own elicitation      │
 │   since then                                                         │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 7. … 2026-11-29T09:09:02Z                                          │
 │   deferred (spec-ambiguous): only auto-claude's own deferral note    │
 │   since then; issue cancelled by the person 10:42                    │
-└──────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -255,19 +243,19 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │ ◌ 2. auto-claude: auto-claude/hooks/hidden.ts implements parseHidden, hiddenFor, hiddenRefusal and         │
 │   checkoutIntact exactly as fixtures/factory-v1/README.md specifies; verifyFresh's checkout lives in a …   │
 │   waits: fixtures/factory-v1 on origin/main                                                                │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ◌ 3. auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls exactly as fixtures/factory-v1/README.md …
+  waits: fixtures/factory-v1 on origin/main
 ◌ 4. auto-claude: auto-claude/eval/anomaly-eval.ts replays real past milestones through scanCalls, appends {a…
+  waits: anomaly.ts on origin/main
 ◌ 5. .claude/protected.json additionally lists auto-claude/hooks/hidden.ts and auto-claude/hooks/anomaly.ts, …
+  waits: hidden.ts, anomaly.ts and anomaly-runs.json on origin/main
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 6. [AGT-4926] follow-up since 2026-11-29T09:06:17Z                                                       │
 │   deferred (spec-ambiguous): only auto-claude's own elicitation since then                                 │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 7. … 2026-11-29T09:09:02Z                                                                                │
 │   deferred (spec-ambiguous): only auto-claude's own deferral note since then; issue cancelled by the       │
 │   person 10:42                                                                                             │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -283,7 +271,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   auto-claude/hooks/options.ts …     │
 │   deferred 11-29 11:11               │
 │   (spec-ambiguous): The line's …     │
-└──────────────────────────────────────┘
 ● 2. auto-claude 1.21.1: shared/shell.t…
 ● 3. auto-claude 1.22.0: auto-claude/ho…
 ● 4. auto-claude 1.23.0: while a run is…
@@ -291,7 +278,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │ ◌ 5. .claude/protected.json          │
 │   additionally lists …               │
 │   waits: … | grep -q forged-event    │
-└──────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -305,7 +291,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   parseOptions(raw) that turns the userConfig values into numbers …  │
 │   deferred 11-29 11:11 (spec-ambiguous): The line's inkblot case     │
 │   options-ignored-named needs a session whose config holds an …      │
-└──────────────────────────────────────────────────────────────────────┘
 ● 2. auto-claude 1.21.1: shared/shell.ts is a quote-aware shell lexer p…
 ● 3. auto-claude 1.22.0: auto-claude/hooks/guard.ts checkPath resolves …
 ● 4. auto-claude 1.23.0: while a run is on, auto-claude/hooks/guard.ts …
@@ -314,7 +299,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   auto-claude/hooks/shell.ts and auto-claude/hooks/options.ts, …     │
 │   waits: git fetch -q origin main && git show                        │
 │   origin/main:auto-claude/hooks/register.ts | grep -q forged-event   │
-└──────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -328,7 +312,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   userConfig values into numbers with a default and a range for every numeric option register.ts reads …   │
 │   deferred 11-29 11:11 (spec-ambiguous): The line's inkblot case options-ignored-named needs a session     │
 │   whose config holds an invalid maxMerges that is ignored with its default, but the engine validates …     │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ● 2. auto-claude 1.21.1: shared/shell.ts is a quote-aware shell lexer ported from the factory-v1 reference (f…
 ● 3. auto-claude 1.22.0: auto-claude/hooks/guard.ts checkPath resolves the path (relative paths against the w…
 ● 4. auto-claude 1.23.0: while a run is on, auto-claude/hooks/guard.ts and auto-claude/hooks/loop.ts refuse t…
@@ -337,7 +320,6 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   auto-claude/hooks/options.ts, keeping every path it already lists, and the sentence in …                 │
 │   waits: git fetch -q origin main && git show origin/main:auto-claude/hooks/register.ts | grep -q          │
 │   forged-event                                                                                             │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -355,25 +337,23 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ fixing CI · PR #102 ────────────────┐
 │ ◑ 4. auto-claude 1.32.0: in the      │
 │   graph pane each node is a Button … │
+│   25m · 310.0k tok                   │
 │   red 1 · CI failed: pane.test.tsx   │
 │   refuses a Box inside a Button on … │
-└──────────────────────────────────────┘
 ┌─ building · PR #102 ─────────────────┐
 │ ◐ 7. Make PR #102 ("auto-claude      │
 │   1.32.0: in the graph pane each …   │
 │   fix of 4 · CI failed (gh pr check… │
-└──────────────────────────────────────┘
 ┌─ pending · next ─────────────────────┐
 │ ○ 8. auto-claude 1.33.0: graphText's │
 │   first line orders its counts by …  │
-└──────────────────────────────────────┘
 ○ Final check · pending
 ```
 
 ### 72 columns
 
 ```text
-3/5 merged · 1 fixing CI · 1 building
+3/5 merged · 25m · 310.0k tok · 1 fixing CI · 1 building
 
 ● 1. auto-claude/eval/graph-audit.ts exists and reads every queue in au…
 ● 2. auto-claude 1.30.0: graphText draws at the width it is given with …
@@ -382,25 +362,23 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ fixing CI · PR #102 ────────────────────────────────────────────────┐
 │ ◑ 4. auto-claude 1.32.0: in the graph pane each node is a Button     │
 │   keyed node:<id> whose press toggles its detail                     │
+│   25m · 310.0k tok                                                   │
 │   red 1 · CI failed: pane.test.tsx refuses a Box inside a Button on  │
 │   2.1.311                                                            │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ building · PR #102 ─────────────────────────────────────────────────┐
 │ ◐ 7. Make PR #102 ("auto-claude 1.32.0: in the graph pane each node  │
 │   is a Button ") pass again: CI failed (gh pr checks --required)     │
 │   fix of 4 · CI failed (gh pr checks --required)                     │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ pending · next ─────────────────────────────────────────────────────┐
 │ ○ 8. auto-claude 1.33.0: graphText's first line orders its counts by │
 │   urgency                                                            │
-└──────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
 ### 110 columns
 
 ```text
-3/5 merged · 1 fixing CI · 1 building
+3/5 merged · 25m · 310.0k tok · 1 fixing CI · 1 building
 
 ● 1. auto-claude/eval/graph-audit.ts exists and reads every queue in auto-claude/eval/graph-queues/
 ● 2. auto-claude 1.30.0: graphText draws at the width it is given with no 30-column floor
@@ -409,16 +387,14 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ fixing CI · PR #102 ──────────────────────────────────────────────────────────────────────────────────────┐
 │ ◑ 4. auto-claude 1.32.0: in the graph pane each node is a Button keyed node:<id> whose press toggles its   │
 │   detail                                                                                                   │
+│   25m · 310.0k tok                                                                                         │
 │   red 1 · CI failed: pane.test.tsx refuses a Box inside a Button on 2.1.311                                │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ building · PR #102 ───────────────────────────────────────────────────────────────────────────────────────┐
 │ ◐ 7. Make PR #102 ("auto-claude 1.32.0: in the graph pane each node is a Button ") pass again: CI failed   │
 │   (gh pr checks --required)                                                                                │
 │   fix of 4 · CI failed (gh pr checks --required)                                                           │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
 │ ○ 8. auto-claude 1.33.0: graphText's first line orders its counts by urgency                               │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -435,31 +411,27 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   be read prints its name and the …  │
 │   held: the PR touches a protected   │
 │   path and waits for a person        │
-└──────────────────────────────────────┘
 ┌─ in CI · PR #41 ─────────────────────┐
 │ ◑ 3. wc2 1.1.0: -w counts words      │
 │   split on any run of whitespace, …  │
-└──────────────────────────────────────┘
 ┌─ building ───────────────────────────┐
 │ ◐ 4. wc2 1.2.0: -l counts lines in   │
 │   every file it is given, and a …    │
-└──────────────────────────────────────┘
+│   25m · 310.0k tok                   │
 ◌ 5. wc2 1.3.0: the benchmark of a 2 GB…
+  waits: … ~/data/wc2/bench-corpus.done
 ┌─ pending · next ─────────────────────┐
 │ ○ 6. wc2 1.4.0: -m counts            │
 │   characters, not bytes, in UTF-8 …  │
-└──────────────────────────────────────┘
 ○ 7. wc2 1.5.0: --json prints one objec…
 ┌─ blocked ────────────────────────────┐
 │ ✕ 8. wc2 2.0.0: a TUI dashboard of   │
 │   word counts over time              │
 │   deferred (spec-ambiguous): the     │
 │   Goal names no dashboard, and the … │
-└──────────────────────────────────────┘
 ┌─ in CI · PR #116 · adopted ──────────┐
 │ ◑ 9. the parser fix lands as the     │
 │   person wrote it                    │
-└──────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -473,60 +445,52 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │ ✕ 2. wc2 1.0.1: a file that cannot be read prints its name and the   │
 │   reason on stderr and the exit code is 1                            │
 │   held: the PR touches a protected path and waits for a person       │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ in CI · PR #41 ─────────────────────────────────────────────────────┐
 │ ◑ 3. wc2 1.1.0: -w counts words split on any run of whitespace,      │
 │   unicode spaces included                                            │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ building ───────────────────────────────────────────────────────────┐
 │ ◐ 4. wc2 1.2.0: -l counts lines in every file it is given, and a     │
 │   total line follows when there are two or more files                │
-└──────────────────────────────────────────────────────────────────────┘
+│   25m · 310.0k tok                                                   │
 ◌ 5. wc2 1.3.0: the benchmark of a 2 GB file finishes under 10 s on the…
+  waits: test -f ~/data/wc2/bench-corpus.done
 ┌─ pending · next ─────────────────────────────────────────────────────┐
 │ ○ 6. wc2 1.4.0: -m counts characters, not bytes, in UTF-8 files      │
-└──────────────────────────────────────────────────────────────────────┘
 ○ 7. wc2 1.5.0: --json prints one object per file with bytes, words, li…
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 8. wc2 2.0.0: a TUI dashboard of word counts over time             │
 │   deferred (spec-ambiguous): the Goal names no dashboard, and the    │
 │   check cannot say what a good one draws                             │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ in CI · PR #116 · adopted ──────────────────────────────────────────┐
 │ ◑ 9. the parser fix lands as the person wrote it                     │
-└──────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
 ### 110 columns
 
 ```text
-1/9 merged · 1 held · 1 blocked · 2 in CI · 1 building · 1 waiting
+1/9 merged · 25m · 310.0k tok · 1 held · 1 blocked · 2 in CI · 1 building · 1 waiting
 
 ● 1. wc2 1.0.0: wc2 prints the byte count of each file it is given, one line per file, as wc -c does
 ┌─ held · PR #40 ────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 2. wc2 1.0.1: a file that cannot be read prints its name and the reason on stderr and the exit code is 1 │
 │   held: the PR touches a protected path and waits for a person                                             │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ in CI · PR #41 ───────────────────────────────────────────────────────────────────────────────────────────┐
 │ ◑ 3. wc2 1.1.0: -w counts words split on any run of whitespace, unicode spaces included                    │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ building ─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ◐ 4. wc2 1.2.0: -l counts lines in every file it is given, and a total line follows when there are two or  │
 │   more files                                                                                               │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+│   25m · 310.0k tok                                                                                         │
 ◌ 5. wc2 1.3.0: the benchmark of a 2 GB file finishes under 10 s on the CI runner, measured three times
+  waits: test -f ~/data/wc2/bench-corpus.done
 ┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
 │ ○ 6. wc2 1.4.0: -m counts characters, not bytes, in UTF-8 files                                            │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ 7. wc2 1.5.0: --json prints one object per file with bytes, words, lines and chars
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 8. wc2 2.0.0: a TUI dashboard of word counts over time                                                   │
 │   deferred (spec-ambiguous): the Goal names no dashboard, and the check cannot say what a good one draws   │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ in CI · PR #116 · adopted ────────────────────────────────────────────────────────────────────────────────┐
 │ ◑ 9. the parser fix lands as the person wrote it                                                           │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
 ```
 
@@ -544,11 +508,10 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ building ───────────────────────────┐
 │ ◐ 15. [AGT-4926] e2e 3: make the     │
 │   linear-agent docs nicer: what …    │
-└──────────────────────────────────────┘
+│   25m · 310.0k tok                   │
 ┌─ pending · next ─────────────────────┐
 │ ○ 16. … the comments and changes on  │
 │   AGT-4926 since …                   │
-└──────────────────────────────────────┘
 ○ 17. … 2026-11-22T14:15:56.403Z are ha…
 ○ 18. fixtures/factory-v1 exists as the…
 ○ 19. auto-claude: auto-claude/hooks/hi…
@@ -559,7 +522,7 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ### 72 columns
 
 ```text
-14/20 merged · 1 building
+14/20 merged · 25m · 310.0k tok · 1 building
 
 ● 1-11 · 11 merged
 ● 12. [AGT-4927] linear-agent/README.md links back to the root README (…
@@ -568,11 +531,10 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ building ───────────────────────────────────────────────────────────┐
 │ ◐ 15. [AGT-4926] e2e 3: make the linear-agent docs nicer: what       │
 │   Linear AGT-4926 asks (delegated to auto-claude) is resolved on …   │
-└──────────────────────────────────────────────────────────────────────┘
+│   25m · 310.0k tok                                                   │
 ┌─ pending · next ─────────────────────────────────────────────────────┐
 │ ○ 16. … the comments and changes on AGT-4926 since                   │
 │   2026-11-22T14:14:52.917Z are handled on this branch (read it …     │
-└──────────────────────────────────────────────────────────────────────┘
 ○ 17. … 2026-11-22T14:15:56.403Z are handled on this branch (read it fi…
 ○ 18. fixtures/factory-v1 exists as the contract for the next milestone…
 ○ 19. auto-claude: auto-claude/hooks/hidden.ts implements parseHidden, …
@@ -583,7 +545,7 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ### 110 columns
 
 ```text
-14/20 merged · 1 building
+14/20 merged · 25m · 310.0k tok · 1 building
 
 ● 1-11 · 11 merged
 ● 12. [AGT-4927] linear-agent/README.md links back to the root README (`../README.md`) within its first 12 li…
@@ -592,11 +554,10 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ building ─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ◐ 15. [AGT-4926] e2e 3: make the linear-agent docs nicer: what Linear AGT-4926 asks (delegated to          │
 │   auto-claude) is resolved on this branch                                                                  │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+│   25m · 310.0k tok                                                                                         │
 ┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
 │ ○ 16. … the comments and changes on AGT-4926 since 2026-11-22T14:14:52.917Z are handled on this branch     │
 │   (read it first: get_issue and list_comments on AGT-4926; never change its state or comment on it: …      │
-└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ○ 17. … 2026-11-22T14:15:56.403Z are handled on this branch (read it first: get_issue and list_comments on AG…
 ○ 18. fixtures/factory-v1 exists as the contract for the next milestones and is written before any implementa…
 ○ 19. auto-claude: auto-claude/hooks/hidden.ts implements parseHidden, hiddenFor, hiddenRefusal and checkoutI…

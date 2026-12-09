@@ -1456,7 +1456,7 @@ describe('the graph by urgency (1.33.0)', () => {
     const box = (text: string, id: number) => {
       const lines = text.split('\n')
       const at = lines.findIndex(l => new RegExp(`^│ \\S ${id}\\.`).test(l))
-      return lines.slice(at, lines.findIndex((l, i) => i > at && l.startsWith('└'))).map(l => l.slice(2, -2).trimEnd())
+      return lines.slice(at, [...lines, ''].findIndex((l, i) => i > at && !l.startsWith('│'))).map(l => l.slice(2, -2).trimEnd())
     }
     const text = graphText(buildGraph(parseQueue(q), [], undefined), 50)
     expect(box(text, 1)).toEqual(['✕ 1. milestone 1', '  deferred 11-22 14:15 (spec-ambiguous): the', '  line names no section and no end state, so …'])
@@ -1580,6 +1580,38 @@ describe('CI fix goals in their milestone (1.36.0)', () => {
   })
 })
 
+describe('room in the boxes and waits that explain themselves (1.37.0)', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z')
+  const waits = { train: { since: now - 130 * 60_000, progressOut: 'epoch 3/10  loss 0.41' }, other: { since: now - 5 * 60_000 } }
+  const q = '- [x] a :: check: t\n- [ ] b :: check: t\n- [ ] train :: check: t :: after: test -f /tmp/done :: progress: tail -1 log\n- [ ] other :: check: t :: after: test -f /tmp/other-done'
+
+  test('a box has a top rule with its state and no bottom rule (1.37.0)', () => {
+    const lines = graphText(buildGraph(parseQueue(q), [], 'b'), 60).split('\n')
+    expect(lines.some(l => l.startsWith('└'))).toBe(false)
+    expect(lines.filter(l => l.startsWith('┌'))).toEqual([expect.stringMatching(/^┌─ building ─+┐$/), expect.stringMatching(/^┌─ waiting · next ─+┐$/)])
+    expect(lines[lines.indexOf(lines.find(l => l.startsWith('┌─ building'))!) + 1]).toMatch(/^│ ◐ 2\. b +│$/)
+  })
+
+  test('the next waiting node, boxed, shows how long it has waited and its last progress line; its detail says the same (1.37.0)', () => {
+    const nodes = buildGraph(parseQueue(q), [], 'b', undefined, {}, { now, waits })
+    expect(nodes[2]).toMatchObject({ state: 'waiting', waitedMs: 130 * 60_000, progress: 'epoch 3/10 loss 0.41' })
+    const text = graphText(nodes, 72)
+    expect(text).toContain('│   waited 2h10m · epoch 3/10 loss 0.41')
+    expect(detailLines(nodes[2]!, 72)).toEqual(expect.arrayContaining(['  waited: 2h10m', '  progress: epoch 3/10 loss 0.41']))
+  })
+
+  test('a waiting row that is not next shows the end of what it waits on and how long, under its title (1.37.0)', () => {
+    const nodes = buildGraph(parseQueue(q), [], 'b', undefined, {}, { now, waits })
+    const lines = graphText(nodes, 40).split('\n')
+    const at = lines.indexOf('◌ 4. other')
+    expect(at).toBeGreaterThan(0)
+    expect(lines.slice(at + 1, at + 3)).toEqual(['  waits: test -f /tmp/other-done', '  waited 5m'])
+    // A last word too long for the label line goes whole onto a line of its own.
+    const long = buildGraph(parseQueue('- [ ] b :: check: t\n- [ ] w :: check: t :: after: false\n- [ ] c :: check: t :: after: git show origin/main:auto-claude/hooks/shell.ts'), [], 'b')
+    expect(graphText(long, 40).split('\n').slice(-2)).toEqual(['  waits: …', '  origin/main:auto-claude/hooks/shell.ts'])
+  })
+})
+
 describe('model and time per milestone (1.29.0)', () => {
   test('a model is labelled by its family and effort', () => {
     expect(modelLabel('claude-opus-5-5', 'high')).toBe('opus·high')
@@ -1654,7 +1686,7 @@ describe('the graph text at any width (1.30.0)', () => {
     const box = (text: string, id: number) => {
       const lines = text.split('\n')
       const at = lines.findIndex(l => new RegExp(`^│ \\S ${id}\\.`).test(l))
-      return lines.slice(at, lines.findIndex((l, i) => i > at && l.startsWith('└'))).map(l => l.slice(2, -2).trimEnd())
+      return lines.slice(at, [...lines, ''].findIndex((l, i) => i > at && !l.startsWith('│'))).map(l => l.slice(2, -2).trimEnd())
     }
     expect(box(graphText(nodes, 60), 2)).toEqual(['◑ 2. auto-claude/eval/graph-audit.ts exists and, run by', '  bun from the repository root, reads every queue'])
     // Narrow: the second line gives up its last word to mark that more follows.

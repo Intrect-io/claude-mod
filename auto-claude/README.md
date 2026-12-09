@@ -172,7 +172,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0 to 1.36.0)
+## The graph view (1.28.0 to 1.37.0)
 
 `/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The milestone that starts next (the first pending one, or the first waiting one when none is pending) is marked `next`.
 
@@ -186,18 +186,14 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 ┌─ building ───────────────────────────────────────────────────────────┐
 │ ◐ 10. the graph text is drawn for the width it is shown at, and a    │
 │   title wraps at spaces over two lines                               │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ in CI · PR #104 ────────────────────────────────────────────────────┐
 │ ◑ 11. the first line counts what needs a person first                │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 12. the pane draws a glance where it is a widget                   │
 │   deferred 12-10 09:12 (human-decision): which seats the pane is     │
 │   drawn in is the person's call                                      │
-└──────────────────────────────────────────────────────────────────────┘
 ┌─ pending · next ─────────────────────────────────────────────────────┐
 │ ○ 13. the README redesign shows the history at a glance              │
-└──────────────────────────────────────────────────────────────────────┘
 ◌ 14. the release notes link every PR
 ○ Final check · pending
 ```
@@ -223,6 +219,8 @@ The same command opens a pane beside the chat (placed at any width, since you as
   - A milestone fixing CI shows how many runs were red and what failed (`red 2 · typecheck failed`).
   - A PR that waits for a person names up to five protected files it changes and the command that merges it (`/auto-claude approve <pr>`). Its detail repeats them in full.
   - A PR the person handed to the run with no queue line (merge_pr) is drawn after the milestones and before the Final check. It is not counted in the first line's N/M, which counts the lines of `goals.md`.
+- **Boxes have no bottom rule** (1.37.0): a box is its top rule, which carries the state, PR and `next`, and its rows. The line it saved goes to what the node says.
+- **A wait explains itself** (1.37.0). A waiting milestone shows the end of its `:: after:` command, how long it has waited (`waited 2h10m`) and the last line its `:: progress:` printed, boxed when it is next and under its row otherwise; a last word too long for the `waits:` line goes whole onto a line of its own. Its detail repeats them.
 - **A CI fix is drawn as part of its milestone** (1.36.0). When a PR's CI goes red, the driver queues a line `Make PR #N ("…") pass again: <cause>`. Such a line is now drawn under the milestone it repairs, with that milestone's PR:
   - Fixes that are met fold into one row per cause, with a count: `↳ fix of 3 ×2: CI failed (gh pr checks --required)`.
   - A fix being built is boxed under its milestone, with a line `fix of 3 · <cause>`.
@@ -720,6 +718,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.34.0**: the graph pane draws by its seat: a glance of at most three lines as a desktop widget, the whole graph elsewhere; `details` only while the pane has the keyboard, and it scrolls to what needs a person before the milestone being built
 - **1.35.0**: the graph draws what the run record says: an adopted PR in its real state after its line is marked, a hold's own reason, a fix's red count and cause, the protected files and the command for a PR that waits for a person, and PRs the person handed over as nodes of their own
 - **1.36.0**: CI fix lines are drawn under the milestone they repair, met ones folded by cause with a count; the first line's N/M counts milestones, not fixes, and a fix's cost goes to its milestone once
+- **1.37.0**: boxes lose their bottom rule; a waiting milestone shows the end of its wait, how long it has waited and its last progress line, as a box or under its row
 
 ## The loop
 
