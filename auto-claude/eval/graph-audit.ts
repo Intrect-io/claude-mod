@@ -28,8 +28,8 @@
 //   Every queue, the focus case included, is drawn under width, title, header, final, distinct,
 //   urgent and note at 30, 60 and 100 (urgent and note at 40 too).
 //   The definitions and thresholds above are fixed. A later renderer may change the layout, so
-//   the adapter (draw) and the layout readers (unframe, nodeLines, nodeText, headIndexes,
-//   lastHead) may be updated to read it, but nothing in INVARIANTS may be loosened.
+//   the adapter (draw) and the layout readers (unframe, nodeLines, idAbove, nodeText,
+//   headIndexes, lastHead) may be updated to read it, but nothing in INVARIANTS may be loosened.
 // Dependencies: bun.
 // Test Status: run by the auto-claude milestone checks from 2026-12-09 (run 56 onward).
 // Usage (from the repository root):
@@ -150,24 +150,42 @@ const isBottom = (line: string) => /^[└╰]/.test(line)
 const headOf = (id: number) => new RegExp(`^\\S+ ${id}\\.(?:\\s|$)`, 'u')
 const ANY_HEAD = /^\S+ (\d+\.(\s|$)|Final check\b)/u
 
-// The lines of node `id`: its box's lines (frame taken off) when it is boxed, else its own row.
+// The lines of node `id`: its box's lines (frame taken off) when it is boxed, else its row and
+// the indented line that carries its title on (1.33.0).
 function nodeLines(text: string, id: number): string[] | undefined {
   const lines = text.split('\n')
   const at = lines.findIndex(line => headOf(id).test(unframe(line)))
   if (at < 0) return undefined
   const top = lines.slice(0, at + 1).findLastIndex(isTop)
   const inBox = top >= 0 && !lines.slice(top + 1, at).some(isBottom) && lines[at]!.startsWith('│')
-  if (!inBox) return [unframe(lines[at]!)]
+  if (!inBox) {
+    const more = lines.slice(at + 1).findIndex(line => !/^ {2}\S/.test(line))
+    return lines.slice(at, more < 0 ? undefined : at + 1 + more).map(unframe)
+  }
   const end = lines.findIndex((line, i) => i > at && isBottom(line))
   return lines.slice(at, end < 0 ? undefined : end).map(unframe)
 }
 
-// The text of node `id`, head prefix taken off, its lines joined by single spaces.
+// The id of the node whose head is drawn nearest above node `id`'s.
+function idAbove(text: string, id: number): number | undefined {
+  const lines = text.split('\n').map(unframe)
+  const at = lines.findIndex(line => headOf(id).test(line))
+  const above = lines.slice(0, Math.max(at, 0)).findLast(line => /^\S+ \d+\.(\s|$)/u.test(line))
+  return above === undefined ? undefined : Number(/^\S+ (\d+)\./u.exec(above)![1])
+}
+
+// The text of node `id`, head prefix taken off, its lines joined by single spaces. A title the
+// renderer opens with `…` (1.33.0) starts as the node drawn above it does, so it is read as that
+// node's text followed by its own.
 function nodeText(text: string, id: number): string | undefined {
   const lines = nodeLines(text, id)
   if (lines === undefined) return undefined
   const [head, ...rest] = lines
-  return [head!.replace(headOf(id), ''), ...rest].join(' ').replace(/\s+/g, ' ').trim()
+  const own = [head!.replace(headOf(id), ''), ...rest].join(' ').replace(/\s+/g, ' ').trim()
+  if (!own.startsWith('… ')) return own
+  const above = idAbove(text, id)
+  const before = above === undefined ? undefined : nodeText(text, above)
+  return before === undefined ? own : `${before} ${own.slice(2)}`
 }
 
 // Every drawn line index that holds node `id`'s head.
