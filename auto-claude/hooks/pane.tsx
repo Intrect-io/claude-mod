@@ -6,6 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { GraphNode, GraphView, NodeState } from '../types'
 import { detailLines, focusNode, glanceLines, graphBlocks } from './graph'
+import type { GraphOptions } from './graph'
 
 export const GRAPH_PANE = 'auto-claude-graph'
 
@@ -32,9 +33,9 @@ export type PaneLine = { text: string; color?: string; bold?: boolean }
 
 export type PaneBlock = { key: string; id?: number; lines: PaneLine[] }
 
-export function paneBlocks(nodes: readonly GraphNode[], columns: number, live?: string): PaneBlock[] {
-  return graphBlocks(nodes, columns, live !== undefined ? { live } : {}).map(b => {
-    if (b.key === 'header') return { key: b.key, lines: b.lines.map((text, i) => (i === 0 ? { text, bold: true } : text.startsWith('!') ? { text, color: 'error' } : { text })) }
+export function paneBlocks(nodes: readonly GraphNode[], columns: number, opts: GraphOptions = {}): PaneBlock[] {
+  return graphBlocks(nodes, columns, opts).map(b => {
+    if (b.key === 'header') return { key: b.key, lines: b.lines.map((text, i) => (i === 0 ? { text, bold: true } : text.startsWith('!') ? { text, color: 'error' } : text.startsWith('■') ? { text, color: 'inactive' } : { text })) }
     const color = b.state === undefined ? undefined : STATE_COLOR[b.state]
     const isBox = b.lines[0]?.startsWith('┌') === true
     const id = b.key.startsWith('node:') ? Number(b.key.slice(5)) : undefined
@@ -42,7 +43,7 @@ export function paneBlocks(nodes: readonly GraphNode[], columns: number, live?: 
   })
 }
 
-const graphView = atom({ plugin: 'auto-claude', key: 'graph' } as const, null, { shape: 'graph-2' })
+const graphView = atom({ plugin: 'auto-claude', key: 'graphView' } as const, null, { shape: 'graph-2' })
 
 const openNodes = atom({ plugin: 'auto-claude', key: 'graphOpen' } as const, [] as number[], { shape: 'graph-open-1' })
 
@@ -52,8 +53,14 @@ export const toggled = (open: readonly number[], id: number): number[] => (open.
 
 export const toggledAll = (open: readonly number[], ids: readonly number[]): number[] => (ids.every(id => open.includes(id)) ? [] : [...ids])
 
-export async function setGraphNodes($: EngineInterface, nodes: GraphNode[], live?: string): Promise<void> {
-  const view: GraphView = { nodes, ...(live !== undefined ? { live } : {}) }
+export const viewOptions = (view: Partial<GraphView> | null | undefined): GraphOptions => ({
+  ...(view?.live !== undefined ? { live: view.live } : {}),
+  ...(view?.phase !== undefined ? { phase: view.phase } : {}),
+  ...(view?.why !== undefined ? { why: view.why } : {}),
+})
+
+export async function setGraphNodes($: EngineInterface, nodes: GraphNode[], opts: Omit<GraphView, 'nodes'> = {}): Promise<void> {
+  const view: GraphView = { nodes, ...viewOptions(opts) }
   if (JSON.stringify(await read($, graphView)) !== JSON.stringify(view)) await update($, graphView, () => view)
 }
 
@@ -74,7 +81,7 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
     const view = await read($, graphView)
     const nodes = view?.nodes ?? []
     if (e.props.placement === 'widget') {
-      const glance = glanceLines(nodes, e.props.bodyColumns, view?.live !== undefined ? { live: view.live } : {})
+      const glance = glanceLines(nodes, e.props.bodyColumns, viewOptions(view))
       if (glance.length === 0) return (
         <Text key="no-run" color="inactive">
           {NO_RUN}
@@ -92,7 +99,7 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
         </Box>
       )
     }
-    const blocks = nodes.length === 0 ? [] : paneBlocks(nodes, e.props.bodyColumns, view?.live)
+    const blocks = nodes.length === 0 ? [] : paneBlocks(nodes, e.props.bodyColumns, viewOptions(view))
     if (blocks.length === 0) return (
         <Text key="no-run" color="inactive">
           {NO_RUN}

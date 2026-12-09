@@ -4397,6 +4397,31 @@ describe('graph command (1.28.0)', () => {
     await ui.unmount()
   })
 
+  test('with the pane open a stopped run redraws it once: no building node, how it stopped, the Final check not run (1.40.0)', async ($, on) => {
+    const w = world(on)
+    on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)
+    const PANE = { plugin: 'auto-claude', component: 'Pane', requestId: 'auto-claude-graph', surface: 'terminal', props: { title: 'auto-claude', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
+    await planned($, w)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    let ui = await $.ui.mount(PANE)
+    expect((await ui.find({ type: 'Button', key: 'node:1' }))?.text).toContain('◐ 1. add() returns a+b')
+    await ui.unmount()
+    await cmd($, 'stop')
+    ui = await $.ui.mount(PANE)
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    expect(texts.some(t => t.includes('◐'))).toBe(false)
+    expect((await ui.find({ type: 'Button', key: 'node:1' }))?.text).toContain('○ 1. add() returns a+b')
+    expect(texts.some(t => t.startsWith('■ stopped'))).toBe(true)
+    expect(texts.some(t => t.includes('stopped while building'))).toBe(true)
+    expect(texts.at(-1)).toBe('○ Final check · not run · run stopped')
+    // The clock of the milestone it left does not run on.
+    const before = (await cmd($, 'graph')).text
+    await w.clock.advance(30 * MIN)
+    expect((await cmd($, 'graph')).text).toBe(before)
+    expect(before).toContain('■ stopped')
+    await ui.unmount()
+  })
+
   const GRAPH = { plugin: 'auto-claude', component: 'Pane', requestId: 'auto-claude-graph', surface: 'terminal', props: { title: 'auto-claude', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
   async function paneRun($: Engine, on: On, bodyColumns = 60) {
     const w = world(on)

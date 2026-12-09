@@ -172,7 +172,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0 to 1.39.0)
+## The graph view (1.28.0 to 1.40.0)
 
 `/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The milestone that starts next (the first pending one, or the first waiting one when none is pending) is marked `next`.
 
@@ -219,6 +219,7 @@ The same command opens a pane beside the chat (placed at any width, since you as
   - A milestone fixing CI shows how many runs were red and what failed (`red 2 · typecheck failed`).
   - A PR that waits for a person names up to five protected files it changes and the command that merges it (`/auto-claude approve <pr>`). Its detail repeats them in full.
   - A PR the person handed to the run with no queue line (merge_pr) is drawn after the milestones and before the Final check. It is not counted in the first line's N/M, which counts the lines of `goals.md`.
+- **A run that ended says so** (1.40.0). When a run stops or finishes, the open pane is drawn once more, as it ended. The line under the header reads `■ stopped: <why>` or `■ done: <why>`, in the pane, in its glance and in `/auto-claude graph`. The milestone it left is drawn pending, not building, with `stopped while building`, so its clock does not run on. A Final check that did not pass reads `not run · run stopped` (or `failed · run stopped`), never a bare `pending`. A run that is on, standby included, keeps its header as before.
 - **A live alarm is in the graph** (1.39.0). When the status line's live label is an alarm (it starts with `!`: stalled, needs you, driver hung, a wait whose job looks dead), the line under the graph's header carries it, in the pane, in its glance and in `/auto-claude graph`'s text, so a pane that looks calm is not a stalled run. The owner session writes the label with the nodes each time it writes its status piece.
 - **A stop says why** (1.38.0). A deferral note reads `(category) reason · deferred <stamp>`, so the reason comes before the stamp and survives a narrow pane. Titles get the same short stamps as notes. A title is drawn whole when it fits, and a shared start is elided only when at least three words of its own, not counting a stamp, are left.
 - **Boxes have no bottom rule** (1.37.0): a box is its top rule, which carries the state, PR and `next`, and its rows. The line it saved goes to what the node says.
@@ -723,6 +724,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.37.0**: boxes lose their bottom rule; a waiting milestone shows the end of its wait, how long it has waited and its last progress line, as a box or under its row
 - **1.38.0**: a deferral note reads `(category) reason` before its short stamp; titles get short stamps too; a title that fits is drawn whole, and a shared start is never elided down to a stamp
 - **1.39.0**: the first line drops `merged` before an urgent count and writes an overflow as `N more` (or `…`), never `+N`; the glance keeps its state at 30 columns and gives a third line to the live alarm or the deferral reason; an alarming live label is drawn under the graph's header
+- **1.40.0**: the open pane is redrawn when a run stops or finishes: `■ stopped: <why>` under the header, the milestone it left pending and not timed, the Final check `not run · run stopped`; the pane's state key is `graphView`
 
 ## The loop
 

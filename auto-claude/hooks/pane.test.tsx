@@ -210,3 +210,60 @@ test('a live alarm kept with the nodes is drawn in the widget glance and under t
   expect(texts.slice(0, 2)).toEqual([graphText(HELD, 60).split('\n')[0], '!stalled: CI stuck #97 45m'])
   await dock.unmount()
 })
+
+// The run of NODES after the person stopped it while milestone 2 was being built (1.40.0).
+const STOPPED: GraphNode[] = NODES.map(n => (n.id === 2 ? { ...n, state: 'pending', interrupted: true, cost: { tokens: 4_000 } } : n))
+const STOP_WHY = 'stopped by /auto-claude stop at 2026-12-10T09:14:00Z'
+
+test('a stopped run draws the milestone it left pending with no clock, says how it stopped, and its Final check did not run (1.40.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: STOPPED, phase: 'stopped', why: STOP_WHY } })
+  for (const bodyColumns of [40, 60, 100]) {
+    const ui = await mount($, 'terminal', 'dock', bodyColumns)
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    expect(texts.join('\n')).toBe(graphText(STOPPED, bodyColumns, { phase: 'stopped', why: STOP_WHY }))
+    expect(texts.some(t => t.includes('◐') || t.startsWith('┌─ building'))).toBe(false)
+    expect(texts[0]).toMatch(/^1\/5 merged/)
+    expect(texts[1]).toMatch(/^■ stopped: stopped by/)
+    expect(texts.some(t => t.includes('stopped while building'))).toBe(true)
+    expect(texts.at(-1)).toBe('○ Final check · not run · run stopped')
+    expect(texts).not.toContain('○ Final check · pending')
+    for (const t of texts) expect(cells(t)).toBeLessThanOrEqual(bodyColumns)
+    await ui.unmount()
+  }
+  const ui = await mount($, 'terminal', 'dock', 60)
+  expect((await ui.find({ type: 'Text', text: /^■ stopped/ }))?.props).toMatchObject({ color: 'inactive' })
+  expect((await ui.find({ type: 'Button', key: 'node:2' }))?.text).toContain('○ 2. the graph pane')
+  await ui.unmount()
+})
+
+test('a stopped or done run in the widget names how it ended on the glance, in at most 3 lines (1.40.0)', async ($, on) => {
+  let view: Record<string, unknown> = { nodes: STOPPED, phase: 'stopped', why: STOP_WHY }
+  on('state.get', () => ({ value: { value: { shape: 'graph-2', value: view }, version: 1 } }) as never)
+  for (const bodyColumns of [30, 60]) {
+    const ui = await mount($, 'desktop', 'widget', bodyColumns)
+    const glance = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    expect(glance.length).toBeLessThanOrEqual(3)
+    expect(glance.some(t => t.startsWith('■ stopped') || t.includes(' · ■ stopped'))).toBe(true)
+    for (const t of glance) expect(cells(t)).toBeLessThanOrEqual(bodyColumns)
+    await ui.unmount()
+  }
+  const merged: GraphNode[] = NODES.map(n => (n.final !== undefined ? { ...n, state: 'merged', final: 'passed' } : { ...n, state: 'merged', note: undefined }))
+  view = { nodes: merged, phase: 'done', why: 'the final check passed after 1 round(s)' }
+  const ui = await mount($, 'desktop', 'widget', 60)
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text)).toEqual(['5/5 merged · 13m · 88.0k tok', '■ done: the final check passed after 1 round(s)'])
+  await ui.unmount()
+  const dock = await mount($, 'terminal', 'dock', 60)
+  expect((await dock.findAll({ type: 'Text' })).map(t => t.text).at(-1)).toBe('● Final check · passed')
+  await dock.unmount()
+})
+
+test('a standby run keeps the header an active run draws: no end line, the Final check as it was (1.40.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES, phase: 'standby' } })
+  for (const placement of ['dock', 'widget']) {
+    const ui = await mount($, 'terminal', placement, 60)
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    expect(texts.some(t => t.includes('■'))).toBe(false)
+    if (placement === 'dock') expect(texts.join('\n')).toBe(graphText(NODES, 60))
+    await ui.unmount()
+  }
+})

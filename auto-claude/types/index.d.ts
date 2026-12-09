@@ -333,6 +333,9 @@ export type GraphNode = {
   // awaiting-human: the protected files its diff touches.
   protectedFiles?: string[]
   check?: string
+  // The milestone a stopped or done run was building when it ended (1.40.0): drawn pending, not
+  // building, so its clock does not run on.
+  interrupted?: boolean
   // What it took (1.29.0): wall time, every token kind summed, and the models by label.
   cost?: NodeCost
   // Set on the run's Final check, drawn after the milestones; its id is 0.
@@ -340,14 +343,14 @@ export type GraphNode = {
 }
 
 // live (1.39.0): the status line's live label as of the last write, drawn under the header when it
-// starts with '!'.
-export type GraphView = { nodes: GraphNode[]; live?: string }
+// starts with '!'. phase and why (1.40.0): the run's phase and, for a stopped or done run, its note.
+export type GraphView = { nodes: GraphNode[]; live?: string; phase?: AutoPhase; why?: string }
 
 declare module 'claude-code' {
   interface PluginState {
     'auto-claude': {
       piece: Shaped<string>
-      graph: Shaped<GraphView | null>
+      graphView: Shaped<GraphView | null>
       graphOpen: Shaped<number[]>
       goal: Shaped<Goal | null>
       view: Shaped<LoopView | null>
