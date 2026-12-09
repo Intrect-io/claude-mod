@@ -108,18 +108,18 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ blocked ────────────────────────────┐
 │ ✕ 4. [AGT-4926] e2e 3: make the      │
 │   linear-agent docs nicer: what …    │
-│   deferred 11-22 14:15               │
-│   (spec-ambiguous): AGT-4926 asks …  │
+│   (spec-ambiguous) AGT-4926 asks     │
+│   only to "make the linear-agent …   │
 ┌─ blocked ────────────────────────────┐
 │ ✕ 5. … the comments and changes on   │
-│   AGT-4926 since …                   │
-│   deferred 11-22 14:24               │
-│   (spec-ambiguous): No answer from … │
+│   AGT-4926 since 11-22 14:14 are …   │
+│   (spec-ambiguous) No answer from    │
+│   the person yet. Every comment on … │
 ┌─ blocked ────────────────────────────┐
-│ ✕ 6. … 2026-11-22T14:15:56.403Z are  │
-│   handled on this branch (read it …  │
-│   deferred 11-22 14:30               │
-│   (spec-ambiguous): There is still … │
+│ ✕ 6. … 14:15 are handled on this     │
+│   branch (read it first: get_issue … │
+│   (spec-ambiguous) There is still no │
+│   answer from the person. The only … │
 ○ Final check · pending
 ```
 
@@ -134,18 +134,18 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 4. [AGT-4926] e2e 3: make the linear-agent docs nicer: what Linear │
 │   AGT-4926 asks (delegated to auto-claude) is resolved on this …     │
-│   deferred 11-22 14:15 (spec-ambiguous): AGT-4926 asks only to "make │
-│   the linear-agent docs nicer". It names no section, no change and … │
+│   (spec-ambiguous) AGT-4926 asks only to "make the linear-agent docs │
+│   nicer". It names no section, no change and no end state, so no …   │
 ┌─ blocked ────────────────────────────────────────────────────────────┐
-│ ✕ 5. … the comments and changes on AGT-4926 since                    │
-│   2026-11-22T14:14:52.917Z are handled on this branch (read it …     │
-│   deferred 11-22 14:24 (spec-ambiguous): No answer from the person   │
-│   yet. Every comment on AGT-4926 since 14:14:52Z is auto-claude's …  │
+│ ✕ 5. … the comments and changes on AGT-4926 since 11-22 14:14 are    │
+│   handled on this branch (read it first: get_issue and …             │
+│   (spec-ambiguous) No answer from the person yet. Every comment on   │
+│   AGT-4926 since 14:14:52Z is auto-claude's own: two elicitations …  │
 ┌─ blocked ────────────────────────────────────────────────────────────┐
-│ ✕ 6. … 2026-11-22T14:15:56.403Z are handled on this branch (read it  │
-│   first: get_issue and list_comments on AGT-4926; never change its … │
-│   deferred 11-22 14:30 (spec-ambiguous): There is still no answer    │
-│   from the person. The only comments since 14:15:56Z are …           │
+│ ✕ 6. … 14:15 are handled on this branch (read it first: get_issue    │
+│   and list_comments on AGT-4926; never change its state or comment … │
+│   (spec-ambiguous) There is still no answer from the person. The     │
+│   only comments since 14:15:56Z are auto-claude's own: the app's …   │
 ○ Final check · pending
 ```
 
@@ -160,18 +160,18 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 4. [AGT-4926] e2e 3: make the linear-agent docs nicer: what Linear AGT-4926 asks (delegated to           │
 │   auto-claude) is resolved on this branch                                                                  │
-│   deferred 11-22 14:15 (spec-ambiguous): AGT-4926 asks only to "make the linear-agent docs nicer". It      │
-│   names no section, no change and no end state, so no deterministic check can prove it done. The person …  │
+│   (spec-ambiguous) AGT-4926 asks only to "make the linear-agent docs nicer". It names no section, no       │
+│   change and no end state, so no deterministic check can prove it done. The person needs to say which …    │
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ✕ 5. … the comments and changes on AGT-4926 since 2026-11-22T14:14:52.917Z are handled on this branch      │
-│   (read it first: get_issue and list_comments on AGT-4926; never change its state or comment on it: …      │
-│   deferred 11-22 14:24 (spec-ambiguous): No answer from the person yet. Every comment on AGT-4926 since    │
-│   14:14:52Z is auto-claude's own: two elicitations by the app user and one held note posted under the …    │
+│ ✕ 5. … the comments and changes on AGT-4926 since 11-22 14:14 are handled on this branch (read it first:   │
+│   get_issue and list_comments on AGT-4926; never change its state or comment on it: auto-claude does)      │
+│   (spec-ambiguous) No answer from the person yet. Every comment on AGT-4926 since 14:14:52Z is             │
+│   auto-claude's own: two elicitations by the app user and one held note posted under the person by the …   │
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ✕ 6. … 2026-11-22T14:15:56.403Z are handled on this branch (read it first: get_issue and list_comments on  │
-│   AGT-4926; never change its state or comment on it: auto-claude does)                                     │
-│   deferred 11-22 14:30 (spec-ambiguous): There is still no answer from the person. The only comments since │
-│   14:15:56Z are auto-claude's own: the app's elicitation at 14:24:49 and the MCP sync's held note under …  │
+│ ✕ 6. … 14:15 are handled on this branch (read it first: get_issue and list_comments on AGT-4926; never     │
+│   change its state or comment on it: auto-claude does)                                                     │
+│   (spec-ambiguous) There is still no answer from the person. The only comments since 14:15:56Z are         │
+│   auto-claude's own: the app's elicitation at 14:24:49 and the MCP sync's held note under the person at …  │
 ○ Final check · pending
 ```
 
@@ -196,12 +196,13 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
   waits: … on origin/main
 ┌─ blocked ────────────────────────────┐
 │ ✕ 6. [AGT-4926] follow-up since      │
-│   2026-11-29T09:06:17Z               │
-│   deferred (spec-ambiguous): only    │
+│   11-29 09:06                        │
+│   (spec-ambiguous) only              │
 │   auto-claude's own elicitation …    │
 ┌─ blocked ────────────────────────────┐
-│ ✕ 7. … 2026-11-29T09:09:02Z          │
-│   deferred (spec-ambiguous): only    │
+│ ✕ 7. [AGT-4926] follow-up since      │
+│   11-29 09:09                        │
+│   (spec-ambiguous) only              │
 │   auto-claude's own deferral note …  │
 ○ Final check · pending
 ```
@@ -223,13 +224,13 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ◌ 5. .claude/protected.json additionally lists auto-claude/hooks/hidden…
   waits: hidden.ts, anomaly.ts and anomaly-runs.json on origin/main
 ┌─ blocked ────────────────────────────────────────────────────────────┐
-│ ✕ 6. [AGT-4926] follow-up since 2026-11-29T09:06:17Z                 │
-│   deferred (spec-ambiguous): only auto-claude's own elicitation      │
-│   since then                                                         │
+│ ✕ 6. [AGT-4926] follow-up since 11-29 09:06                          │
+│   (spec-ambiguous) only auto-claude's own elicitation since then ·   │
+│   deferred                                                           │
 ┌─ blocked ────────────────────────────────────────────────────────────┐
-│ ✕ 7. … 2026-11-29T09:09:02Z                                          │
-│   deferred (spec-ambiguous): only auto-claude's own deferral note    │
-│   since then; issue cancelled by the person 10:42                    │
+│ ✕ 7. [AGT-4926] follow-up since 11-29 09:09                          │
+│   (spec-ambiguous) only auto-claude's own deferral note since then;  │
+│   issue cancelled by the person 10:42 · deferred                     │
 ○ Final check · pending
 ```
 
@@ -250,12 +251,12 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ◌ 5. .claude/protected.json additionally lists auto-claude/hooks/hidden.ts and auto-claude/hooks/anomaly.ts, …
   waits: hidden.ts, anomaly.ts and anomaly-runs.json on origin/main
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ✕ 6. [AGT-4926] follow-up since 2026-11-29T09:06:17Z                                                       │
-│   deferred (spec-ambiguous): only auto-claude's own elicitation since then                                 │
+│ ✕ 6. [AGT-4926] follow-up since 11-29 09:06                                                                │
+│   (spec-ambiguous) only auto-claude's own elicitation since then · deferred                                │
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ✕ 7. … 2026-11-29T09:09:02Z                                                                                │
-│   deferred (spec-ambiguous): only auto-claude's own deferral note since then; issue cancelled by the       │
-│   person 10:42                                                                                             │
+│ ✕ 7. [AGT-4926] follow-up since 11-29 09:09                                                                │
+│   (spec-ambiguous) only auto-claude's own deferral note since then; issue cancelled by the person 10:42 ·  │
+│   deferred                                                                                                 │
 ○ Final check · pending
 ```
 
@@ -269,8 +270,8 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ blocked ────────────────────────────┐
 │ ✕ 1. auto-claude 1.21.0: a new       │
 │   auto-claude/hooks/options.ts …     │
-│   deferred 11-29 11:11               │
-│   (spec-ambiguous): The line's …     │
+│   (spec-ambiguous) The line's        │
+│   inkblot case …                     │
 ● 2. auto-claude 1.21.1: shared/shell.t…
 ● 3. auto-claude 1.22.0: auto-claude/ho…
 ● 4. auto-claude 1.23.0: while a run is…
@@ -289,8 +290,8 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 1. auto-claude 1.21.0: a new auto-claude/hooks/options.ts exports  │
 │   parseOptions(raw) that turns the userConfig values into numbers …  │
-│   deferred 11-29 11:11 (spec-ambiguous): The line's inkblot case     │
-│   options-ignored-named needs a session whose config holds an …      │
+│   (spec-ambiguous) The line's inkblot case options-ignored-named     │
+│   needs a session whose config holds an invalid maxMerges that is …  │
 ● 2. auto-claude 1.21.1: shared/shell.ts is a quote-aware shell lexer p…
 ● 3. auto-claude 1.22.0: auto-claude/hooks/guard.ts checkPath resolves …
 ● 4. auto-claude 1.23.0: while a run is on, auto-claude/hooks/guard.ts …
@@ -310,8 +311,8 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 1. auto-claude 1.21.0: a new auto-claude/hooks/options.ts exports parseOptions(raw) that turns the       │
 │   userConfig values into numbers with a default and a range for every numeric option register.ts reads …   │
-│   deferred 11-29 11:11 (spec-ambiguous): The line's inkblot case options-ignored-named needs a session     │
-│   whose config holds an invalid maxMerges that is ignored with its default, but the engine validates …     │
+│   (spec-ambiguous) The line's inkblot case options-ignored-named needs a session whose config holds an     │
+│   invalid maxMerges that is ignored with its default, but the engine validates userConfig types and …      │
 ● 2. auto-claude 1.21.1: shared/shell.ts is a quote-aware shell lexer ported from the factory-v1 reference (f…
 ● 3. auto-claude 1.22.0: auto-claude/hooks/guard.ts checkPath resolves the path (relative paths against the w…
 ● 4. auto-claude 1.23.0: while a run is on, auto-claude/hooks/guard.ts and auto-claude/hooks/loop.ts refuse t…
@@ -427,8 +428,8 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ┌─ blocked ────────────────────────────┐
 │ ✕ 8. wc2 2.0.0: a TUI dashboard of   │
 │   word counts over time              │
-│   deferred (spec-ambiguous): the     │
-│   Goal names no dashboard, and the … │
+│   (spec-ambiguous) the Goal names no │
+│   dashboard, and the check cannot …  │
 ┌─ in CI · PR #116 · adopted ──────────┐
 │ ◑ 9. the parser fix lands as the     │
 │   person wrote it                    │
@@ -459,8 +460,8 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ○ 7. wc2 1.5.0: --json prints one object per file with bytes, words, li…
 ┌─ blocked ────────────────────────────────────────────────────────────┐
 │ ✕ 8. wc2 2.0.0: a TUI dashboard of word counts over time             │
-│   deferred (spec-ambiguous): the Goal names no dashboard, and the    │
-│   check cannot say what a good one draws                             │
+│   (spec-ambiguous) the Goal names no dashboard, and the check cannot │
+│   say what a good one draws · deferred                               │
 ┌─ in CI · PR #116 · adopted ──────────────────────────────────────────┐
 │ ◑ 9. the parser fix lands as the person wrote it                     │
 ○ Final check · pending
@@ -488,7 +489,7 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ○ 7. wc2 1.5.0: --json prints one object per file with bytes, words, lines and chars
 ┌─ blocked ──────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ ✕ 8. wc2 2.0.0: a TUI dashboard of word counts over time                                                   │
-│   deferred (spec-ambiguous): the Goal names no dashboard, and the check cannot say what a good one draws   │
+│   (spec-ambiguous) the Goal names no dashboard, and the check cannot say what a good one draws · deferred  │
 ┌─ in CI · PR #116 · adopted ────────────────────────────────────────────────────────────────────────────────┐
 │ ◑ 9. the parser fix lands as the person wrote it                                                           │
 ○ Final check · pending
@@ -511,8 +512,8 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   25m · 310.0k tok                   │
 ┌─ pending · next ─────────────────────┐
 │ ○ 16. … the comments and changes on  │
-│   AGT-4926 since …                   │
-○ 17. … 2026-11-22T14:15:56.403Z are ha…
+│   AGT-4926 since 11-22 14:14 are …   │
+○ 17. … 14:15 are handled on this branc…
 ○ 18. fixtures/factory-v1 exists as the…
 ○ 19. auto-claude: auto-claude/hooks/hi…
 ○ 20. auto-claude: auto-claude/hooks/an…
@@ -533,9 +534,9 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   Linear AGT-4926 asks (delegated to auto-claude) is resolved on …   │
 │   25m · 310.0k tok                                                   │
 ┌─ pending · next ─────────────────────────────────────────────────────┐
-│ ○ 16. … the comments and changes on AGT-4926 since                   │
-│   2026-11-22T14:14:52.917Z are handled on this branch (read it …     │
-○ 17. … 2026-11-22T14:15:56.403Z are handled on this branch (read it fi…
+│ ○ 16. … the comments and changes on AGT-4926 since 11-22 14:14 are   │
+│   handled on this branch (read it first: get_issue and …             │
+○ 17. … 14:15 are handled on this branch (read it first: get_issue and …
 ○ 18. fixtures/factory-v1 exists as the contract for the next milestone…
 ○ 19. auto-claude: auto-claude/hooks/hidden.ts implements parseHidden, …
 ○ 20. auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls ex…
@@ -556,9 +557,9 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 │   auto-claude) is resolved on this branch                                                                  │
 │   25m · 310.0k tok                                                                                         │
 ┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
-│ ○ 16. … the comments and changes on AGT-4926 since 2026-11-22T14:14:52.917Z are handled on this branch     │
-│   (read it first: get_issue and list_comments on AGT-4926; never change its state or comment on it: …      │
-○ 17. … 2026-11-22T14:15:56.403Z are handled on this branch (read it first: get_issue and list_comments on AG…
+│ ○ 16. … the comments and changes on AGT-4926 since 11-22 14:14 are handled on this branch (read it first:  │
+│   get_issue and list_comments on AGT-4926; never change its state or comment on it: auto-claude does)      │
+○ 17. … 14:15 are handled on this branch (read it first: get_issue and list_comments on AGT-4926; never chang…
 ○ 18. fixtures/factory-v1 exists as the contract for the next milestones and is written before any implementa…
 ○ 19. auto-claude: auto-claude/hooks/hidden.ts implements parseHidden, hiddenFor, hiddenRefusal and checkoutI…
 ○ 20. auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls exactly as fixtures/factory-v1/README.md…
