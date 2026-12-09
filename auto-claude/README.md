@@ -238,7 +238,7 @@ A pane left from 1.30.0 or earlier says there is no run until the next status up
 
 ### Checking the drawing
 
-`bun auto-claude/eval/graph-audit.ts` checks sixteen properties of the text on recorded queues and writes `eval/graph-audit.json`:
+`bun auto-claude/eval/graph-audit.ts` checks twenty-three properties of the text on recorded queues and inline cases, and writes `eval/graph-audit.json`:
 
 - `width`: no line is wider than the width it was drawn for.
 - `title`: every open milestone's title can be read from its node.
@@ -256,6 +256,16 @@ A pane left from 1.30.0 or earlier says there is no run until the next status up
 - `why`: a held or blocked milestone shows the first three words of its deferral reason at 40 columns, not only the category.
 - `stamps`: no line carries a raw ISO timestamp.
 - `own`: a title drawn with `…` for the prefix it shares with the node above still shows three words of its own that are not a timestamp.
+
+Seven more (run 4) draw their own cases, which the sixteen never see:
+
+- `empty`: a run with no milestones (planning, or done or stopped with nothing to build) is drawn as a run: `plan` on the first line, or `■ done: <why>`, and the glance carries a live alarm.
+- `record`: an approved PR no longer asks for approval or counts as waiting for a person; after a stop, CI nobody watches is tagged `unwatched` and not counted as in CI; a --queue branch is `built`, not merged; a stacked ship waits on its parent's PR instead of reading `pushing`.
+- `finalhead`: the glance names a failed or running Final check `Final check`, and one that failed while CI runs on the default branch says CI, not `next round`.
+- `wide`: Hangul, Chinese and emoji titles fit their width as the terminal measures them (16 to 100 columns), boxes keep one width, and a spaceless Chinese title being built shows at least 30 of its 35 characters at 40.
+- `detail`: at 30 and 40 columns a node's detail clips nothing, carries no raw timestamp, and keeps a protected file and a wait command's file name whole.
+- `narrow`: no fixture draws a blank framed line at 16 or 20 columns.
+- `ship`: with nothing building, the glance names the milestone that fixes CI.
 
 The report keeps a `baseline`, what failed on the renderer each invariant was first run against. `--require width,title,focus,header,final` exits 1 when a named invariant fails, and 2 on an unknown name. `--gallery` writes [`docs/graph-gallery.md`](docs/graph-gallery.md), the same queues drawn at 40, 72 and 110 columns with what to look for, and `--gallery --check` fails when it is out of date.
 

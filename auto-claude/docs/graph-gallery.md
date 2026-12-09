@@ -656,20 +656,27 @@ A planner reads this gallery, with `bun auto-claude/eval/graph-audit.ts`, to jud
 It plans only a defect it can point at in a block above. The invariant that holds each point is
 named in brackets:
 
-1. **Width** [width]. A line runs past its block's width, or a box breaks when the width shrinks.
+1. **Width** [width, wide, narrow]. A line runs past its block's width, a wide character (Hangul,
+   Chinese, emoji) is measured as one cell, or a box breaks or draws blank lines when the width
+   shrinks.
 2. **Titles** [title, distinct]. A node not done cannot be told from its neighbours by its title.
    Its condition is clipped before the words that name it, or two nodes draw the same text.
 3. **Focus** [focus, next]. The node being built, or the next one, is not on the first screen
    (about 20 lines), pushed down by finished work or by boxes for lines that only wait.
-4. **Progress** [header, urgent, tally, glance]. How far the run is (N/M) is not on the first
-   line, a count that needs a person (waits for a person, held, blocked) is cut from it, an
-   overflow is a bare number, or the minimized glance does not say what its node is doing.
-5. **States.** Two states look the same without colour. The glyph and the label must tell
-   building, in CI, held, waiting, blocked, adopted and done apart.
-6. **The end** [final]. The run's Final check is not drawn, or its state is not shown.
-7. **Detail** [note, waits, why, stamps, own]. What a line waits on, its note's deferral category
-   or reason, PR or cost is lost, a raw timestamp takes the room, an elided title says nothing of
-   its own, or it repeats what the head says.
+4. **Progress** [header, urgent, tally, glance, empty, ship]. How far the run is (N/M) is not on
+   the first line, a count that needs a person (waits for a person, held, blocked) is cut from
+   it, an overflow is a bare number, the minimized glance does not say what its node is doing or
+   misses the PR that fixes CI, or a run with no milestones (planning, or ended with nothing to
+   build) is drawn as no run.
+5. **States** [record]. Two states look the same without colour, or a node keeps a state the run
+   record moved past: an approved PR still asks for approval, CI nobody watches after a stop is
+   counted live, a --queue branch is called merged, a stacked one pushing. The glyph and the
+   label must tell building, in CI, held, waiting, blocked, adopted and done apart.
+6. **The end** [final, finalhead]. The run's Final check is not drawn, its state is not shown,
+   the glance draws it as a node with no name, or one waiting for CI says it waits for a round.
+7. **Detail** [note, waits, why, stamps, own, detail]. What a line waits on, its note's deferral
+   category or reason, PR or cost is lost, a raw timestamp takes the room, an elided title says
+   nothing of its own, a detail line clips the file it names, or it repeats what the head says.
 8. **Noise** [frame]. Lines that carry nothing a reader needs, such as bare frame, connectors,
    empty rows or repeated labels, take room the nodes need.
 
