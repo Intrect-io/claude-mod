@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
+import { paneLines } from './pane'
+
 const PANE = {
   plugin: 'auto-claude',
   component: 'Pane',
@@ -23,4 +25,17 @@ test('with no graph written yet the pane says there is no run', async ($, on) =>
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text' }))?.text).toContain('No auto-claude run')
   await ui.unmount()
+})
+
+test('each box takes its state colour, the head line is bold, the count is dim', () => {
+  const lines = paneLines(['┌──┐', '│ ● 1. add │', '│   merged │', '└──┘', '  │', '┌──┐', '│ ◐ 2. sub │', '│   building │', '└──┘', '┌──┐', '│ ○ 3. mul │', '└──┘', '', '1/3 merged'].join('\n'))
+  expect(lines[1]).toMatchObject({ color: 'success', bold: true })
+  expect(lines[2]).toMatchObject({ color: 'success' })
+  expect(lines[3]).toMatchObject({ color: 'success' })
+  expect(lines[4]).toMatchObject({ color: 'inactive' })
+  expect(lines[6]).toMatchObject({ color: 'suggestion', bold: true })
+  expect(lines[7]).toMatchObject({ color: 'suggestion' })
+  // A pending box has no colour of its own: the theme's text.
+  expect(lines[10]!.color).toBeUndefined()
+  expect(lines[13]).toMatchObject({ color: 'inactive' })
 })

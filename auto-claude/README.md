@@ -176,7 +176,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 
 `/auto-claude graph` draws the run as a graph: one box per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR. PRs adopted with `:: pr:` are drawn as lines of their own. The first pending line is marked `next`.
 
-The same command opens a pane beside the chat (placed at any width, since you asked for it). The pane follows the run: it is redrawn each time the status piece is. A terminal too narrow for a pane gets the text in the command's answer.
+The same command opens a pane beside the chat (placed at any width, since you asked for it). The pane follows the run: it is redrawn each time the status piece is, and each box takes its state's colour from the theme (merged green, building blue, shipping yellow, held or blocked red, waiting grey). A terminal too narrow for a pane gets the text in the command's answer.
 
 The picture of a run as a graph, and the idea of reading it at a glance, come from oh-my-hermes' `dag-ulw` (MIT, rlaope); the model and code are this repository's own. Nothing runs in parallel here: milestones still start one after another, with the CI stacking of 1.1.0. Dependencies between milestones (`:: needs:`) are not part of this release.
 
