@@ -197,3 +197,16 @@ test('the pane scrolls to a node waiting for a person first, then a held or bloc
   }
   expect(scrolled).toEqual([2, 4, 5, 4, 3])
 })
+
+test('a live alarm kept with the nodes is drawn in the widget glance and under the graph header (1.39.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: HELD, live: '!stalled: CI stuck #97 45m' } })
+  const widget = await mount($, 'terminal', 'widget', 60)
+  const glance = (await widget.findAll({ type: 'Text' })).map(t => t.text)
+  expect(glance).toHaveLength(3)
+  expect(glance[2]).toBe('!stalled: CI stuck #97 45m')
+  await widget.unmount()
+  const dock = await mount($, 'terminal', 'dock', 60)
+  const texts = (await dock.findAll({ type: 'Text' })).map(t => t.text)
+  expect(texts.slice(0, 2)).toEqual([graphText(HELD, 60).split('\n')[0], '!stalled: CI stuck #97 45m'])
+  await dock.unmount()
+})

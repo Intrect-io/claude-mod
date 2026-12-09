@@ -322,6 +322,7 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
   const bang = label.startsWith('!') ? '!' : ''
   const what = label.replace(/^!/, '')
   if (r.phase === 'standby') {
+    await refreshGraphPane($, r.root, label).catch(() => undefined)
     await segment($, `${bang}auto·${what}·c${r.cycle ?? 0}`, undefined, REWRITE_MS)
     return
   }
@@ -331,7 +332,7 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
     const items = queue === undefined ? [] : parseQueue(queue)
     detail = `M${items.filter(i => i.mark !== ' ').length}/${items.length}`
   }
-  const nodes = await refreshGraphPane($, r.root).catch(() => undefined)
+  const nodes = await refreshGraphPane($, r.root, label).catch(() => undefined)
   const to = nodes === undefined ? undefined : scrollTarget(nodes, paneScrolledToNode)
   if (to !== undefined) {
     paneScrolledToNode = to
@@ -2682,10 +2683,10 @@ async function graphNodes($: EngineInterface, root: string): Promise<GraphNode[]
 }
 
 // The open graph pane follows the run: its nodes are written with the status piece.
-async function refreshGraphPane($: EngineInterface, root: string): Promise<GraphNode[] | undefined> {
+async function refreshGraphPane($: EngineInterface, root: string, live?: string): Promise<GraphNode[] | undefined> {
   if (!(await graphPaneOpen($))) return undefined
   const nodes = await graphNodes($, root)
-  if (nodes !== undefined) await setGraphNodes($, nodes)
+  if (nodes !== undefined) await setGraphNodes($, nodes, live)
   return nodes
 }
 

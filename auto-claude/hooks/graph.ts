@@ -327,16 +327,24 @@ function headerText(steps: readonly GraphNode[], width: number): string {
   const ms = steps.reduce((sum, n) => sum + (n.cost?.ms ?? 0), 0)
   const tokens = steps.reduce((sum, n) => sum + (n.cost?.tokens ?? 0), 0)
   const totals = [...(ms > 0 ? [shortDuration(ms)] : []), ...(tokens > 0 ? [`${shortCount(tokens)} tok`] : [])]
-  const first = `${done}/${lines.length} merged`
+  const count = `${done}/${lines.length}`
+  const firsts = [`${count} merged`, count]
   const line = (parts: string[]) => parts.join(' · ')
-  const all = line([first, ...totals, ...tally.map(t => t.text)])
+  const all = line([firsts[0]!, ...totals, ...tally.map(t => t.text)])
   if (cells(all) <= width) return all
   for (let kept = tally.length; kept >= 0; kept--) {
     const left = tally.slice(kept).reduce((sum, t) => sum + t.count, 0)
-    const text = line([first, ...tally.slice(0, kept).map(t => t.text), ...(left > 0 ? [`+${left}`] : [])])
-    if (cells(text) <= width) return text
+    const shown = line(tally.slice(0, kept).map(t => t.text))
+    for (const first of firsts) {
+      const text = line([first, ...(shown !== '' ? [shown] : []), ...(left > 0 ? [`${left} more`] : [])])
+      if (cells(text) <= width) return text
+    }
+    if (left > 0 && kept > 0) {
+      const text = `${line([count, shown])} …`
+      if (cells(text) <= width) return text
+    }
   }
-  return clip(first, width)
+  return clip(count, width)
 }
 
 function boxOf(n: GraphNode, title: string, width: number, isNext: boolean, extra: readonly string[] = []): string[] {
@@ -397,12 +405,17 @@ const ROWS: readonly NodeState[] = ['pending', 'waiting']
 
 export type GraphBlock = { key: string; state?: NodeState; lines: string[] }
 
-export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock[] {
+export type GraphOptions = { live?: string }
+
+const alarm = (live: string | undefined) => (live !== undefined && live.startsWith('!') ? live : undefined)
+
+export function graphBlocks(nodes: readonly GraphNode[], width = 72, opts: GraphOptions = {}): GraphBlock[] {
   const steps = nodes.filter(n => n.final === undefined)
   if (steps.length === 0) return []
   const w = Math.max(Math.floor(width), MIN_WIDTH)
   const next = (steps.find(n => n.state === 'pending') ?? steps.find(n => n.state === 'waiting'))?.id
-  const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ''] }]
+  const live = alarm(opts.live)
+  const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ...(live !== undefined ? [clip(live, w)] : []), ''] }]
   const parentOf = (n: GraphNode) => (isFixTitle(n.title) && n.pr !== undefined ? steps.find(p => p.pr === n.pr && !isFixTitle(p.title)) : undefined)
   const main = steps.filter(n => parentOf(n) === undefined)
   const lead = main.findIndex(n => n.state !== 'merged')
@@ -442,16 +455,20 @@ export function focusNode(nodes: readonly GraphNode[]): GraphNode | undefined {
   return nodes.find(n => n.state === 'awaiting-human') ?? nodes.find(n => n.state === 'held' || n.state === 'blocked') ?? nodes.find(n => n.state === 'building')
 }
 
-export function glanceLines(nodes: readonly GraphNode[], width = 72): string[] {
+export function glanceLines(nodes: readonly GraphNode[], width = 72, opts: GraphOptions = {}): string[] {
   const steps = nodes.filter(n => n.final === undefined)
   if (steps.length === 0) return []
   const w = Math.max(Math.floor(width), MIN_WIDTH)
+  const live = alarm(opts.live)
   const n = focusNode(nodes)
-  if (n === undefined) return [headerText(steps, w)]
+  if (n === undefined) return [headerText(steps, w), ...(live !== undefined ? [clip(live, w)] : [])]
   const tail = ` · ${n.final !== undefined ? FINAL_LABEL[n.final] : LABEL[n.state]}`
   const head = n.final !== undefined ? `${MARK[n.state]} ${n.title}` : `${MARK[n.state]} ${n.id}. ${shortStamps(n.title).replace(/\s+/g, ' ').trim()}`
   const room = w - cells(tail)
-  return [headerText(steps, w), room >= cells(`${MARK[n.state]} ${n.id}. `) + 8 ? `${clip(head, room)}${tail}` : clip(head, w)]
+  const focus = room >= cells(`${MARK[n.state]} ${n.id}. `) + 2 ? `${clip(head, room)}${tail}` : clip(`${MARK[n.state]} ${n.id}.${tail}`, w)
+  const why = (n.state === 'held' || n.state === 'blocked') && n.note !== undefined && /\((credentials|payment|human-decision|access|spec-ambiguous)\)/.test(n.note) ? noteLine(n.note) : undefined
+  const third = [live, why].filter((s): s is string => s !== undefined).join(' · ')
+  return [headerText(steps, w), focus, ...(third !== '' ? [clip(third, w)] : [])]
 }
 
 export function commandWidth(presentation: { columns?: number } | undefined): number {
@@ -459,7 +476,7 @@ export function commandWidth(presentation: { columns?: number } | undefined): nu
   return typeof columns === 'number' && Number.isFinite(columns) && columns > 0 ? Math.floor(columns) : 72
 }
 
-export function graphText(nodes: readonly GraphNode[], width = 72): string {
-  const blocks = graphBlocks(nodes, width)
+export function graphText(nodes: readonly GraphNode[], width = 72, opts: GraphOptions = {}): string {
+  const blocks = graphBlocks(nodes, width, opts)
   return blocks.length === 0 ? EMPTY_GRAPH : blocks.flatMap(b => b.lines).join('\n')
 }
