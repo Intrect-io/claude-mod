@@ -4364,3 +4364,40 @@ describe('graph command (1.28.0)', () => {
     expect((await cmd($, 'graph')).text).toContain('No auto-claude run')
   })
 })
+
+describe('what a milestone took, in the graph (1.29.0)', () => {
+  const STEP_OPUS: TurnStepInput = { turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 3 }
+  function steps(on: On) {
+    on('turn.step', async function* (_, e): HookStream<TurnStepChunk, TurnStepResult> {
+      return { turnId: e.turnId, index: e.index, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: { model: e.model, input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as TurnStepResult
+    })
+  }
+  async function drain(stream: HookStream<TurnStepChunk, TurnStepResult>) {
+    for (;;) {
+      const r = await stream.next()
+      if (r.done) return r.value
+    }
+  }
+
+  test('a milestone being built shows its time, tokens and the model and effort of its steps; a merged one keeps them', async ($, on) => {
+    const w = world(on)
+    steps(on)
+    await planned($, w)
+    await drain($.turn.step(STEP_OPUS))
+    await drain($.turn.step({ ...STEP_OPUS, index: 1, model: 'claude-sonnet-5-5', effort: 'medium' } as TurnStepInput))
+    await drain($.turn.step({ ...STEP_OPUS, index: 2 }))
+    await w.clock.advance(5 * MIN)
+    const live = (await cmd($, 'graph')).text
+    expect(live).toContain('4.5k tok')
+    expect(live).toContain('opus·high +1')
+    expect(live).toMatch(/\b5m · 4\.5k tok/)
+
+    await meet($, w)
+    await w.clock.advance(TICK)
+    const done = (await cmd($, 'graph')).text
+    expect(done).toContain('● 1. add() returns a+b')
+    expect(done).toContain('4.5k tok · opus·high +1')
+    const ev = (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"event":"tokens"')).map(l => JSON.parse(l) as Record<string, any>)
+    expect(ev.find(e => e.goal === 'add() returns a+b')!.models).toEqual({ 'opus·high': 2, 'sonnet·medium': 1 })
+  })
+})

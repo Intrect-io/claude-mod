@@ -17,6 +17,7 @@ import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameSt
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
 import { buildGraph, graphText } from './graph'
+import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
@@ -1393,5 +1394,43 @@ describe('the run as a graph (1.28.0)', () => {
 
   test('an empty queue says so', () => {
     expect(graphText([])).toContain('queue is empty')
+  })
+})
+
+describe('model and time per milestone (1.29.0)', () => {
+  test('a model is labelled by its family and effort', () => {
+    expect(modelLabel('claude-opus-5-5', 'high')).toBe('opus·high')
+    expect(modelLabel('claude-sonnet-5-5-20261001', 3)).toBe('sonnet·3')
+    expect(modelLabel('claude-haiku-5-5')).toBe('haiku')
+    expect(modelLabel('gpt-6.1')).toBe('gpt-6.1')
+    expect(modelLabel(undefined, 'high')).toBeUndefined()
+  })
+
+  test('steps are counted per model, kept through the log, and summed', () => {
+    const usage = { input_tokens: 1, output_tokens: 1 }
+    let ledger = addStep(undefined, 1, 'g', false, usage, 'opus·high')
+    ledger = addStep(ledger, 1, 'g', true, usage, 'opus·high')
+    ledger = addStep(ledger, 1, 'g', false, usage, 'sonnet·low')
+    ledger = addStep(ledger, 1, 'g', false, usage)
+    const bucket = ledger.goals.g!
+    expect(bucket.models).toEqual({ 'opus·high': 2, 'sonnet·low': 1 })
+    expect(bucket.main.steps).toBe(3)
+    expect(bucketOf(JSON.parse(JSON.stringify(bucket)))?.models).toEqual(bucket.models)
+    expect(bucketOf({ main: bucket.main, sub: bucket.sub })?.models).toBeUndefined()
+    expect(sumBuckets([bucket, { ...zeroBucket(), models: { 'opus·high': 1, 'haiku·low': 4 } }]).models).toEqual({ 'opus·high': 3, 'sonnet·low': 1, 'haiku·low': 4 })
+    expect(modelsText(bucket.models)).toBe('opus·high +1')
+    expect(modelsText({ 'opus·high': 2 })).toBe('opus·high')
+    expect(modelsText(undefined)).toBeUndefined()
+  })
+
+  test('durations read short', () => {
+    expect([45_000, 12 * 60_000, 65 * 60_000, 3 * 3_600_000].map(shortDuration)).toEqual(['45s', '12m', '1h05m', '3h00m'])
+  })
+
+  test('a box with a cost shows time, tokens and model on one line', () => {
+    const nodes = buildGraph(parseQueue('- [x] add :: check: t\n- [ ] sub :: check: t\n'), [], undefined, undefined, { add: { ms: 12 * 60_000, tokens: 84_000, model: 'opus·high' } })
+    const text = graphText(nodes, 60)
+    expect(text).toContain('12m · 84.0k tok · opus·high')
+    expect(text.split('\n').filter(l => l.includes('tok'))).toHaveLength(1)
   })
 })

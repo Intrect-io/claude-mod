@@ -11,7 +11,8 @@
 // finished milestone.
 
 export type TokenCounts = { steps: number; input: number; output: number; cacheRead: number; cacheWrite: number }
-export type TokenBucket = { main: TokenCounts; sub: TokenCounts }
+// `models` (1.29.0): the steps taken per model, by its label (`opus·high`: the family and the effort).
+export type TokenBucket = { main: TokenCounts; sub: TokenCounts; models?: Record<string, number> }
 // `goals`: the milestones being built, by their queue condition; `other`: steps taken
 // while no milestone was being built (planning, replans, the final check's turn).
 export type TokenLedger = { run: number; goals: Record<string, TokenBucket>; other: TokenBucket }
@@ -42,10 +43,11 @@ function addCounts(c: TokenCounts, u: StepUsage): TokenCounts {
 
 // One step counted: to the milestone being built, or to `other`; a ledger of
 // another run starts over.
-export function addStep(ledger: TokenLedger | undefined, run: number, goal: string | undefined, subagent: boolean, usage: StepUsage): TokenLedger {
+export function addStep(ledger: TokenLedger | undefined, run: number, goal: string | undefined, subagent: boolean, usage: StepUsage, model?: string): TokenLedger {
   const base = ledger !== undefined && ledger.run === run ? ledger : emptyLedger(run)
   const bucket = goal === undefined ? base.other : (base.goals[goal] ?? zeroBucket())
-  const next: TokenBucket = subagent ? { ...bucket, sub: addCounts(bucket.sub, usage) } : { ...bucket, main: addCounts(bucket.main, usage) }
+  const counted: TokenBucket = subagent ? { ...bucket, sub: addCounts(bucket.sub, usage) } : { ...bucket, main: addCounts(bucket.main, usage) }
+  const next: TokenBucket = model === undefined ? counted : { ...counted, models: { ...counted.models, [model]: (counted.models?.[model] ?? 0) + 1 } }
   return goal === undefined ? { ...base, other: next } : { ...base, goals: { ...base.goals, [goal]: next } }
 }
 
@@ -72,12 +74,46 @@ export function bucketOf(o: Record<string, unknown>): TokenBucket | undefined {
   }
   const main = counts(o.main)
   const sub = counts(o.sub)
-  return main === undefined || sub === undefined ? undefined : { main, sub }
+  if (main === undefined || sub === undefined) return undefined
+  const models = modelsOf(o.models)
+  return { main, sub, ...(models !== undefined ? { models } : {}) }
+}
+
+function modelsOf(x: unknown): Record<string, number> | undefined {
+  if (x === null || typeof x !== 'object') return undefined
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries(x as Record<string, unknown>)) if (n(v) > 0) out[k] = n(v)
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+// `claude-opus-5-5` at effort `high` → `opus·high`; a model that is none of the families keeps its id.
+export function modelLabel(model: string | undefined, effort?: unknown): string | undefined {
+  if (model === undefined || model === '') return undefined
+  const family = /(opus|sonnet|haiku|fable)/i.exec(model)?.[1]?.toLowerCase() ?? model
+  return typeof effort === 'string' || typeof effort === 'number' ? `${family}·${effort}` : family
+}
+
+// The label of the model that took the most steps, `+1` when others took some.
+export function modelsText(models: Record<string, number> | undefined): string | undefined {
+  const entries = Object.entries(models ?? {}).sort((a, b) => b[1] - a[1])
+  if (entries.length === 0) return undefined
+  return entries.length === 1 ? entries[0]![0] : `${entries[0]![0]} +${entries.length - 1}`
+}
+
+// 45 s, 12 m, 1 h 05 m.
+export function shortDuration(ms: number): string {
+  const s = Math.max(Math.round(ms / 1000), 0)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
 }
 
 export function sumBuckets(buckets: readonly TokenBucket[]): TokenBucket {
   const add = (a: TokenCounts, b: TokenCounts): TokenCounts => ({ steps: a.steps + b.steps, input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite })
-  return buckets.reduce((acc, b) => ({ main: add(acc.main, b.main), sub: add(acc.sub, b.sub) }), zeroBucket())
+  const merged: Record<string, number> = {}
+  for (const b of buckets) for (const [k, v] of Object.entries(b.models ?? {})) merged[k] = (merged[k] ?? 0) + v
+  const total = buckets.reduce((acc, b) => ({ main: add(acc.main, b.main), sub: add(acc.sub, b.sub) }), zeroBucket())
+  return Object.keys(merged).length > 0 ? { ...total, models: merged } : total
 }
 
 // 1234 → 1.2k, 4_500_000 → 4.5M.
