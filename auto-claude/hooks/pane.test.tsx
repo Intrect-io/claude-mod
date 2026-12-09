@@ -62,8 +62,8 @@ test('each node takes the colour of its state, the header and a head line bold (
   expect(await text(/^● 1\. add/)).toMatchObject({ color: 'success' })
   expect((await text(/^● 1\. add/)).bold).toBeUndefined()
   expect(await text(/◐ 2\. the graph pane/)).toMatchObject({ color: 'suggestion', bold: true })
-  expect(await text(/^│ {3}building/)).toMatchObject({ color: 'suggestion' })
-  expect((await text(/^│ {3}building/)).bold).toBeUndefined()
+  expect(await text(/^┌─ building/)).toMatchObject({ color: 'suggestion' })
+  expect((await text(/^┌─ building/)).bold).toBeUndefined()
   expect(await text(/◑ 3\. sub/)).toMatchObject({ color: 'warning' })
   expect(await text(/✕ 4\. mul/)).toMatchObject({ color: 'error' })
   // Pending has no colour of its own: the theme's text.

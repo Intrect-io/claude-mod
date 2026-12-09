@@ -172,32 +172,46 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0 to 1.32.0)
+## The graph view (1.28.0 to 1.33.0)
 
-`/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The first pending milestone is marked `next`.
+`/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The milestone that starts next (the first pending one, or the first waiting one when none is pending) is marked `next`.
 
 ```
-9/12 merged · 3h 12m · 1.4M tok · 1 building
-                                                 the run: merged of all, what it took, what is open
-● 1-6 · 6 merged                                 a long run of merged milestones at the top, folded
-● 7. the pane colours each box by its state
+9/14 merged · 1 blocked · 1 in CI · 1 building · 1 waiting
+
+● 1-6 · 6 merged
+● 7. the pane colours each box by its state · 3h00m · 1.3M tok
 ● 8. each box shows its time and tokens
 ● 9. the audit reads every queue · #99 · 12m · 84.0k tok · opus·high
-┌──────────────────────────────────────────────────────────────────────┐
+┌─ building ───────────────────────────────────────────────────────────┐
 │ ◐ 10. the graph text is drawn for the width it is shown at, and a    │
 │   title wraps at spaces over two lines                               │
-│   building                                                           │
 └──────────────────────────────────────────────────────────────────────┘
+┌─ in CI · PR #104 ────────────────────────────────────────────────────┐
+│ ◑ 11. the first line counts what needs a person first                │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ blocked ────────────────────────────────────────────────────────────┐
+│ ✕ 12. the pane draws a glance where it is a widget                   │
+│   deferred 12-10 09:12 (human-decision): which seats the pane is     │
+│   drawn in is the person's call                                      │
+└──────────────────────────────────────────────────────────────────────┘
+┌─ pending · next ─────────────────────────────────────────────────────┐
+│ ○ 13. the README redesign shows the history at a glance              │
+└──────────────────────────────────────────────────────────────────────┘
+◌ 14. the release notes link every PR
 ○ Final check · pending
 ```
 
-- **The first line** (1.30.0) says how far the run is: how many milestones are merged out of all of them, the time and tokens they took together, and what the open ones are doing (`1 building · 1 in CI`).
+- **The first line** (1.30.0) says how far the run is: how many milestones are merged out of all of them, the time and tokens they took together, and what the open ones are doing. Since 1.33.0 its counts come in order of urgency: waits for a person, held, blocked, then fixing CI, in CI, pushing, building, waiting. Where the line does not fit, the totals go first (as above, where they would take it past 72 columns), then the least urgent counts become `+N`, the number of milestones they counted. A part is never cut.
 - **A merged milestone is one row**, with its PR and what it took; a narrow row gives up the model, then the tokens, before its title. More than six merged milestones at the top fold into one row, the last three kept, so the milestone being built is near the top of a long run.
-- **An open milestone is a box.** Its title wraps at spaces over two lines, never inside a word; a title that does not fit ends in `…`. Hangul and other wide characters count two columns.
+- **A milestone that needs watching is a box** (1.33.0): building, pushing or in CI, held, blocked, waiting for a person, or next. Its state, PR and `next` are in the box's top rule. Its title wraps at spaces over two lines, never inside a word; a title that does not fit ends in `…`. Hangul and other wide characters count two columns.
+- **A pending or waiting milestone that is not next is one row** (1.33.0), its glyph telling which (`○` pending, `◌` waiting). In a pane too narrow to keep its first words (32 characters) on one line, its title goes on to a second, indented one.
+- **A title that repeats the one above** (1.33.0), for its first 24 characters or more, is drawn from where the two first differ, the shared words as `…`, so lines that differ only at the end can be told apart. A merged row is clipped, so no title is drawn against it.
+- **A note and a wait** (1.33.0) wrap over up to two lines. A note's ISO stamps read short (`2026-12-10T09:12:44Z` is `12-10 09:12`), so the deferral category that follows stays in view. A wait too long for two lines keeps its end, where the command names what it waits for, and gives up its first words to `…`.
 - **What a milestone took** (1.29.0): its wall time, its tokens (every kind, subagents included) and the models its steps ran on, as `12m · 84.0k tok · opus·high +1` (the model that took most steps, and how many others took some). A milestone being built shows its live figures; a finished one keeps them. The `tokens` event in the log carries the same `models` count (steps per model), so `stats` and any reader of the log can tell which tier did the work.
 - **The last line is the run's Final check**: pending, running, passed, or failed (it runs again after the next round). A queue built with `--queue` has none. It is not a milestone, so it is never counted or marked `next`.
 
-The text is drawn for the width it is shown at, down to 16 columns, and no line is wider than that.
+The text is drawn for the width it is shown at, down to 16 columns, and no line is wider than that. Since 1.33.0 the command draws at the terminal's width as it runs (`presentation.columns`); where the engine does not say, at 72.
 
 ### The pane
 

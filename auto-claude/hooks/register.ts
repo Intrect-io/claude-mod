@@ -3,7 +3,7 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
-import { buildGraph, finalStateOf, graphText, nodeKey } from './graph'
+import { buildGraph, commandWidth, finalStateOf, graphText, nodeKey } from './graph'
 import type { GraphNode, NodeCost } from './graph'
 import { GRAPH_PANE, NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollTarget, setGraphNodes } from './pane'
 import { segment } from './segment'
@@ -3186,7 +3186,7 @@ export const register: Register = (on, options) => {
       const nodes = root === undefined ? undefined : await graphNodes($, root)
       if (nodes === undefined) return { text: NO_RUN }
       await setGraphNodes($, nodes)
-      const text = graphText(nodes)
+      const text = graphText(nodes, commandWidth(e.presentation))
       // Asked by the person, so the pane is placed at any width; a narrow terminal gets the text below.
       return { text: (await openGraphPane($)) ? `${text}\n\n(the graph pane is open beside the chat and follows the run)` : text }
     }
