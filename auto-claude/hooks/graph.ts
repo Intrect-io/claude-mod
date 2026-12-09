@@ -266,8 +266,6 @@ function sharedTail(above: string | undefined, title: string, fitsWhole: boolean
 
 const shortStamps = (s: string) => s.replace(/\b\d{4}-(\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, '$1 $2')
 
-// A deferral note reads `(category) reason · deferred <stamp>`, so the reason is not pushed out by
-// the stamp; any other note only has its stamps shortened.
 function noteLine(note: string): string {
   const m = /^(.*?)\s*\((credentials|payment|human-decision|access|spec-ambiguous)\):\s*([\s\S]*)$/.exec(note.replace(/\s+/g, ' ').trim())
   if (m === null) return shortStamps(note)
