@@ -16,6 +16,7 @@ import type { SizeReport } from './repo-size'
 import { lintPrompt, lintStop, lintToolCall } from './report-lint'
 import { segment } from './segment'
 import { DAY_MS, sweepStatusline } from './statusline-gc'
+import { REPORT_TOOL, problemsPath, problemsStatus, readProblems, reportProblem } from './problems'
 import { issueIds, registerShipGate, shipPrompt, shipStop } from './ship-gate'
 import { DEFAULT_TOGGLES, INITIAL_SHIP } from './state'
 
@@ -198,10 +199,12 @@ export const register: Register = (on, options) => {
       }
     }
 
-    try {
-      await $.tool.register(PREFLIGHT_TOOL)
-    } catch {
-      $.ui.log('harness: commit_preflight not registered', { to: 'debug' })
+    for (const tool of [PREFLIGHT_TOOL, REPORT_TOOL]) {
+      try {
+        await $.tool.register(tool)
+      } catch {
+        $.ui.log(`harness: ${tool.name} not registered`, { to: 'debug' })
+      }
     }
     ticker?.cancel()
     ticker = $.clock.every(TICK_MS, () => {
@@ -255,6 +258,12 @@ export const register: Register = (on, options) => {
     return { result: report }
   })
 
+  on('tool.call', { tool: 'mcp__harness__report_problem' }, async ($, e) => {
+    const home = (await read($, envAtom)).home ?? (await $.env.get('HOME'))
+
+    return { result: await reportProblem($, problemsPath(options.problemsFile, home), e as unknown as Record<string, unknown>, Date.now()) }
+  })
+
   on('command.run', { command: 'repo-size' }, async $ => {
     const home = (await read($, envAtom)).home ?? (await $.env.get('HOME'))
     const root = await devRepoRoot($, home)
@@ -306,12 +315,15 @@ export const register: Register = (on, options) => {
 
     const env = await read($, envAtom)
     const ship = await read($, shipAtom)
+    const problemsFile = problemsPath(options.problemsFile, env.home ?? (await $.env.get('HOME')))
+    const problems = problemsFile === undefined ? [] : await readProblems($, problemsFile)
 
     return {
       text: [
         `guards ${toggles.guards ? 'on' : 'off'} · ship-gate ${toggles.shipGate ? 'on' : 'off'} · report-lint ${toggles.reportLint ? 'on' : 'off'} · repo-size ${toggles.repoSize ? 'on' : 'off'}`,
         `venv: ${env.venv ?? `missing (${env.venvMissing ?? 'unknown platform'})`}`,
         `ship-gate this session: open-PR check ${ship.prListed ? 'done' : 'not yet'}, CodeQL ${ship.codeqlRan ? 'ran' : ship.skipCodeql ? 'waived' : 'not yet'}, issues awaiting Done: ${ship.pending.filter(issue => !issue.done || !issue.commented).map(issue => issue.id).join(', ') || 'none'}`,
+        problemsStatus(problems),
       ].join('\n'),
     }
   })
