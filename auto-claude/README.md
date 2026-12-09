@@ -172,7 +172,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0 to 1.33.0)
+## The graph view (1.28.0 to 1.34.0)
 
 `/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The milestone that starts next (the first pending one, or the first waiting one when none is pending) is marked `next`.
 
@@ -217,8 +217,10 @@ The text is drawn for the width it is shown at, down to 16 columns, and no line 
 
 The same command opens a pane beside the chat (placed at any width, since you asked for it); a terminal too narrow for a pane gets the text in the command's answer. The pane follows the run: its nodes are written each time the status piece is.
 
-- **It draws from the run's nodes** (1.31.0), with the same renderer as the command, at the pane's own width, so a narrow pane wraps its titles rather than cutting its boxes. Each node takes its state's colour from the theme (merged green, building blue, shipping yellow, held or blocked red, waiting grey). The whole graph scrolls with the wheel and the scroll keys, and each time another milestone starts building the pane scrolls to it once.
-- **Each node can be pressed** (1.32.0) to open its detail under it: the full condition, the check command, the PR, what it waits on, its note and what it took, wrapped to the pane. Press it again to close it. `d` opens every node, or closes them all when all are open. Which nodes are open is kept for the session, so they stay open as the pane is redrawn.
+- **It draws from the run's nodes** (1.31.0), with the same renderer as the command, at the pane's own width, so a narrow pane wraps its titles rather than cutting its boxes. Each node takes its state's colour from the theme (merged green, building blue, shipping yellow, held or blocked red, waiting grey). The whole graph scrolls with the wheel and the scroll keys. Each time the node that needs looking at changes, the pane scrolls to it once: since 1.34.0 that is a milestone waiting for a person first, then a held or blocked one, then the one being built.
+- **Each node can be pressed** (1.32.0) to open its detail under it: the full condition, the check command, the PR, what it waits on, its note and what it took, wrapped to the pane. Press it again to close it. While the pane has the keyboard (1.34.0), a `details` button is drawn and `d` opens every node, or closes them all when all are open. Which nodes are open is kept for the session, so they stay open as the pane is redrawn. The Final check is a row of text, not a button, since it has no detail to open.
+- **It draws by its seat** (1.34.0). Docked beside the transcript, inline above the prompt, in the full window, or in a seat it does not know, it draws the whole graph. As a widget, the small form of a minimized pane on the desktop app where a click may not reach it, it draws a glance of at most three lines and no button: the first line of the graph, and as one row the milestone that waits for a person, is held or is blocked, or else the one being built, with its state.
+- **Keys** (1.34.0): every Box and Button it draws has its own key (`node:<id>` for a node's button, `block:<key>` for its rows), so a surface finds them again after a redraw. A Text has no key in the engine.
 
 A pane left from 1.30.0 or earlier says there is no run until the next status update writes the nodes.
 

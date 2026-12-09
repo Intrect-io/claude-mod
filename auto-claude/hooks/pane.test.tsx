@@ -4,6 +4,8 @@ import type { GraphNode } from '../types'
 import { cells, graphText } from './graph'
 import { scrollTarget } from './pane'
 
+type Placement = 'dock' | 'inline' | 'widget' | 'full'
+
 const PANE = {
   plugin: 'auto-claude',
   component: 'Pane',
@@ -48,9 +50,11 @@ test('the pane draws what /auto-claude graph prints at the pane width, nothing c
 test('each node is drawn under the key node:<id>, the Final check node:0 (1.31.0)', async ($, on) => {
   seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  for (const id of [1, 2, 3, 4, 5, 0]) expect((await ui.find({ type: 'Button', key: `node:${id}` }))?.type).toBe('Button')
+  for (const id of [1, 2, 3, 4, 5]) expect((await ui.find({ type: 'Button', key: `node:${id}` }))?.type).toBe('Button')
   expect((await ui.find({ type: 'Button', key: 'node:2' }))?.text).toContain('◐ 2. the graph pane')
-  expect((await ui.find({ type: 'Button', key: 'node:0' }))?.text).toBe('○ Final check · pending')
+  // Since 1.34.0 the Final check is a row of text, not a Button: it has no detail to open.
+  expect(await ui.find({ type: 'Button', key: 'node:0' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /Final check/ }))?.text).toBe('○ Final check · pending')
   await ui.unmount()
 })
 
@@ -90,7 +94,8 @@ test('with no run written, or a run with no milestones, the pane says there is n
 })
 
 test('the pane is scrolled to the node being built once each time it changes, never twice for one node (1.31.0)', () => {
-  const at = (building: number | undefined): GraphNode[] => NODES.map(n => ({ ...n, state: n.id === building ? 'building' : n.state === 'building' ? 'merged' : n.state }))
+  // Nothing held or blocked: since 1.34.0 those come before the node being built.
+  const at = (building: number | undefined): GraphNode[] => NODES.map(n => ({ ...n, state: n.id === building ? 'building' : n.state === 'building' || n.state === 'blocked' ? 'merged' : n.state }))
   let last: number | undefined
   const scrolled: number[] = []
   for (const building of [2, 2, 2, undefined, 2, 3, 3, 0, 0]) {
@@ -100,4 +105,95 @@ test('the pane is scrolled to the node being built once each time it changes, ne
     scrolled.push(to)
   }
   expect(scrolled).toEqual([2, 3, 0])
+})
+
+const HELD: GraphNode[] = NODES.map(n => (n.id === 3 ? { ...n, state: 'held', note: 'the PR touches a protected path' } : n.id === 4 ? { ...n, state: 'pending', note: undefined } : n))
+
+const mount = ($: Parameters<Parameters<typeof test>[1]>[0], surface: 'terminal' | 'desktop', placement: string, bodyColumns: number, isFocused = false) =>
+  $.ui.mount({ ...PANE, surface, props: { ...PANE.props, placement: placement as Placement, bodyColumns, isFocused } })
+
+test('as a widget the pane draws a glance of at most 3 Text lines and no Button, on terminal and desktop at 40 and 100 (1.34.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: HELD } })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    for (const bodyColumns of [40, 100]) {
+      const ui = await mount($, surface, 'widget', bodyColumns, true)
+      const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+      expect(texts.length).toBeLessThanOrEqual(3)
+      expect(await ui.findAll({ type: 'Button' })).toEqual([])
+      expect(texts[0]).toMatch(/^1\/5 merged( · 13m · 88.0k tok)? · 1 held · 1 building$/)
+      // The held milestone comes before the one being built, as one row with its state.
+      expect(texts[1]).toMatch(/^✕ 3\. sub\(\) returns a-b · held$/)
+      for (const t of texts) expect(cells(t)).toBeLessThanOrEqual(bodyColumns)
+      await ui.unmount()
+    }
+  }
+})
+
+test('a widget with nothing waiting on a person shows the milestone being built, and one waiting for a person comes first (1.34.0)', async ($, on) => {
+  let nodes: GraphNode[] = NODES.map(n => (n.id === 4 ? { ...n, state: 'pending', note: undefined } : n))
+  on('state.get', () => ({ value: { value: { shape: 'graph-2', value: { nodes } }, version: 1 } }) as never)
+  let ui = await mount($, 'desktop', 'widget', 60)
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text)[1]).toMatch(/^◐ 2\. the graph pane draws from the node model.*· building$/)
+  await ui.unmount()
+  nodes = HELD.map(n => (n.id === 5 ? { ...n, state: 'awaiting-human' } : n))
+  ui = await mount($, 'desktop', 'widget', 60)
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text)[1]).toMatch(/^◈ 5\. .*· waits for a person$/)
+  await ui.unmount()
+})
+
+test('docked, inline or in a seat it does not know, the pane draws the whole graph, its Final check a row of text (1.34.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    for (const placement of ['dock', 'inline', 'full', 'sidecar']) {
+      for (const bodyColumns of [40, 100]) {
+        const ui = await mount($, surface, placement, bodyColumns)
+        expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')).toBe(graphText(NODES, bodyColumns))
+        expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual(['node:1', 'node:2', 'node:3', 'node:4', 'node:5'])
+        await ui.unmount()
+      }
+    }
+  }
+})
+
+test('the details Button is drawn only while the pane has the keyboard (1.34.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
+  for (const placement of ['dock', 'inline']) {
+    const unfocused = await mount($, 'terminal', placement, 60, false)
+    expect(await unfocused.find({ type: 'Button', key: 'details' })).toBeUndefined()
+    await unfocused.unmount()
+    const focused = await mount($, 'terminal', placement, 60, true)
+    expect((await focused.find({ type: 'Button', key: 'details' }))?.props).toMatchObject({ hotkey: 'd' })
+    await focused.unmount()
+  }
+})
+
+test('every Box and Button the pane draws has its own key, and no Box is inside a Button (1.34.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: HELD } })
+  for (const placement of ['dock', 'inline', 'widget']) {
+    for (const bodyColumns of [40, 100]) {
+      const ui = await mount($, 'desktop', placement, bodyColumns, true)
+      const keyed = [...(await ui.findAll({ type: 'Box' })), ...(await ui.findAll({ type: 'Button' }))]
+      expect(keyed.length).toBeGreaterThan(0)
+      for (const el of keyed) expect(typeof el.key).toBe('string')
+      expect(new Set(keyed.map(el => el.key)).size).toBe(keyed.length)
+      for (const button of await ui.findAll({ type: 'Button' })) expect(JSON.stringify(button.children)).not.toContain('"Box"')
+      await ui.unmount()
+    }
+  }
+})
+
+test('the pane scrolls to a node waiting for a person first, then a held or blocked one, then the one being built, once per change (1.34.0)', () => {
+  const nodes = (states: Record<number, GraphNode['state']>): GraphNode[] => NODES.map(n => ({ ...n, state: states[n.id] ?? (n.final !== undefined ? 'pending' : 'merged') }))
+  expect(scrollTarget(nodes({ 2: 'building', 4: 'blocked', 5: 'awaiting-human' }), undefined)).toBe(5)
+  expect(scrollTarget(nodes({ 2: 'building', 3: 'held', 4: 'blocked' }), undefined)).toBe(3)
+  expect(scrollTarget(nodes({ 2: 'building' }), undefined)).toBe(2)
+  let last: number | undefined
+  const scrolled: number[] = []
+  for (const states of [{ 2: 'building' }, { 2: 'building', 4: 'blocked' }, { 2: 'building', 4: 'blocked' }, { 3: 'building', 4: 'blocked', 5: 'awaiting-human' }, { 3: 'building', 4: 'blocked' }, { 3: 'building' }] as Record<number, GraphNode['state']>[]) {
+    const to = scrollTarget(nodes(states), last)
+    if (to === undefined) continue
+    last = to
+    scrolled.push(to)
+  }
+  expect(scrolled).toEqual([2, 4, 5, 4, 3])
 })

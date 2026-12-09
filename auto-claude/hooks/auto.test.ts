@@ -4397,7 +4397,7 @@ describe('graph command (1.28.0)', () => {
     await ui.unmount()
   })
 
-  const GRAPH = { plugin: 'auto-claude', component: 'Pane', requestId: 'auto-claude-graph', surface: 'terminal', props: { title: 'auto-claude', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
+  const GRAPH = { plugin: 'auto-claude', component: 'Pane', requestId: 'auto-claude-graph', surface: 'terminal', props: { title: 'auto-claude', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
   async function paneRun($: Engine, on: On, bodyColumns = 60) {
     const w = world(on)
     on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)
@@ -4427,7 +4427,7 @@ describe('graph command (1.28.0)', () => {
     expect((await ui.find({ type: 'Button', key: 'details' }))?.props).toMatchObject({ hotkey: 'd' })
     await press($, 'node:2')
     await press($, 'details')
-    for (const c of ['add() returns a+b', 'sub() returns a-b', 'Final check']) expect(await texts()).toContain(`  condition: ${c}`)
+    for (const c of ['add() returns a+b', 'sub() returns a-b']) expect(await texts()).toContain(`  condition: ${c}`)
     await press($, 'details')
     expect((await texts()).some(t => t.startsWith('  condition:'))).toBe(false)
     await ui.unmount()
@@ -4446,13 +4446,11 @@ describe('graph command (1.28.0)', () => {
     const { w, ui, texts } = await paneRun($, on, 30)
     await w.clock.advance(5 * MIN)
     await press($, 'node:1')
-    await press($, 'node:0')
     const lines = await texts()
     for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(30)
     expect(lines).toContain('  check: python3 -m unittest')
     expect(lines).toContain('  -q test_add')
     expect(lines).toContain('  took: 5m')
-    expect(lines).toContain('  condition: Final check')
     await ui.unmount()
   })
 

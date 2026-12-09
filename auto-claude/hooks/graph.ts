@@ -315,6 +315,22 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
 
 export const EMPTY_GRAPH = 'The queue is empty: no milestones to draw.'
 
+export function focusNode(nodes: readonly GraphNode[]): GraphNode | undefined {
+  return nodes.find(n => n.state === 'awaiting-human') ?? nodes.find(n => n.state === 'held' || n.state === 'blocked') ?? nodes.find(n => n.state === 'building')
+}
+
+export function glanceLines(nodes: readonly GraphNode[], width = 72): string[] {
+  const steps = nodes.filter(n => n.final === undefined)
+  if (steps.length === 0) return []
+  const w = Math.max(Math.floor(width), MIN_WIDTH)
+  const n = focusNode(nodes)
+  if (n === undefined) return [headerText(steps, w)]
+  const tail = ` · ${n.final !== undefined ? FINAL_LABEL[n.final] : LABEL[n.state]}`
+  const head = n.final !== undefined ? `${MARK[n.state]} ${n.title}` : `${MARK[n.state]} ${n.id}. ${n.title.replace(/\s+/g, ' ').trim()}`
+  const room = w - cells(tail)
+  return [headerText(steps, w), room >= cells(`${MARK[n.state]} ${n.id}. `) + 8 ? `${clip(head, room)}${tail}` : clip(head, w)]
+}
+
 export function commandWidth(presentation: { columns?: number } | undefined): number {
   const columns = presentation?.columns
   return typeof columns === 'number' && Number.isFinite(columns) && columns > 0 ? Math.floor(columns) : 72
