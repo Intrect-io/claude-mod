@@ -308,7 +308,6 @@ const REWRITE_MS = 60_000
 async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: number) {
   if (r === undefined || !r.on) {
     shown = undefined
-    // An open pane shows how the run ended, not the last frame it drew while on.
     if (r !== undefined) await refreshGraphPane($, r.root).catch(() => undefined)
     await segment($, r?.phase === 'done' ? 'auto·done' : '')
     return
@@ -2667,7 +2666,6 @@ async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record
     if (current !== undefined) {
       const live = (await readLedger($, r.root))?.goals[current.condition]
       const model = modelsText(live?.models)
-      // A run that is off builds nothing: no clock runs on for the milestone it left.
       out[current.condition] = { ...(r.on ? { ms: (await $.clock.now()) - current.startedAt } : {}), ...(live !== undefined ? { tokens: bucketTotal(live) } : {}), ...(model !== undefined ? { model } : {}) }
     }
   } catch {

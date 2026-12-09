@@ -26,7 +26,6 @@ export function finalStateOf(r: { phase: string; round: number; note?: string; f
 const ENDED: readonly string[] = ['stopped', 'done']
 const ended = (phase: string | undefined): phase is 'stopped' | 'done' => phase !== undefined && ENDED.includes(phase)
 
-// The Final check of a run that ended without passing it did not run, or does not run again.
 function finalLabel(final: FinalState, phase: string | undefined): string {
   if (!ended(phase) || final === 'passed') return FINAL_LABEL[final]
   return `${final === 'failed' ? 'failed' : 'not run'} · run ${phase}`
@@ -82,7 +81,6 @@ export function buildGraph(
   run: { final?: FinalState; fixes?: Readonly<Record<string, string>>; now?: number; waits?: Readonly<Record<string, { since: number; progressOut?: string }>>; phase?: string } = {},
 ): GraphNode[] {
   const nodes: GraphNode[] = []
-  // A run that ended builds nothing: the milestone it left is drawn pending, marked interrupted.
   const left = ended(run.phase) ? building : undefined
   if (left !== undefined) building = undefined
   const cut = (item: QueueItem, state: NodeState): Partial<GraphNode> => (state === 'pending' && item.condition === left ? { interrupted: true } : {})
@@ -428,7 +426,6 @@ const alarm = (live: string | undefined) => (live !== undefined && live.startsWi
 
 const END_LINES = 2
 
-// How a stopped or done run ended, under the header; nothing for a run that is on.
 function endLines(opts: GraphOptions, width: number): string[] {
   if (!ended(opts.phase)) return []
   const lines = wrapAll(`■ ${opts.phase}${opts.why !== undefined && opts.why.trim() !== '' ? `: ${shortStamps(opts.why)}` : ''}`, width, '')
