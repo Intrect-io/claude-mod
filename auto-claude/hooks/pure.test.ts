@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { buildGraph, graphText } from './graph'
+import { buildGraph, cells, finalStateOf, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -1382,14 +1382,15 @@ describe('the run as a graph (1.28.0)', () => {
     expect(nodes[5]!.state).toBe('merged')
   })
 
-  test('the text draws one box per node, the next one marked, and counts the merged', () => {
+  test('the text draws a row for a merged node and a box for each open one, the next one marked', () => {
     const text = graphText(buildGraph(parseQueue(Q), [ship('add() returns a+b', 'merged', 11)], undefined), 60)
-    expect(text.split('\n').filter(l => l.startsWith('┌'))).toHaveLength(6)
-    expect(text).toContain('● 1. add() returns a+b')
+    const lines = text.split('\n')
+    expect(lines[0]).toBe('1/6 merged · 1 waiting · 1 blocked')
+    expect(lines.filter(l => l.startsWith('┌'))).toHaveLength(5)
+    expect(lines).toContain('● 1. add() returns a+b · #11')
     expect(text).toContain('pending · next')
     expect(text).toContain('waits: test -f /tmp/done')
-    expect(text).toContain('1/6 merged')
-    for (const line of text.split('\n').filter(l => l.startsWith('│') || l.startsWith('┌'))) expect([...line].length).toBe(60)
+    for (const line of lines.filter(l => l.startsWith('│') || l.startsWith('┌') || l.startsWith('└'))) expect(cells(line)).toBe(60)
   })
 
   test('an empty queue says so', () => {
@@ -1431,6 +1432,107 @@ describe('model and time per milestone (1.29.0)', () => {
     const nodes = buildGraph(parseQueue('- [x] add :: check: t\n- [ ] sub :: check: t\n'), [], undefined, undefined, { add: { ms: 12 * 60_000, tokens: 84_000, model: 'opus·high' } })
     const text = graphText(nodes, 60)
     expect(text).toContain('12m · 84.0k tok · opus·high')
-    expect(text.split('\n').filter(l => l.includes('tok'))).toHaveLength(1)
+    // Since 1.30.0 the merged node is a row carrying its cost, and the header sums the run's.
+    expect(text.split('\n').filter(l => l.includes('tok'))).toEqual(['1/2 merged · 12m · 84.0k tok', '● 1. add · 12m · 84.0k tok · opus·high'])
+  })
+})
+
+describe('the graph text at any width (1.30.0)', () => {
+  const ship = (goal: string, state: string, pr?: number) => ({ goal, headRef: 'goal/x', branch: 'goal/x', state, red: 0, since: 0, ...(pr !== undefined ? { pr } : {}) }) as never
+  const LONG = [
+    '- [x] auto-claude 1.0.0: the loop and its driver call each other directly, with no file protocol between them :: check: t',
+    '- [ ] auto-claude/eval/graph-audit.ts exists and, run by bun from the repository root, reads every queue :: check: t',
+    '- [ ] 그래프 뷰가 좁은 패널에서도 박스를 깨뜨리지 않고 제목을 두 줄까지 감싼다 :: check: t',
+    '- [ ] an-unbroken-identifier-that-is-far-longer-than-any-narrow-pane-could-ever-hold and then some words :: check: t',
+  ].join('\n')
+
+  test('no line is wider than the width it is drawn for, down to a narrow pane and with Hangul', () => {
+    const nodes = buildGraph(parseQueue(LONG), [], 'auto-claude/eval/graph-audit.ts exists and, run by bun from the repository root, reads every queue', undefined, { 'auto-claude 1.0.0: the loop and its driver call each other directly, with no file protocol between them': { ms: 3_600_000, tokens: 1_200_000, model: 'opus·high +2' } }, { final: 'pending' })
+    for (const width of [16, 24, 30, 41, 60, 100, 160]) {
+      const lines = graphText(nodes, width).split('\n')
+      for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(width)
+      for (const line of lines.filter(l => l.startsWith('│') || l.startsWith('┌') || l.startsWith('└'))) expect(cells(line)).toBe(width)
+    }
+    // Below the smallest width a box can be read at, it is drawn at that width instead of breaking.
+    expect(graphText(nodes, 4).split('\n').every(l => cells(l) <= 16)).toBe(true)
+  })
+
+  test('the first line says how far the run is, what it took and what the open milestones are doing', () => {
+    const q = ['- [x] one :: check: t', '- [x] two :: check: t', '- [ ] three :: check: t', '- [ ] four :: check: t', '- [ ] five :: check: t'].join('\n')
+    const nodes = buildGraph(parseQueue(q), [ship('four', 'ci', 7)], 'three', undefined, { one: { ms: 600_000, tokens: 50_000 }, three: { ms: 120_000, tokens: 4_000 } }, { final: 'pending' })
+    expect(graphText(nodes, 80).split('\n')[0]).toBe('2/5 merged · 12m · 54.0k tok · 1 building · 1 in CI')
+    // The Final check is not a milestone: it is not counted.
+    expect(graphText(nodes, 12).split('\n')[0]!.startsWith('2/5 merged')).toBe(true)
+    expect(graphText(buildGraph(parseQueue(q), [], undefined), 80).split('\n')[0]).toBe('2/5 merged')
+  })
+
+  test('a title wraps at spaces over at most two lines, and what is left out is marked', () => {
+    const nodes = buildGraph(parseQueue(LONG), [], undefined)
+    const box = (text: string, id: number) => {
+      const lines = text.split('\n')
+      const at = lines.findIndex(l => new RegExp(`^│ \\S ${id}\\.`).test(l))
+      return lines.slice(at, lines.findIndex((l, i) => i > at && l.startsWith('└'))).map(l => l.slice(2, -2).trimEnd())
+    }
+    expect(box(graphText(nodes, 60), 2)).toEqual(['○ 2. auto-claude/eval/graph-audit.ts exists and, run by', '  bun from the repository root, reads every queue', '  pending · next'])
+    // Narrow: the second line gives up its last word to mark that more follows.
+    expect(box(graphText(nodes, 40), 2)).toEqual(['○ 2. auto-claude/eval/graph-audit.ts', '  exists and, run by bun from the …', '  pending · next'])
+    // A first word too long for the head line starts on the next one, whole.
+    expect(box(graphText(nodes, 30), 2).slice(0, 2)).toEqual(['○ 2.', 'auto-claude/eval/graph-au…'])
+    // A word longer than the line is cut once, flush left, never broken across two lines.
+    expect(box(graphText(nodes, 40), 4)).toEqual(['○ 4.', 'an-unbroken-identifier-that-is-far-…', '  and then some words', '  pending'])
+    // Hangul counts two cells a character.
+    const hangul = box(graphText(nodes, 40), 3)
+    expect(hangul[0]).toBe('○ 3. 그래프 뷰가 좁은 패널에서도')
+    expect(hangul).toHaveLength(3)
+    expect(hangul[1]!.endsWith(' …')).toBe(true)
+  })
+
+  test('merged milestones are one-line rows with what they took, and a long run of them at the top folds', () => {
+    const q = Array.from({ length: 12 }, (_, i) => `- [${i < 9 ? 'x' : ' '}] milestone number ${i + 1} does its part :: check: t`).join('\n')
+    const nodes = buildGraph(parseQueue(q), [ship('milestone number 9 does its part', 'merged', 96)], 'milestone number 10 does its part', undefined, { 'milestone number 9 does its part': { ms: 720_000, tokens: 84_000, model: 'opus·high' } })
+    const lines = graphText(nodes, 72).split('\n')
+    expect(lines.slice(0, 6)).toEqual(['9/12 merged · 12m · 84.0k tok · 1 building', '', '● 1-6 · 6 merged', '● 7. milestone number 7 does its part', '● 8. milestone number 8 does its part', '● 9. milestone number 9 does its pa… · #96 · 12m · 84.0k tok · opus·high'])
+    expect(graphText(nodes, 73).split('\n')[5]).toBe('● 9. milestone number 9 does its part · #96 · 12m · 84.0k tok · opus·high')
+    // The milestone being built is the first box, right under them.
+    expect(lines[7]).toMatch(/^│ ◐ 10\. milestone number 10/)
+    // A narrow row keeps its title and gives up the model, then the tokens.
+    expect(graphText(nodes, 44).split('\n')[5]).toBe('● 9. milestone number 9 d… · 12m · 84.0k tok')
+    expect(graphText(nodes, 26).split('\n')[5]).toBe('● 9. milestone number 9 d…')
+    // Six or fewer are all shown.
+    const few = graphText(buildGraph(parseQueue(q.split('\n').slice(3).join('\n')), [], undefined), 72).split('\n')
+    expect(few.filter(l => l.startsWith('● '))).toHaveLength(6)
+  })
+
+  test('the Final check is the last line, in each of its four states, and is never the next milestone', () => {
+    const q = '- [x] one :: check: t\n- [ ] two :: check: t'
+    const last = (final: 'pending' | 'running' | 'passed' | 'failed') => graphText(buildGraph(parseQueue(q), [], undefined, undefined, {}, { final }), 60).split('\n').at(-1)
+    expect(last('pending')).toBe('○ Final check · pending')
+    expect(last('running')).toBe('◐ Final check · running')
+    expect(last('passed')).toBe('● Final check · passed')
+    expect(last('failed')).toBe('✕ Final check · failed, runs again after the next round')
+    const none = buildGraph(parseQueue(q), [], undefined)
+    expect(none.some(n => n.final !== undefined)).toBe(false)
+    expect(graphText(none, 60)).not.toContain('Final check')
+    // With every milestone merged, nothing is marked next: the Final check is not a milestone.
+    const done = graphText(buildGraph(parseQueue('- [x] one :: check: t'), [], undefined, undefined, {}, { final: 'pending' }), 60)
+    expect(done).not.toContain('next')
+    // An empty queue has no Final check to draw.
+    expect(graphText(buildGraph([], [], undefined, undefined, {}, { final: 'pending' }))).toContain('queue is empty')
+  })
+
+  test('where the Final check stands is read from the run: its phase, its round, how it ended', () => {
+    const r = { phase: 'run', round: 1 }
+    expect(finalStateOf(r)).toBe('pending')
+    expect(finalStateOf({ ...r, phase: 'plan' })).toBe('pending')
+    expect(finalStateOf({ ...r, phase: 'final' })).toBe('running')
+    expect(finalStateOf({ ...r, phase: 'standby' })).toBe('passed')
+    expect(finalStateOf({ ...r, phase: 'done', note: 'the final check passed after 1 round(s) and what was merged is deployed' })).toBe('passed')
+    // Failed until it runs again: a new round was planned, it waits for CI, or the run gave up on it.
+    expect(finalStateOf({ ...r, round: 2 })).toBe('failed')
+    expect(finalStateOf({ ...r, finalCiSince: 1 })).toBe('failed')
+    expect(finalStateOf({ ...r, phase: 'stopped', note: 'the final check still fails after 3 round(s)', round: 3 })).toBe('failed')
+    // A run stopped for another reason has not run it; a queue built with --queue has none.
+    expect(finalStateOf({ ...r, phase: 'stopped', note: 'stopped by the person' })).toBe('pending')
+    expect(finalStateOf({ ...r, phase: 'done', buildOnly: true, note: 'the queue is built (2 goal(s)); branches are left for review' })).toBeUndefined()
   })
 })

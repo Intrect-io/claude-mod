@@ -21,6 +21,22 @@ export type GraphNode = {
   adopted?: boolean
   // What it took (1.29.0): wall time, every token kind summed, and the models by label.
   cost?: NodeCost
+  final?: FinalState
+}
+
+export type FinalState = 'pending' | 'running' | 'passed' | 'failed'
+
+const FINAL_NODE: Record<FinalState, NodeState> = { pending: 'pending', running: 'building', passed: 'merged', failed: 'blocked' }
+
+const FINAL_LABEL: Record<FinalState, string> = { pending: 'pending', running: 'running', passed: 'passed', failed: 'failed, runs again after the next round' }
+
+export function finalStateOf(r: { phase: string; round: number; note?: string; finalCiSince?: number; buildOnly?: boolean }): FinalState | undefined {
+  if (r.buildOnly === true) return undefined
+  if (r.phase === 'final') return 'running'
+  if (r.phase === 'standby') return 'passed'
+  if (r.phase === 'done') return /final check passed/.test(r.note ?? '') ? 'passed' : 'pending'
+  if (r.finalCiSince !== undefined || r.round > 1 || /final check still fails/.test(r.note ?? '')) return 'failed'
+  return 'pending'
 }
 
 export type NodeCost = { ms?: number; tokens?: number; model?: string }
@@ -63,7 +79,15 @@ const LABEL: Record<NodeState, string> = {
 
 // `building`: the condition of the milestone the loop is building now.
 // `isReady`: a line with `:: after:` counts as waiting until this says its wait is over.
-export function buildGraph(items: readonly QueueItem[], ships: readonly ShipItem[], building: string | undefined, isReady: (item: QueueItem) => boolean = i => i.after === undefined, costs: Readonly<Record<string, NodeCost>> = {}): GraphNode[] {
+// `run.final`: where the run's Final check stands; drawn as the last node when given.
+export function buildGraph(
+  items: readonly QueueItem[],
+  ships: readonly ShipItem[],
+  building: string | undefined,
+  isReady: (item: QueueItem) => boolean = i => i.after === undefined,
+  costs: Readonly<Record<string, NodeCost>> = {},
+  run: { final?: FinalState } = {},
+): GraphNode[] {
   const nodes: GraphNode[] = []
   for (const [i, item] of items.entries()) {
     if (item.pr !== undefined && item.mark === ' ') {
@@ -89,37 +113,142 @@ export function buildGraph(items: readonly QueueItem[], ships: readonly ShipItem
       ...(costs[item.condition] !== undefined ? { cost: costs[item.condition] } : {}),
     })
   }
+  if (run.final !== undefined && nodes.length > 0) nodes.push({ id: 0, title: 'Final check', state: FINAL_NODE[run.final], final: run.final })
   return nodes
 }
 
-function costText(c: NodeCost | undefined): string | undefined {
-  if (c === undefined) return undefined
-  const parts = [...(c.ms !== undefined ? [shortDuration(c.ms)] : []), ...(c.tokens !== undefined && c.tokens > 0 ? [`${shortCount(c.tokens)} tok`] : []), ...(c.model !== undefined ? [c.model] : [])]
-  return parts.length > 0 ? parts.join(' · ') : undefined
+function costParts(c: NodeCost | undefined): string[] {
+  if (c === undefined) return []
+  return [...(c.ms !== undefined ? [shortDuration(c.ms)] : []), ...(c.tokens !== undefined && c.tokens > 0 ? [`${shortCount(c.tokens)} tok`] : []), ...(c.model !== undefined ? [c.model] : [])]
 }
 
-const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, Math.max(n - 1, 1))}…`)
+// Terminal cells: Hangul, CJK and fullwidth forms take two, combining marks none.
+function cellsOf(ch: string): number {
+  const c = ch.codePointAt(0) ?? 0
+  if ((c >= 0x300 && c <= 0x36f) || (c >= 0x200b && c <= 0x200d) || c === 0xfe0f) return 0
+  const wide =
+    (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1faff)
+  return wide ? 2 : 1
+}
 
-// A vertical graph: one box per node, a line between, the first pending node marked next.
-export function graphText(nodes: readonly GraphNode[], width = 72): string {
-  if (nodes.length === 0) return 'The queue is empty: no milestones to draw.'
-  const inner = Math.max(width - 4, 30)
-  const next = nodes.find(n => n.state === 'pending')?.id
-  const out: string[] = []
-  for (const [i, n] of nodes.entries()) {
-    const tag = [LABEL[n.state], ...(n.pr !== undefined ? [`PR #${n.pr}`] : []), ...(n.adopted === true ? ['adopted'] : []), ...(n.id === next ? ['next'] : [])].join(' · ')
-    const head = `${MARK[n.state]} ${n.id}. ${n.title}`
-    out.push(`┌${'─'.repeat(inner + 2)}┐`)
-    out.push(`│ ${clip(head, inner).padEnd(inner)} │`)
-    out.push(`│ ${clip(`  ${tag}`, inner).padEnd(inner)} │`)
-    const spent = costText(n.cost)
-    if (spent !== undefined) out.push(`│ ${clip(`  ${spent}`, inner).padEnd(inner)} │`)
-    if (n.waitsOn !== undefined) out.push(`│ ${clip(`  waits: ${n.waitsOn}`, inner).padEnd(inner)} │`)
-    if (n.note !== undefined) out.push(`│ ${clip(`  ${n.note.replace(/\s+/g, ' ')}`, inner).padEnd(inner)} │`)
-    out.push(`└${'─'.repeat(inner + 2)}┘`)
-    if (i < nodes.length - 1) out.push(`${' '.repeat(2)}│`)
+export const cells = (s: string): number => [...s].reduce((n, ch) => n + cellsOf(ch), 0)
+
+function clip(s: string, n: number): string {
+  if (cells(s) <= n) return s
+  let out = ''
+  let used = 0
+  for (const ch of s) {
+    const w = cellsOf(ch)
+    if (used + w > Math.max(n - 1, 0)) break
+    out += ch
+    used += w
   }
-  const done = nodes.filter(n => n.state === 'merged').length
-  out.push('', `${done}/${nodes.length} merged`)
+  return `${out}…`
+}
+
+const pad = (s: string, n: number) => `${s}${' '.repeat(Math.max(n - cells(s), 0))}`
+
+const TITLE_LINES = 2
+
+function more(line: string, inner: number): string {
+  if (line.endsWith('…')) return line
+  if (cells(line) + 2 <= inner) return `${line} …`
+  const space = line.trimEnd().lastIndexOf(' ')
+  const kept = space > 0 ? line.slice(0, space).trimEnd() : ''
+  return kept.trim() !== '' && !/^\S+ \d+\.$/.test(kept.trim()) ? `${kept} …` : clip(`${line}…`, inner)
+}
+
+function wrapTitle(head: string, title: string, inner: number): string[] {
+  const words = title.replace(/\s+/g, ' ').trim().split(' ')
+  const indent = '  '
+  const out: string[] = []
+  const headAlone = cells(head) + cells(words[0] ?? '') > inner
+  if (headAlone) out.push(head.trimEnd())
+  const leads = headAlone ? [indent, indent] : [head, indent]
+  let at = 0
+  for (const lead of leads.slice(0, TITLE_LINES)) {
+    if (at >= words.length) break
+    let line = lead
+    let empty = true
+    while (at < words.length) {
+      const word = words[at]!
+      const next = empty ? `${line}${word}` : `${line} ${word}`
+      if (cells(next) <= inner) {
+        line = next
+        empty = false
+        at++
+        continue
+      }
+      if (!empty) break
+      line = lead === head ? clip(`${head}${word}`, inner) : clip(word, inner)
+      empty = false
+      at++
+      break
+    }
+    out.push(line)
+  }
+  if (at < words.length) out[out.length - 1] = more(out[out.length - 1]!, inner)
+  return out
+}
+
+function mergedRow(n: GraphNode, width: number): string {
+  const head = `${MARK.merged} ${n.id}. ${n.title.replace(/\s+/g, ' ').trim()}`
+  const cost = costParts(n.cost)
+  const tails = [[...(n.pr !== undefined ? [`#${n.pr}`] : []), ...cost], cost.slice(0, 2), cost.slice(0, 1), []].map(parts => (parts.length > 0 ? ` · ${parts.join(' · ')}` : ''))
+  const tail = tails.find(t => width - cells(t) >= cells(`${MARK.merged} ${n.id}. `) + 16) ?? ''
+  return `${clip(head, width - cells(tail))}${tail}`
+}
+
+const FOLD_OVER = 6
+const FOLD_KEEP = 3
+
+const TALLY: readonly NodeState[] = ['building', 'push', 'ci', 'fixing', 'waiting', 'awaiting-human', 'held', 'blocked']
+
+function headerText(steps: readonly GraphNode[], width: number): string {
+  const done = steps.filter(n => n.state === 'merged').length
+  const tally = TALLY.flatMap(state => {
+    const count = steps.filter(n => n.state === state).length
+    return count > 0 ? [`${count} ${LABEL[state]}`] : []
+  })
+  const ms = steps.reduce((sum, n) => sum + (n.cost?.ms ?? 0), 0)
+  const tokens = steps.reduce((sum, n) => sum + (n.cost?.tokens ?? 0), 0)
+  const totals = [...(ms > 0 ? [shortDuration(ms)] : []), ...(tokens > 0 ? [`${shortCount(tokens)} tok`] : [])]
+  return clip([`${done}/${steps.length} merged`, ...totals, ...tally].join(' · '), width)
+}
+
+function boxOf(n: GraphNode, width: number, isNext: boolean): string[] {
+  const inner = width - 4
+  const row = (text: string) => `│ ${pad(clip(text, inner), inner)} │`
+  const tag = [LABEL[n.state], ...(n.pr !== undefined ? [`PR #${n.pr}`] : []), ...(n.adopted === true ? ['adopted'] : []), ...(isNext ? ['next'] : [])].join(' · ')
+  const spent = costParts(n.cost).join(' · ')
+  return [
+    `┌${'─'.repeat(width - 2)}┐`,
+    ...wrapTitle(`${MARK[n.state]} ${n.id}. `, n.title, inner).map(row),
+    row(`  ${tag}`),
+    ...(spent !== '' ? [row(`  ${spent}`)] : []),
+    ...(n.waitsOn !== undefined ? [row(`  waits: ${n.waitsOn}`)] : []),
+    ...(n.note !== undefined ? [row(`  ${n.note.replace(/\s+/g, ' ')}`)] : []),
+    `└${'─'.repeat(width - 2)}┘`,
+  ]
+}
+
+const MIN_WIDTH = 16
+
+export function graphText(nodes: readonly GraphNode[], width = 72): string {
+  const steps = nodes.filter(n => n.final === undefined)
+  if (steps.length === 0) return 'The queue is empty: no milestones to draw.'
+  const w = Math.max(Math.floor(width), MIN_WIDTH)
+  const next = steps.find(n => n.state === 'pending')?.id
+  const out: string[] = [headerText(steps, w), '']
+  const lead = steps.findIndex(n => n.state !== 'merged')
+  const leading = lead < 0 ? steps.length : lead
+  const folded = leading > FOLD_OVER ? leading - FOLD_KEEP : 0
+  if (folded > 0) out.push(clip(`${MARK.merged} ${steps[0]!.id}-${steps[folded - 1]!.id} · ${folded} merged`, w))
+  for (const n of steps.slice(folded)) {
+    if (n.state === 'merged') out.push(mergedRow(n, w))
+    else out.push(...boxOf(n, w, n.id === next))
+  }
+  const final = nodes.find(n => n.final !== undefined)
+  if (final?.final !== undefined) out.push(clip(`${MARK[final.state]} ${final.title} · ${FINAL_LABEL[final.final]}`, w))
   return out.join('\n')
 }

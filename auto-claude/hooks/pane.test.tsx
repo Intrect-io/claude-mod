@@ -27,15 +27,27 @@ test('with no graph written yet the pane says there is no run', async ($, on) =>
   await ui.unmount()
 })
 
-test('each box takes its state colour, the head line is bold, the count is dim', () => {
-  const lines = paneLines(['┌──┐', '│ ● 1. add │', '│   merged │', '└──┘', '  │', '┌──┐', '│ ◐ 2. sub │', '│   building │', '└──┘', '┌──┐', '│ ○ 3. mul │', '└──┘', '', '1/3 merged'].join('\n'))
-  expect(lines[1]).toMatchObject({ color: 'success', bold: true })
-  expect(lines[2]).toMatchObject({ color: 'success' })
-  expect(lines[3]).toMatchObject({ color: 'success' })
-  expect(lines[4]).toMatchObject({ color: 'inactive' })
-  expect(lines[6]).toMatchObject({ color: 'suggestion', bold: true })
-  expect(lines[7]).toMatchObject({ color: 'suggestion' })
-  // A pending box has no colour of its own: the theme's text.
-  expect(lines[10]!.color).toBeUndefined()
-  expect(lines[13]).toMatchObject({ color: 'inactive' })
+test('the header is bold, a box takes its state colour, rows take their own (1.30.0)', () => {
+  const lines = paneLines(
+    ['1/3 merged · 12m', '', '● 1. add · 12m', '┌──┐', '│ ◐ 2. sub │', '│   building │', '└──┘', '┌──┐', '│ ○ 3. mul │', '│   pending · next │', '└──┘', '○ Final check · pending'].join('\n'),
+  )
+  expect(lines[0]).toEqual({ text: '1/3 merged · 12m', bold: true })
+  expect(lines[1]).toMatchObject({ color: 'inactive' })
+  // A merged row is green, and a row is not bold.
+  expect(lines[2]).toEqual({ text: '● 1. add · 12m', color: 'success' })
+  // The whole box, top border included, takes the colour of its head; only the head is bold.
+  expect(lines[3]).toMatchObject({ color: 'suggestion' })
+  expect(lines[4]).toMatchObject({ color: 'suggestion', bold: true })
+  expect(lines[5]).toEqual({ text: '│   building │', color: 'suggestion' })
+  expect(lines[6]).toMatchObject({ color: 'suggestion' })
+  // A pending box and a pending Final check have no colour of their own: the theme's text.
+  expect(lines[7]!.color).toBeUndefined()
+  expect(lines[8]).toEqual({ text: '│ ○ 3. mul │', bold: true })
+  expect(lines[11]).toEqual({ text: '○ Final check · pending' })
+})
+
+test('a folded run of merged milestones and a Final check that passed or failed are coloured (1.30.0)', () => {
+  const lines = paneLines(['9/9 merged', '', '● 1-6 · 6 merged', '● 7. seven', '● Final check · passed'].join('\n'))
+  expect(lines.slice(2).map(l => l.color)).toEqual(['success', 'success', 'success'])
+  expect(paneLines('0/1 merged\n\n✕ Final check · failed, runs again after the next round')[2]).toMatchObject({ color: 'error' })
 })

@@ -3,7 +3,7 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
-import { buildGraph, graphText } from './graph'
+import { buildGraph, finalStateOf, graphText } from './graph'
 import type { NodeCost } from './graph'
 import { graphPaneOpen, openGraphPane, registerGraphPane, setGraphText } from './pane'
 import { segment } from './segment'
@@ -2673,7 +2673,7 @@ async function graphCommand($: EngineInterface): Promise<string> {
   if (r === undefined) return 'No auto-claude run in this repository.'
   const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '')
   const building = (await readLoop($, r.root))?.current?.condition
-  return graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r)))
+  return graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r) }))
 }
 
 // The open graph pane follows the run: refreshed with the status piece.
@@ -2683,7 +2683,7 @@ async function refreshGraphPane($: EngineInterface, root: string): Promise<void>
   if (r === undefined) return
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  await setGraphText($, graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r))))
+  await setGraphText($, graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r) })))
 }
 
 async function statusText($: EngineInterface): Promise<string> {
