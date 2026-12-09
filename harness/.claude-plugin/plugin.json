@@ -1,6 +1,6 @@
 {
   "name": "harness",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Integrated harness: the user's Claude rules enforced at the tool call (git, worktree, delete, venv, port, Linear, memory and order guards; a merge-and-release gate; report lint), plus session tooling and workflow automation.",
   "author": {
     "name": "unohee"
@@ -13,6 +13,12 @@
       "title": "Order tool pattern",
       "description": "Regex of tool names that place or change trading orders; they need AskUserQuestion approval in the same turn",
       "default": "^mcp__(pykis|pykiwoom|stockapi)[\\w-]*__.*(order|buy|sell|cancel)"
+    },
+    "problemsFile": {
+      "type": "string",
+      "title": "Problems file",
+      "description": "Where report_problem appends its JSON lines; empty for ~/.claude/harness-problems.jsonl",
+      "default": ""
     }
   }
 }

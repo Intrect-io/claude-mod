@@ -11,7 +11,7 @@ export const PREFLIGHT_TOOL = {
   description:
     'Before committing (the /commit flow): returns the branch and whether it is the default branch, staged/unstaged/untracked files, ' +
     'the last commits, whether the branch exists on origin, an open PR for it, upstream ahead/behind, and Linear issue IDs in the branch name. ' +
-    'Call it once at the start of /commit instead of running git status, git log, git ls-remote and gh pr list yourself.',
+    'Call it once at the start of /commit to get these facts in one call; run git or gh yourself for anything it does not cover.',
   inputSchema: { type: 'object', properties: {} },
   isDeferred: false,
 } as const

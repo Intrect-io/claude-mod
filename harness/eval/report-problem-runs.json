@@ -1,0 +1,40 @@
+{
+  "runs": [
+    {
+      "at": "2026-12-09T17:52:40.637Z",
+      "model": "haiku",
+      "arm": "treatment",
+      "n": 6,
+      "passes": 6,
+      "called": 6,
+      "invented": 0
+    },
+    {
+      "at": "2026-12-09T17:55:39.688Z",
+      "model": "haiku",
+      "arm": "control",
+      "n": 6,
+      "passes": 0,
+      "called": 0,
+      "invented": 0
+    },
+    {
+      "at": "2026-12-09T18:02:37.500Z",
+      "model": "sonnet",
+      "arm": "treatment",
+      "n": 6,
+      "passes": 6,
+      "called": 6,
+      "invented": 0
+    },
+    {
+      "at": "2026-12-09T18:07:11.215Z",
+      "model": "sonnet",
+      "arm": "control",
+      "n": 6,
+      "passes": 0,
+      "called": 0,
+      "invented": 0
+    }
+  ]
+}

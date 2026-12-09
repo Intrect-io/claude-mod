@@ -43,7 +43,8 @@ export function lintReport(text: string, facts: LintFacts): string[] {
   const asking = prose.slice(-3).some(line => ASKING.test(line.trim()))
   if (!facts.planMode && !facts.askUsed && !FALLBACK.test(text) && (/[?？]$/.test(last) || asking)) {
     issues.push(
-      'The reply ends with a plain-text question: ask it with AskUserQuestion, or, if asking is not possible here, state your conclusion without a question (CLAUDE.md §2).',
+      'The reply ends with a plain-text question: ask it with AskUserQuestion, or, if asking is not possible here, state your conclusion without a question (CLAUDE.md §2). ' +
+        'Only an AskUserQuestion call gets the unattended default after its timeout, so a plain-text question leaves an unattended session stopped.',
     )
   }
 
