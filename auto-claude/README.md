@@ -178,6 +178,8 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 
 The same command opens a pane beside the chat (placed at any width, since you asked for it). The pane follows the run: it is redrawn each time the status piece is, and each box takes its state's colour from the theme (merged green, building blue, shipping yellow, held or blocked red, waiting grey). A terminal too narrow for a pane gets the text in the command's answer.
 
+Each box also shows what the milestone took (1.29.0): its wall time, its tokens (every kind, subagents included) and the models its steps ran on, as `12m · 84.0k tok · opus·high +1` (the model that took most steps, and how many others took some). A milestone being built shows its live figures; a finished one keeps them. The model is labelled by its family and effort. The `tokens` event in the log carries the same `models` count (steps per model), so `stats` and any reader of the log can tell which tier did the work.
+
 The picture of a run as a graph, and the idea of reading it at a glance, come from oh-my-hermes' `dag-ulw` (MIT, rlaope); the model and code are this repository's own. Nothing runs in parallel here: milestones still start one after another, with the CI stacking of 1.1.0. Dependencies between milestones (`:: needs:`) are not part of this release.
 
 ## Protected paths

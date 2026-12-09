@@ -4,6 +4,7 @@ import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
 import { buildGraph, graphText } from './graph'
+import type { NodeCost } from './graph'
 import { graphPaneOpen, openGraphPane, registerGraphPane, setGraphText } from './pane'
 import { segment } from './segment'
 import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
@@ -26,7 +27,7 @@ import { drillViewFor } from './drill'
 import { bashWriteRefusal, checkPath, protectedWrite } from './guard'
 import { activityDue, activityOf, statsDays, statsText, summarizeStats } from './stats'
 import type { Activity } from './stats'
-import { addStep, emptyLedger, isEmpty, takeGoal, type StepUsage, type TokenBucket, type TokenLedger } from './tokens'
+import { addStep, bucketOf, bucketTotal, emptyLedger, isEmpty, modelLabel, modelsText, sumBuckets, takeGoal, type StepUsage, type TokenBucket, type TokenLedger } from './tokens'
 import type { QueueItem } from './queue'
 import { baseline, getIssue, isOpen, lineIssues, onHeld, onMerged, onStart, projectOf, readChanges, SYNC_MS } from './linear'
 import type { StallFacts } from './ship'
@@ -606,20 +607,20 @@ async function readLedger($: EngineInterface, root: string): Promise<TokenLedger
 }
 
 // One step the owning session took: counted to the milestone the loop is building, or to `other`.
-async function countStep($: EngineInterface, root: string, subagent: boolean, usage: StepUsage): Promise<void> {
+async function countStep($: EngineInterface, root: string, subagent: boolean, usage: StepUsage, model?: string): Promise<void> {
   const r = await readRecord($, root)
   // Only the session running the run: another session in the repository has a person in it.
   if (r === undefined || !owns(r) || r.sessionId !== (await $.session.id())) return
   const goal = (await readLoop($, root))?.current?.condition
-  await $.store.set(TOKENS(root), addStep(await readLedger($, root), r.startedAt, goal, subagent, usage))
+  await $.store.set(TOKENS(root), addStep(await readLedger($, root), r.startedAt, goal, subagent, usage, model))
 }
 
-function noteStep($: EngineInterface, root: string, subagent: boolean, usage: StepUsage): Promise<void> {
-  tokenChain = tokenChain.then(() => countStep($, root, subagent, usage)).catch(() => undefined)
+function noteStep($: EngineInterface, root: string, subagent: boolean, usage: StepUsage, model?: string): Promise<void> {
+  tokenChain = tokenChain.then(() => countStep($, root, subagent, usage, model)).catch(() => undefined)
   return tokenChain
 }
 
-const tokenFields = (b: TokenBucket) => ({ main: b.main, sub: b.sub })
+const tokenFields = (b: TokenBucket) => ({ main: b.main, sub: b.sub, ...(b.models !== undefined ? { models: b.models } : {}) })
 
 // A milestone finished (met, blocked or deferred): its tokens, and what `other` gathered since, go
 // to the log as one event each, so a run's history holds what every milestone cost.
@@ -2619,6 +2620,52 @@ async function approveCommand($: EngineInterface, r: AutoRecord, arg: string | u
   return `Approved PR #${item.pr} at ${sha.slice(0, 8)}: auto-claude merges it at that head on its next tick${r.deploy !== undefined ? ', deploys' : ''} and goes on. A push to the PR before then voids the approval.`
 }
 
+// What each milestone of this run took (1.29.0): finished ones from the log (their `start` and
+// `tokens` events), the one being built from the ledger and its start. By queue condition.
+async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record<string, NodeCost>> {
+  const out: Record<string, NodeCost> = {}
+  try {
+    const starts = new Map<string, number>()
+    const buckets = new Map<string, TokenBucket[]>()
+    const ends = new Map<string, number>()
+    for (const line of ((await readText($, FILES(r.root).log)) ?? '').split('\n')) {
+      if (line === '') continue
+      let o: Record<string, unknown>
+      try {
+        o = JSON.parse(line) as Record<string, unknown>
+      } catch {
+        continue
+      }
+      const goal = typeof o.goal === 'string' ? o.goal : undefined
+      const ts = typeof o.ts === 'string' ? Date.parse(o.ts) : Number.NaN
+      if (goal === undefined || Number.isNaN(ts)) continue
+      if (o.event === 'start') starts.set(goal, ts)
+      if (o.event === 'tokens' && o.run === r.startedAt) {
+        const b = bucketOf(o)
+        if (b === undefined) continue
+        buckets.set(goal, [...(buckets.get(goal) ?? []), b])
+        ends.set(goal, ts)
+      }
+    }
+    for (const [goal, list] of buckets) {
+      const sum = sumBuckets(list)
+      const from = starts.get(goal)
+      const to = ends.get(goal)
+      const model = modelsText(sum.models)
+      out[goal] = { ...(from !== undefined && to !== undefined && to >= from ? { ms: to - from } : {}), tokens: bucketTotal(sum), ...(model !== undefined ? { model } : {}) }
+    }
+    const current = (await readLoop($, r.root))?.current
+    if (current !== undefined) {
+      const live = (await readLedger($, r.root))?.goals[current.condition]
+      const model = modelsText(live?.models)
+      out[current.condition] = { ms: (await $.clock.now()) - current.startedAt, ...(live !== undefined ? { tokens: bucketTotal(live) } : {}), ...(model !== undefined ? { model } : {}) }
+    }
+  } catch {
+    // The graph is drawn without cost.
+  }
+  return out
+}
+
 // The run drawn as a graph: /auto-claude graph (1.28.0).
 async function graphCommand($: EngineInterface): Promise<string> {
   const root = activeRoot ?? (await sessionRoot($)).root
@@ -2626,7 +2673,7 @@ async function graphCommand($: EngineInterface): Promise<string> {
   if (r === undefined) return 'No auto-claude run in this repository.'
   const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '')
   const building = (await readLoop($, r.root))?.current?.condition
-  return graphText(buildGraph(items, r.ships, building, readyOf(r)))
+  return graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r)))
 }
 
 // The open graph pane follows the run: refreshed with the status piece.
@@ -2636,7 +2683,7 @@ async function refreshGraphPane($: EngineInterface, root: string): Promise<void>
   if (r === undefined) return
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  await setGraphText($, graphText(buildGraph(items, r.ships, building, readyOf(r))))
+  await setGraphText($, graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r))))
 }
 
 async function statusText($: EngineInterface): Promise<string> {
@@ -2926,7 +2973,8 @@ export const register: Register = (on, options) => {
     const result = yield* next(e)
     const usage = (result as { usage?: StepUsage } | undefined)?.usage
     // Awaited (a few store reads, after the answer has streamed), so a step is counted before the turn goes on.
-    if (usage !== undefined && activeRoot !== undefined) await noteStep($, activeRoot, (e as { agentId?: string }).agentId !== undefined, usage)
+    const stepModel = modelLabel((e as { model?: string }).model, (e as { effort?: unknown }).effort)
+    if (usage !== undefined && activeRoot !== undefined) await noteStep($, activeRoot, (e as { agentId?: string }).agentId !== undefined, usage, stepModel)
     return result
   })
 

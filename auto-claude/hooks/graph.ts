@@ -5,6 +5,7 @@
 // model is this repository's own.
 import type { ShipItem } from '../types'
 import type { QueueItem } from './queue'
+import { shortCount, shortDuration } from './tokens'
 
 export type NodeState = 'pending' | 'waiting' | 'building' | 'push' | 'ci' | 'fixing' | 'merged' | 'held' | 'awaiting-human' | 'blocked'
 
@@ -18,7 +19,11 @@ export type GraphNode = {
   // The note a held or blocked line carries.
   note?: string
   adopted?: boolean
+  // What it took (1.29.0): wall time, every token kind summed, and the models by label.
+  cost?: NodeCost
 }
+
+export type NodeCost = { ms?: number; tokens?: number; model?: string }
 
 const SHIP_STATES: Record<ShipItem['state'], NodeState> = {
   stacked: 'push',
@@ -58,7 +63,7 @@ const LABEL: Record<NodeState, string> = {
 
 // `building`: the condition of the milestone the loop is building now.
 // `isReady`: a line with `:: after:` counts as waiting until this says its wait is over.
-export function buildGraph(items: readonly QueueItem[], ships: readonly ShipItem[], building: string | undefined, isReady: (item: QueueItem) => boolean = i => i.after === undefined): GraphNode[] {
+export function buildGraph(items: readonly QueueItem[], ships: readonly ShipItem[], building: string | undefined, isReady: (item: QueueItem) => boolean = i => i.after === undefined, costs: Readonly<Record<string, NodeCost>> = {}): GraphNode[] {
   const nodes: GraphNode[] = []
   for (const [i, item] of items.entries()) {
     if (item.pr !== undefined && item.mark === ' ') {
@@ -81,9 +86,16 @@ export function buildGraph(items: readonly QueueItem[], ships: readonly ShipItem
       ...(ship?.pr !== undefined ? { pr: ship.pr } : {}),
       ...(state === 'waiting' && item.after !== undefined ? { waitsOn: item.after } : {}),
       ...(item.note !== undefined && (state === 'blocked' || state === 'held') ? { note: item.note } : {}),
+      ...(costs[item.condition] !== undefined ? { cost: costs[item.condition] } : {}),
     })
   }
   return nodes
+}
+
+function costText(c: NodeCost | undefined): string | undefined {
+  if (c === undefined) return undefined
+  const parts = [...(c.ms !== undefined ? [shortDuration(c.ms)] : []), ...(c.tokens !== undefined && c.tokens > 0 ? [`${shortCount(c.tokens)} tok`] : []), ...(c.model !== undefined ? [c.model] : [])]
+  return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
 const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, Math.max(n - 1, 1))}…`)
@@ -100,6 +112,8 @@ export function graphText(nodes: readonly GraphNode[], width = 72): string {
     out.push(`┌${'─'.repeat(inner + 2)}┐`)
     out.push(`│ ${clip(head, inner).padEnd(inner)} │`)
     out.push(`│ ${clip(`  ${tag}`, inner).padEnd(inner)} │`)
+    const spent = costText(n.cost)
+    if (spent !== undefined) out.push(`│ ${clip(`  ${spent}`, inner).padEnd(inner)} │`)
     if (n.waitsOn !== undefined) out.push(`│ ${clip(`  waits: ${n.waitsOn}`, inner).padEnd(inner)} │`)
     if (n.note !== undefined) out.push(`│ ${clip(`  ${n.note.replace(/\s+/g, ' ')}`, inner).padEnd(inner)} │`)
     out.push(`└${'─'.repeat(inner + 2)}┘`)
