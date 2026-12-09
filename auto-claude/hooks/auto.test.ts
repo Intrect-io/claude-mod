@@ -3,6 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 import type { HookStream, TurnStepChunk, TurnStepInput, TurnStepResult } from 'claude-code'
 
 import { deployMerged } from './deploy-run'
+import { cells } from './graph'
 import { parseQueue } from './plan'
 
 type On = Parameters<TestBody>[1]
@@ -4375,13 +4376,72 @@ describe('graph command (1.28.0)', () => {
     await planned($, w)
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
     let ui = await $.ui.mount(PANE)
-    expect((await ui.find({ type: 'Box', key: 'node:1' }))?.text).toContain('◐ 1. add() returns a+b')
+    expect((await ui.find({ type: 'Button', key: 'node:1' }))?.text).toContain('◐ 1. add() returns a+b')
     await ui.unmount()
     await meet($, w)
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
     ui = await $.ui.mount(PANE)
-    expect((await ui.find({ type: 'Box', key: 'node:1' }))?.text).toContain('● 1. add() returns a+b')
-    expect((await ui.find({ type: 'Box', key: 'node:2' }))?.text).toContain('◐ 2. sub() returns a-b')
+    expect((await ui.find({ type: 'Button', key: 'node:1' }))?.text).toContain('● 1. add() returns a+b')
+    expect((await ui.find({ type: 'Button', key: 'node:2' }))?.text).toContain('◐ 2. sub() returns a-b')
+    await ui.unmount()
+  })
+
+  const GRAPH = { plugin: 'auto-claude', component: 'Pane', requestId: 'auto-claude-graph', surface: 'terminal', props: { title: 'auto-claude', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
+  async function paneRun($: Engine, on: On, bodyColumns = 60) {
+    const w = world(on)
+    on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)
+    await planned($, w)
+    await w.clock.advance(TICK)
+    const ui = await $.ui.mount({ ...GRAPH, props: { ...GRAPH.props, bodyColumns } })
+    const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    return { w, ui, texts }
+  }
+  const press = ($: Engine, key: string) => $.ui.press({ plugin: 'auto-claude', key, requestId: 'auto-claude-graph' })
+
+  test('pressing a node opens its detail, with its full condition and check, and pressing it again closes it (1.32.0)', async ($, on) => {
+    const { ui, texts } = await paneRun($, on)
+    expect((await ui.find({ type: 'Button', key: 'node:1' }))?.type).toBe('Button')
+    expect(await texts()).not.toContain('  condition: add() returns a+b')
+    await press($, 'node:1')
+    expect(await texts()).toContain('  condition: add() returns a+b')
+    expect(await texts()).toContain('  check: python3 -m unittest -q test_add')
+    expect((await texts()).some(t => t.includes('condition: sub()'))).toBe(false)
+    await press($, 'node:1')
+    expect((await texts()).some(t => t.includes('condition: add()'))).toBe(false)
+    await ui.unmount()
+  })
+
+  test('the details hotkey opens every node at once and closes them all again (1.32.0)', async ($, on) => {
+    const { ui, texts } = await paneRun($, on)
+    expect((await ui.find({ type: 'Button', key: 'details' }))?.props).toMatchObject({ hotkey: 'd' })
+    await press($, 'node:2')
+    await press($, 'details')
+    for (const c of ['add() returns a+b', 'sub() returns a-b', 'Final check']) expect(await texts()).toContain(`  condition: ${c}`)
+    await press($, 'details')
+    expect((await texts()).some(t => t.startsWith('  condition:'))).toBe(false)
+    await ui.unmount()
+  })
+
+  test('which nodes are open is kept in its own state, so a drawing again keeps them open (1.32.0)', async ($, on) => {
+    const { ui } = await paneRun($, on)
+    await press($, 'node:2')
+    await ui.unmount()
+    const again = await $.ui.mount({ ...GRAPH, surface: 'desktop' })
+    expect((await again.findAll({ type: 'Text' })).map(t => t.text)).toContain('  condition: sub() returns a-b')
+    await again.unmount()
+  })
+
+  test('an open node in a narrow pane wraps its detail, and shows what it took, no line wider than the pane (1.32.0)', async ($, on) => {
+    const { w, ui, texts } = await paneRun($, on, 30)
+    await w.clock.advance(5 * MIN)
+    await press($, 'node:1')
+    await press($, 'node:0')
+    const lines = await texts()
+    for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(30)
+    expect(lines).toContain('  check: python3 -m unittest')
+    expect(lines).toContain('  -q test_add')
+    expect(lines).toContain('  took: 5m')
+    expect(lines).toContain('  condition: Final check')
     await ui.unmount()
   })
 

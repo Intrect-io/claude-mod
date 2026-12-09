@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { GraphNode, GraphView, NodeState } from '../types'
-import { graphBlocks } from './graph'
+import { detailLines, graphBlocks } from './graph'
 
 export const GRAPH_PANE = 'auto-claude-graph'
 
@@ -30,18 +30,27 @@ export function scrollTarget(nodes: readonly GraphNode[], last: number | undefin
 
 export type PaneLine = { text: string; color?: string; bold?: boolean }
 
-export type PaneBlock = { key: string; lines: PaneLine[] }
+export type PaneBlock = { key: string; id?: number; lines: PaneLine[] }
 
 export function paneBlocks(nodes: readonly GraphNode[], columns: number): PaneBlock[] {
   return graphBlocks(nodes, columns).map(b => {
     if (b.key === 'header') return { key: b.key, lines: b.lines.map((text, i) => (i === 0 ? { text, bold: true } : { text })) }
     const color = b.state === undefined ? undefined : STATE_COLOR[b.state]
     const isBox = b.lines[0]?.startsWith('┌') === true
-    return { key: b.key, lines: b.lines.map((text, i) => ({ text, ...(color !== undefined ? { color } : {}), ...(isBox && i === 1 ? { bold: true } : {}) })) }
+    const id = b.key.startsWith('node:') ? Number(b.key.slice(5)) : undefined
+    return { key: b.key, ...(id !== undefined ? { id } : {}), lines: b.lines.map((text, i) => ({ text, ...(color !== undefined ? { color } : {}), ...(isBox && i === 1 ? { bold: true } : {}) })) }
   })
 }
 
 const graphView = atom({ plugin: 'auto-claude', key: 'graph' } as const, null, { shape: 'graph-2' })
+
+const openNodes = atom({ plugin: 'auto-claude', key: 'graphOpen' } as const, [] as number[], { shape: 'graph-open-1' })
+
+export const DETAILS_HOTKEY = 'd'
+
+export const toggled = (open: readonly number[], id: number): number[] => (open.includes(id) ? open.filter(n => n !== id) : [...open, id])
+
+export const toggledAll = (open: readonly number[], ids: readonly number[]): number[] => (ids.every(id => open.includes(id)) ? [] : [...ids])
 
 export async function setGraphNodes($: EngineInterface, nodes: GraphNode[]): Promise<void> {
   const view: GraphView = { nodes }
@@ -61,21 +70,35 @@ export const NO_RUN = 'No auto-claude run in this repository.'
 
 export const registerGraphPane = (on: Parameters<Register>[0]): void => {
   on('ui.render', { component: 'Pane', requestId: GRAPH_PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
     const view = await read($, graphView)
     const blocks = view === null || view.nodes.length === 0 ? [] : paneBlocks(view.nodes, e.props.bodyColumns)
-    if (blocks.length === 0) return <Text color="inactive">{NO_RUN}</Text>
+    if (view === null || blocks.length === 0) return <Text color="inactive">{NO_RUN}</Text>
+    const open = await read($, openNodes)
+    const ids = blocks.flatMap(b => (b.id !== undefined ? [b.id] : []))
+    const texts = (lines: PaneLine[]) =>
+      lines.map(line => (
+        <Text color={line.color} bold={line.bold}>
+          {line.text}
+        </Text>
+      ))
     return (
       <Box flexDirection="column">
-        {blocks.map(b => (
-          <Box key={b.key} flexDirection="column">
-            {b.lines.map(line => (
-              <Text color={line.color} bold={line.bold}>
-                {line.text}
-              </Text>
-            ))}
-          </Box>
-        ))}
+        <Button key="details" plain hotkey={DETAILS_HOTKEY} onPress={() => update($, openNodes, o => toggledAll(o ?? [], ids))}>
+          details
+        </Button>
+        {blocks.map(b => {
+          const node = b.id === undefined ? undefined : view.nodes.find(n => n.id === b.id)
+          if (node === undefined) return <Box key={b.key} flexDirection="column">{texts(b.lines)}</Box>
+          return (
+            <Box flexDirection="column">
+              <Button key={b.key} plain label={b.lines.find(l => l.bold)?.text ?? b.lines[0]?.text ?? b.key} onPress={() => update($, openNodes, o => toggled(o ?? [], node.id))}>
+                <Box flexDirection="column">{texts(b.lines)}</Box>
+              </Button>
+              {open.includes(node.id) ? texts(detailLines(node, e.props.bodyColumns).map(text => ({ text, color: 'inactive' }))) : null}
+            </Box>
+          )
+        })}
       </Box>
     )
   })

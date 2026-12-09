@@ -89,6 +89,7 @@ export function buildGraph(
       title: item.condition,
       state,
       ...(ship?.pr !== undefined ? { pr: ship.pr } : {}),
+      ...(item.check !== undefined ? { check: item.check } : {}),
       ...(state === 'waiting' && item.after !== undefined ? { waitsOn: item.after } : {}),
       ...(item.note !== undefined && (state === 'blocked' || state === 'held') ? { note: item.note } : {}),
       ...(costs[item.condition] !== undefined ? { cost: costs[item.condition] } : {}),
@@ -214,6 +215,37 @@ function boxOf(n: GraphNode, width: number, isNext: boolean): string[] {
 }
 
 const MIN_WIDTH = 16
+
+// `text` over as many lines of `width` cells as it takes, each after `indent`.
+function wrapAll(text: string, width: number, indent = '  '): string[] {
+  const inner = width - cells(indent)
+  const out: string[] = []
+  let line = ''
+  for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
+    const next = line === '' ? word : `${line} ${word}`
+    if (cells(next) <= inner) {
+      line = next
+      continue
+    }
+    if (line !== '') out.push(line)
+    line = cells(word) <= inner ? word : clip(word, inner)
+  }
+  if (line !== '') out.push(line)
+  return out.map(l => `${indent}${l}`)
+}
+
+export function detailLines(n: GraphNode, width: number): string[] {
+  const w = Math.max(Math.floor(width), MIN_WIDTH)
+  const spent = costParts(n.cost).join(' · ')
+  return [
+    `condition: ${n.title}`,
+    ...(n.check !== undefined ? [`check: ${n.check}`] : []),
+    ...(n.pr !== undefined ? [`PR #${n.pr}`] : []),
+    ...(n.waitsOn !== undefined ? [`waits on: ${n.waitsOn}`] : []),
+    ...(n.note !== undefined ? [`note: ${n.note}`] : []),
+    ...(spent !== '' ? [`took: ${spent}`] : []),
+  ].flatMap(field => wrapAll(field, w))
+}
 
 export const nodeKey = (id: number): string => `node:${id}`
 

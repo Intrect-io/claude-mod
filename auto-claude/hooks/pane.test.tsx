@@ -45,12 +45,12 @@ test('the pane draws what /auto-claude graph prints at the pane width, nothing c
   }
 })
 
-test('each node is a Box keyed node:<id>, the Final check node:0 (1.31.0)', async ($, on) => {
+test('each node is drawn under the key node:<id>, the Final check node:0 (1.31.0)', async ($, on) => {
   seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  for (const id of [1, 2, 3, 4, 5, 0]) expect((await ui.find({ type: 'Box', key: `node:${id}` }))?.type).toBe('Box')
-  expect((await ui.find({ type: 'Box', key: 'node:2' }))?.text).toContain('◐ 2. the graph pane')
-  expect((await ui.find({ type: 'Box', key: 'node:0' }))?.text).toBe('○ Final check · pending')
+  for (const id of [1, 2, 3, 4, 5, 0]) expect((await ui.find({ type: 'Button', key: `node:${id}` }))?.type).toBe('Button')
+  expect((await ui.find({ type: 'Button', key: 'node:2' }))?.text).toContain('◐ 2. the graph pane')
+  expect((await ui.find({ type: 'Button', key: 'node:0' }))?.text).toBe('○ Final check · pending')
   await ui.unmount()
 })
 
