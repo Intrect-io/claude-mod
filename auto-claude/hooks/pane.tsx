@@ -12,16 +12,31 @@ const GLYPH_COLOR: Record<string, string> = { '●': 'success', '◐': 'suggesti
 
 export type PaneLine = { text: string; color?: string; bold?: boolean }
 
-// A box takes the colour of its head line's glyph; the connectors and the count are dim.
+// The glyph of a node's head: in a box (`│ ◐ 3. …`) or as a row (`● 1. …`, `● 1-9 · …`,
+// `○ Final check · …`).
+const glyphOf = (line: string): string | undefined => line.match(/^(?:│ )?(\S) (?:\d+[.-]|Final check)/)?.[1]
+
+// The header is bold; a box takes the colour of its head's glyph, the head line bold; a row
+// (a merged milestone, the Final check) takes its own glyph's colour; the rest is dim.
 export function paneLines(text: string): PaneLine[] {
+  const lines = text.split('\n')
   let color: string | undefined
-  return text.split('\n').map(line => {
-    if (line.startsWith('┌')) color = undefined
-    const head = line.match(/^│ (\S) \d+\. /)
-    if (head !== null) color = GLYPH_COLOR[head[1]!]
-    if (head !== null) return { text: line, ...(color !== undefined ? { color } : {}), bold: true }
-    if (line.startsWith('│ ') || line.startsWith('┌') || line.startsWith('└')) return { text: line, ...(color !== undefined ? { color } : {}) }
-    return { text: line, color: 'inactive' }
+  let inBox = false
+  return lines.map((line, i) => {
+    const tinted = (extra: Partial<PaneLine> = {}): PaneLine => ({ text: line, ...(color !== undefined ? { color } : {}), ...extra })
+    if (line.startsWith('┌')) {
+      inBox = true
+      color = GLYPH_COLOR[glyphOf(lines[i + 1] ?? '') ?? '']
+      return tinted()
+    }
+    if (line.startsWith('└')) {
+      inBox = false
+      return tinted()
+    }
+    if (inBox) return tinted(lines[i - 1]?.startsWith('┌') === true ? { bold: true } : {})
+    const glyph = glyphOf(line)
+    if (glyph !== undefined) return { text: line, ...(GLYPH_COLOR[glyph] !== undefined ? { color: GLYPH_COLOR[glyph] } : {}) }
+    return i === 0 ? { text: line, bold: true } : { text: line, color: 'inactive' }
   })
 }
 

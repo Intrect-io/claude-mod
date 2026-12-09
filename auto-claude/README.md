@@ -180,6 +180,30 @@ The same command opens a pane beside the chat (placed at any width, since you as
 
 Each box also shows what the milestone took (1.29.0): its wall time, its tokens (every kind, subagents included) and the models its steps ran on, as `12m · 84.0k tok · opus·high +1` (the model that took most steps, and how many others took some). A milestone being built shows its live figures; a finished one keeps them. The model is labelled by its family and effort. The `tokens` event in the log carries the same `models` count (steps per model), so `stats` and any reader of the log can tell which tier did the work.
 
+The text is drawn for the width it is shown at (1.30.0), down to 16 columns, and no line is wider than that:
+
+```
+9/12 merged · 3h 12m · 1.4M tok · 1 building
+                                                 the run: merged of all, what it took, what is open
+● 1-6 · 6 merged                                 a long run of merged milestones at the top, folded
+● 7. the pane colours each box by its state
+● 8. each box shows its time and tokens
+● 9. the audit reads every queue · #99 · 12m · 84.0k tok · opus·high
+┌──────────────────────────────────────────────────────────────────────┐
+│ ◐ 10. the graph text is drawn for the width it is shown at, and a    │
+│   title wraps at spaces over two lines                               │
+│   building                                                           │
+└──────────────────────────────────────────────────────────────────────┘
+○ Final check · pending
+```
+
+- **The first line** says how far the run is: how many milestones are merged out of all of them, the time and tokens they took together, and what the open ones are doing (`1 building · 1 in CI`).
+- **A merged milestone is one row**, with its PR and what it took; a narrow row gives up the model, then the tokens, before its title. More than six merged milestones at the top fold into one row, with the last three kept, so the milestone being built is near the top of a long run.
+- **An open milestone is a box.** Its title wraps at spaces over two lines, never inside a word; a title that does not fit ends in `…`. Hangul and other wide characters count two columns.
+- **The last line is the run's Final check**: pending, running, passed, or failed (it runs again after the next round). A queue built with `--queue` has none. It is not a milestone, so it is never counted or marked `next`.
+
+`bun auto-claude/eval/graph-audit.ts` checks five properties of this text on recorded queues (width, title, focus, header, final) and writes `eval/graph-audit.json`; `--gallery` writes [`docs/graph-gallery.md`](docs/graph-gallery.md), the same queues drawn at 40, 72 and 110 columns.
+
 The picture of a run as a graph, and the idea of reading it at a glance, come from oh-my-hermes' `dag-ulw` (MIT, rlaope); the model and code are this repository's own. Nothing runs in parallel here: milestones still start one after another, with the CI stacking of 1.1.0. Dependencies between milestones (`:: needs:`) are not part of this release.
 
 ## Protected paths

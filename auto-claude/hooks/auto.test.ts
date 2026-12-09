@@ -4358,6 +4358,16 @@ describe('graph command (1.28.0)', () => {
     expect(after).toContain('● 1. add() returns a+b')
   })
 
+  test('the graph opens with how far the run is and ends with its Final check (1.30.0)', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const lines = (await cmd($, 'graph')).text.split('\n')
+    expect(lines[0]).toMatch(/^0\/2 merged/)
+    expect(lines.findLast(l => l.includes('Final check'))).toBe('○ Final check · pending')
+    // The milestone being built is the first thing under the header.
+    expect(lines[3]).toMatch(/^│ ◐ 1\. add\(\) returns a\+b/)
+  })
+
   test('no run: nothing to draw', async ($, on) => {
     world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
