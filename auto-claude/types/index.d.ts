@@ -328,7 +328,6 @@ export type GraphNode = {
   final?: FinalState
 }
 
-// What the graph pane draws (1.31.0): the run's nodes, its header summed from them.
 export type GraphView = { nodes: GraphNode[] }
 
 declare module 'claude-code' {

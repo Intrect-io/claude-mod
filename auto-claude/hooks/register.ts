@@ -300,8 +300,7 @@ async function linearKickoff($: EngineInterface, root: string): Promise<{ linear
 // only, whose memory holds the turn, judge and background state; written on
 // each record write and on each pulse, so a tick that hangs still shows.
 let shown: AutoRecord | undefined
-// The building node the graph pane was last scrolled to, so each change scrolls it once.
-let scrolledTo: number | undefined
+let paneScrolledToNode: number | undefined
 // A live piece is written again at least this often (~/.claude/statusline-command.sh
 // reads one 10 min old as a writer that stopped).
 const REWRITE_MS = 60_000
@@ -333,9 +332,9 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
     detail = `M${items.filter(i => i.mark !== ' ').length}/${items.length}`
   }
   const nodes = await refreshGraphPane($, r.root).catch(() => undefined)
-  const to = nodes === undefined ? undefined : scrollTarget(nodes, scrolledTo)
+  const to = nodes === undefined ? undefined : scrollTarget(nodes, paneScrolledToNode)
   if (to !== undefined) {
-    scrolledTo = to
+    paneScrolledToNode = to
     await $.ui.scroll({ in: GRAPH_PANE, to: { key: nodeKey(to) } }).catch(() => undefined)
   }
   const pr = inFlight(r.ships)?.pr
