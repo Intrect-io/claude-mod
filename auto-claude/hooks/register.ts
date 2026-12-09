@@ -4,8 +4,8 @@ import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
 import { buildGraph, finalStateOf, graphText } from './graph'
-import type { NodeCost } from './graph'
-import { graphPaneOpen, openGraphPane, registerGraphPane, setGraphText } from './pane'
+import type { GraphNode, NodeCost } from './graph'
+import { GRAPH_PANE, NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, setGraphNodes } from './pane'
 import { segment } from './segment'
 import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
 import type { LiveFacts } from './live'
@@ -300,6 +300,8 @@ async function linearKickoff($: EngineInterface, root: string): Promise<{ linear
 // only, whose memory holds the turn, judge and background state; written on
 // each record write and on each pulse, so a tick that hangs still shows.
 let shown: AutoRecord | undefined
+// The building node the graph pane was last scrolled to, so each change scrolls it once.
+let scrolledTo: number | undefined
 // A live piece is written again at least this often (~/.claude/statusline-command.sh
 // reads one 10 min old as a writer that stopped).
 const REWRITE_MS = 60_000
@@ -330,7 +332,11 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
     const items = queue === undefined ? [] : parseQueue(queue)
     detail = `M${items.filter(i => i.mark !== ' ').length}/${items.length}`
   }
-  await refreshGraphPane($, r.root).catch(() => undefined)
+  const building = await refreshGraphPane($, r.root).catch(() => undefined)
+  if (building !== undefined && building !== scrolledTo) {
+    scrolledTo = building
+    await $.ui.scroll({ in: GRAPH_PANE, to: { key: `node:${building}` } }).catch(() => undefined)
+  }
   const pr = inFlight(r.ships)?.pr
   await segment($, `${bang}auto·${what}·R${r.round}·${detail}${pr !== undefined ? `·PR#${pr}` : ''}`, undefined, REWRITE_MS)
 }
@@ -2667,23 +2673,22 @@ async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record
 }
 
 // The run drawn as a graph: /auto-claude graph (1.28.0).
-async function graphCommand($: EngineInterface): Promise<string> {
-  const root = activeRoot ?? (await sessionRoot($)).root
-  const r = root === undefined ? undefined : await readRecord($, root)
-  if (r === undefined) return 'No auto-claude run in this repository.'
-  const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '')
-  const building = (await readLoop($, r.root))?.current?.condition
-  return graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r) }))
-}
-
-// The open graph pane follows the run: refreshed with the status piece.
-async function refreshGraphPane($: EngineInterface, root: string): Promise<void> {
-  if (!(await graphPaneOpen($))) return
+async function graphNodes($: EngineInterface, root: string): Promise<GraphNode[] | undefined> {
   const r = await readRecord($, root)
-  if (r === undefined) return
+  if (r === undefined) return undefined
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  await setGraphText($, graphText(buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r) })))
+  return buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r) })
+}
+
+// The open graph pane follows the run: its nodes are written with the status piece. Answers the
+// id of the node being built, if the pane is open and one is.
+async function refreshGraphPane($: EngineInterface, root: string): Promise<number | undefined> {
+  if (!(await graphPaneOpen($))) return undefined
+  const nodes = await graphNodes($, root)
+  if (nodes === undefined) return undefined
+  await setGraphNodes($, nodes)
+  return nodes.find(n => n.state === 'building')?.id
 }
 
 async function statusText($: EngineInterface): Promise<string> {
@@ -3179,8 +3184,11 @@ export const register: Register = (on, options) => {
     }
     if (action === 'status') return { text: await statusText($) }
     if (action === 'graph') {
-      const text = await graphCommand($)
-      await setGraphText($, text)
+      const root = activeRoot ?? (await sessionRoot($)).root
+      const nodes = root === undefined ? undefined : await graphNodes($, root)
+      if (nodes === undefined) return { text: NO_RUN }
+      await setGraphNodes($, nodes)
+      const text = graphText(nodes)
       // Asked by the person, so the pane is placed at any width; a narrow terminal gets the text below.
       return { text: (await openGraphPane($)) ? `${text}\n\n(the graph pane is open beside the chat and follows the run)` : text }
     }

@@ -306,11 +306,36 @@ export type LoopRecord = {
   wakes?: number
 }
 
+export type NodeState = 'pending' | 'waiting' | 'building' | 'push' | 'ci' | 'fixing' | 'merged' | 'held' | 'awaiting-human' | 'blocked'
+
+export type FinalState = 'pending' | 'running' | 'passed' | 'failed'
+
+export type NodeCost = { ms?: number; tokens?: number; model?: string }
+
+export type GraphNode = {
+  id: number
+  title: string
+  state: NodeState
+  pr?: number
+  // What it waits for (`:: after:`), shown while the line waits.
+  waitsOn?: string
+  // The note a held or blocked line carries.
+  note?: string
+  adopted?: boolean
+  // What it took (1.29.0): wall time, every token kind summed, and the models by label.
+  cost?: NodeCost
+  // Set on the run's Final check, drawn after the milestones; its id is 0.
+  final?: FinalState
+}
+
+// What the graph pane draws (1.31.0): the run's nodes, its header summed from them.
+export type GraphView = { nodes: GraphNode[] }
+
 declare module 'claude-code' {
   interface PluginState {
     'auto-claude': {
       piece: Shaped<string>
-      graph: Shaped<string>
+      graph: Shaped<GraphView | null>
       goal: Shaped<Goal | null>
       view: Shaped<LoopView | null>
     }

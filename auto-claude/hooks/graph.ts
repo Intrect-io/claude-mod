@@ -1,30 +1,13 @@
 // The run as a graph (1.28.0): the milestones of goals.md as nodes in the order they start,
 // each with where it stands now (waiting, building, in CI, merged, held, blocked), and the
 // PRs the run adopted beside them. Pure: the queue, the ship items and the milestone being
-// built go in, text comes out. The idea of a drawn run is oh-my-hermes' dag-ulw (MIT); the
+// built go in, nodes and their text come out. The idea of a drawn run is oh-my-hermes' dag-ulw (MIT); the
 // model is this repository's own.
-import type { ShipItem } from '../types'
+import type { FinalState, GraphNode, NodeCost, NodeState, ShipItem } from '../types'
 import type { QueueItem } from './queue'
 import { shortCount, shortDuration } from './tokens'
 
-export type NodeState = 'pending' | 'waiting' | 'building' | 'push' | 'ci' | 'fixing' | 'merged' | 'held' | 'awaiting-human' | 'blocked'
-
-export type GraphNode = {
-  id: number
-  title: string
-  state: NodeState
-  pr?: number
-  // What it waits for (`:: after:`), shown while the line waits.
-  waitsOn?: string
-  // The note a held or blocked line carries.
-  note?: string
-  adopted?: boolean
-  // What it took (1.29.0): wall time, every token kind summed, and the models by label.
-  cost?: NodeCost
-  final?: FinalState
-}
-
-export type FinalState = 'pending' | 'running' | 'passed' | 'failed'
+export type { FinalState, GraphNode, NodeCost, NodeState } from '../types'
 
 const FINAL_NODE: Record<FinalState, NodeState> = { pending: 'pending', running: 'building', passed: 'merged', failed: 'blocked' }
 
@@ -38,8 +21,6 @@ export function finalStateOf(r: { phase: string; round: number; note?: string; f
   if (r.finalCiSince !== undefined || r.round > 1 || /final check still fails/.test(r.note ?? '')) return 'failed'
   return 'pending'
 }
-
-export type NodeCost = { ms?: number; tokens?: number; model?: string }
 
 const SHIP_STATES: Record<ShipItem['state'], NodeState> = {
   stacked: 'push',
@@ -234,21 +215,27 @@ function boxOf(n: GraphNode, width: number, isNext: boolean): string[] {
 
 const MIN_WIDTH = 16
 
-export function graphText(nodes: readonly GraphNode[], width = 72): string {
+export type GraphBlock = { key: string; state?: NodeState; lines: string[] }
+
+export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock[] {
   const steps = nodes.filter(n => n.final === undefined)
-  if (steps.length === 0) return 'The queue is empty: no milestones to draw.'
+  if (steps.length === 0) return []
   const w = Math.max(Math.floor(width), MIN_WIDTH)
   const next = steps.find(n => n.state === 'pending')?.id
-  const out: string[] = [headerText(steps, w), '']
+  const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ''] }]
   const lead = steps.findIndex(n => n.state !== 'merged')
   const leading = lead < 0 ? steps.length : lead
   const folded = leading > FOLD_OVER ? leading - FOLD_KEEP : 0
-  if (folded > 0) out.push(clip(`${MARK.merged} ${steps[0]!.id}-${steps[folded - 1]!.id} · ${folded} merged`, w))
-  for (const n of steps.slice(folded)) {
-    if (n.state === 'merged') out.push(mergedRow(n, w))
-    else out.push(...boxOf(n, w, n.id === next))
-  }
+  if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${steps[0]!.id}-${steps[folded - 1]!.id} · ${folded} merged`, w)] })
+  for (const n of steps.slice(folded)) out.push({ key: `node:${n.id}`, state: n.state, lines: n.state === 'merged' ? [mergedRow(n, w)] : boxOf(n, w, n.id === next) })
   const final = nodes.find(n => n.final !== undefined)
-  if (final?.final !== undefined) out.push(clip(`${MARK[final.state]} ${final.title} · ${FINAL_LABEL[final.final]}`, w))
-  return out.join('\n')
+  if (final?.final !== undefined) out.push({ key: `node:${final.id}`, state: final.state, lines: [clip(`${MARK[final.state]} ${final.title} · ${FINAL_LABEL[final.final]}`, w)] })
+  return out
+}
+
+export const EMPTY_GRAPH = 'The queue is empty: no milestones to draw.'
+
+export function graphText(nodes: readonly GraphNode[], width = 72): string {
+  const blocks = graphBlocks(nodes, width)
+  return blocks.length === 0 ? EMPTY_GRAPH : blocks.flatMap(b => b.lines).join('\n')
 }

@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { paneLines } from './pane'
+import type { GraphNode } from '../types'
+import { cells, graphText } from './graph'
 
 const PANE = {
   plugin: 'auto-claude',
@@ -9,45 +10,80 @@ const PANE = {
   props: { title: 'auto-claude', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
 } as const
 
-test('the pane draws the graph text line by line, on every surface', async ($, on) => {
-  on('state.get', () => ({ value: { value: { shape: 'graph-1', value: '● 1. add\n○ 2. sub\n\n1/2 merged' }, version: 1 } }))
+const NODES: GraphNode[] = [
+  { id: 1, title: 'add() returns a+b', state: 'merged', pr: 96, cost: { ms: 720_000, tokens: 84_000, model: 'opus·high' } },
+  { id: 2, title: 'the graph pane draws from the node model, not from drawn text, at the width the pane is given', state: 'building', cost: { ms: 60_000, tokens: 4_000 } },
+  { id: 3, title: 'sub() returns a-b', state: 'ci', pr: 97 },
+  { id: 4, title: 'mul() returns a*b', state: 'blocked', note: 'the check never passed' },
+  { id: 5, title: '그래프 뷰가 좁은 패널에서도 박스를 깨뜨리지 않고 제목을 두 줄까지 감싼다', state: 'pending' },
+  { id: 0, title: 'Final check', state: 'pending', final: 'pending' },
+]
+
+const seeded = (on: Parameters<Parameters<typeof test>[1]>[1], value: unknown) => on('state.get', () => ({ value: { value, version: 1 } }) as never)
+
+test('terminal and desktop mounts at 40 and 100 columns draw no line wider than the pane (1.31.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /1\. add/ }))?.text).toBe('● 1. add')
-    expect((await ui.find({ type: 'Text', text: /1\/2 merged/ }))?.text).toBe('1/2 merged')
+    for (const bodyColumns of [40, 100]) {
+      const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns } })
+      const texts = await ui.findAll({ type: 'Text' })
+      expect(texts.length).toBeGreaterThan(6)
+      for (const t of texts) expect(cells(t.text)).toBeLessThanOrEqual(bodyColumns)
+      await ui.unmount()
+    }
+  }
+})
+
+test('the pane draws what /auto-claude graph prints at the pane width, nothing cut by the viewport (1.31.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
+  for (const bodyColumns of [40, 100]) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns, scroll: { offset: 0, bodyRows: 3 } }, viewport: { rows: 5, columns: bodyColumns } } as never)
+    const drawn = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+    expect(drawn).toBe(graphText(NODES, bodyColumns))
     await ui.unmount()
   }
 })
 
-test('with no graph written yet the pane says there is no run', async ($, on) => {
-  // What an older shape stored is declined: the pane starts empty.
-  on('state.get', () => ({ value: { value: { shape: 'graph-0', value: 'old' }, version: 1 } }))
+test('each node is a Box keyed node:<id>, the Final check node:0 (1.31.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text' }))?.text).toContain('No auto-claude run')
+  for (const id of [1, 2, 3, 4, 5, 0]) expect((await ui.find({ type: 'Box', key: `node:${id}` }))?.type).toBe('Box')
+  expect((await ui.find({ type: 'Box', key: 'node:2' }))?.text).toContain('◐ 2. the graph pane')
+  expect((await ui.find({ type: 'Box', key: 'node:0' }))?.text).toBe('○ Final check · pending')
   await ui.unmount()
 })
 
-test('the header is bold, a box takes its state colour, rows take their own (1.30.0)', () => {
-  const lines = paneLines(
-    ['1/3 merged · 12m', '', '● 1. add · 12m', '┌──┐', '│ ◐ 2. sub │', '│   building │', '└──┘', '┌──┐', '│ ○ 3. mul │', '│   pending · next │', '└──┘', '○ Final check · pending'].join('\n'),
-  )
-  expect(lines[0]).toEqual({ text: '1/3 merged · 12m', bold: true })
-  expect(lines[1]).toMatchObject({ color: 'inactive' })
-  // A merged row is green, and a row is not bold.
-  expect(lines[2]).toEqual({ text: '● 1. add · 12m', color: 'success' })
-  // The whole box, top border included, takes the colour of its head; only the head is bold.
-  expect(lines[3]).toMatchObject({ color: 'suggestion' })
-  expect(lines[4]).toMatchObject({ color: 'suggestion', bold: true })
-  expect(lines[5]).toEqual({ text: '│   building │', color: 'suggestion' })
-  expect(lines[6]).toMatchObject({ color: 'suggestion' })
-  // A pending box and a pending Final check have no colour of their own: the theme's text.
-  expect(lines[7]!.color).toBeUndefined()
-  expect(lines[8]).toEqual({ text: '│ ○ 3. mul │', bold: true })
-  expect(lines[11]).toEqual({ text: '○ Final check · pending' })
+test('each node takes the colour of its state, the header and a head line bold (1.31.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns: 100 } })
+  const text = async (pattern: RegExp) => (await ui.find({ type: 'Text', text: pattern }))!.props
+  expect(await text(/^1\/5 merged/)).toMatchObject({ bold: true })
+  expect(await text(/^● 1\. add/)).toMatchObject({ color: 'success' })
+  expect((await text(/^● 1\. add/)).bold).toBeUndefined()
+  expect(await text(/◐ 2\. the graph pane/)).toMatchObject({ color: 'suggestion', bold: true })
+  expect(await text(/^│ {3}building/)).toMatchObject({ color: 'suggestion' })
+  expect((await text(/^│ {3}building/)).bold).toBeUndefined()
+  expect(await text(/◑ 3\. sub/)).toMatchObject({ color: 'warning' })
+  expect(await text(/✕ 4\. mul/)).toMatchObject({ color: 'error' })
+  // Pending has no colour of its own: the theme's text.
+  expect((await text(/○ 5\. 그래프/)).color).toBeUndefined()
+  expect((await text(/Final check/)).color).toBeUndefined()
+  await ui.unmount()
 })
 
-test('a folded run of merged milestones and a Final check that passed or failed are coloured (1.30.0)', () => {
-  const lines = paneLines(['9/9 merged', '', '● 1-6 · 6 merged', '● 7. seven', '● Final check · passed'].join('\n'))
-  expect(lines.slice(2).map(l => l.color)).toEqual(['success', 'success', 'success'])
-  expect(paneLines('0/1 merged\n\n✕ Final check · failed, runs again after the next round')[2]).toMatchObject({ color: 'error' })
+test('what 1.30.0 stored as drawn text (graph-1) is declined: the pane says there is no run (1.31.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-1', value: '● 1. add\n○ 2. sub\n\n1/2 merged' })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const texts = await ui.findAll({ type: 'Text' })
+    expect(texts.map(t => t.text)).toEqual(['No auto-claude run in this repository.'])
+    await ui.unmount()
+  }
+})
+
+test('with no run written, or a run with no milestones, the pane says there is no run', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: [] } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text' }))?.text).toContain('No auto-claude run')
+  await ui.unmount()
 })
