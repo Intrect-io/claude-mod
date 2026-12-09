@@ -319,6 +319,9 @@ export type GraphNode = {
   pr?: number
   // What it waits for (`:: after:`), shown while the line waits.
   waitsOn?: string
+  // While it waits (1.37.0): how long it has waited, and the last line its `progress` printed.
+  waitedMs?: number
+  progress?: string
   // The note a held or blocked line carries.
   note?: string
   adopted?: boolean

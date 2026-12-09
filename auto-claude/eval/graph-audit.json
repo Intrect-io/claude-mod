@@ -72,40 +72,14 @@
       ]
     },
     "waits": {
-      "pass": false,
-      "count": 33,
-      "failures": [
-        "real-20261129-phase1 @40: node 3 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @40: node 4 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @40: node 5 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @60: node 3 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @60: node 4 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @60: node 5 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @100: node 3 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @100: node 4 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 @100: node 5 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 (replayed: line 1 building) @40: node 2 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 (replayed: line 1 building) @40: node 3 shows neither \"origin/main\" nor how long it has waited",
-        "real-20261129-phase1 (replayed: line 1 building) @40: node 4 shows neither \"origin/main\" nor how long it has waited"
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     },
     "frame": {
-      "pass": false,
-      "count": 30,
-      "failures": [
-        "real-20261120-run-a (replayed: line 1 building) @40: the box on lines 3-6 has 2 lines without node text",
-        "real-20261120-run-a (replayed: line 1 building) @40: the box on lines 7-10 has 2 lines without node text",
-        "real-20261122-defects-unbuilt @40: the box on lines 3-6 has 2 lines without node text",
-        "real-20261122-defects-unbuilt (replayed: line 1 building) @40: the box on lines 3-6 has 2 lines without node text",
-        "real-20261122-defects-unbuilt (replayed: line 1 building) @40: the box on lines 7-10 has 2 lines without node text",
-        "real-20261122-e2e2 @40: the box on lines 6-11 has 2 lines without node text",
-        "real-20261122-e2e2 @40: the box on lines 12-17 has 2 lines without node text",
-        "real-20261122-e2e2 @40: the box on lines 18-23 has 2 lines without node text",
-        "real-20261122-e2e2 (replayed: line 1 building) @40: the box on lines 3-6 has 2 lines without node text",
-        "real-20261122-e2e2 (replayed: line 1 building) @40: the box on lines 7-10 has 2 lines without node text",
-        "real-20261129-phase1 @40: the box on lines 4-9 has 2 lines without node text",
-        "real-20261129-phase1 @40: the box on lines 13-18 has 2 lines without node text"
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     },
     "why": {
       "pass": false,
@@ -119,18 +93,18 @@
       "pass": false,
       "count": 31,
       "failures": [
-        "real-20261122-e2e2 @30: line 20 \"2026-11-22T14:15:56.403…\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @40: line 19 \"✕ 6. … 2026-11-22T14:15:56.403Z are\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @60: line 14 \"2026-11-22T14:14:52.917Z are handled on this branc\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @60: line 19 \"✕ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @100: line 13 \"✕ 5. … the comments and changes on AGT-4926 since \" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @100: line 19 \"✕ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @30: line 18 \"2026-11-22T14:15:56.403Z …\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @40: line 14 \"○ 6. … 2026-11-22T14:15:56.403Z are han…\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @60: line 14 \"○ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @100: line 13 \"○ 5. … the comments and changes on AGT-4926 since \" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @100: line 14 \"○ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261129-phase1 @30: line 25 \"2026-11-29T09:09:02Z\" carries a raw ISO timestamp"
+        "real-20261122-e2e2 @30: line 18 \"2026-11-22T14:15:56.403…\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 @40: line 17 \"✕ 6. … 2026-11-22T14:15:56.403Z are\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 @60: line 13 \"2026-11-22T14:14:52.917Z are handled on this branc\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 @60: line 17 \"✕ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 @100: line 12 \"✕ 5. … the comments and changes on AGT-4926 since \" carries a raw ISO timestamp",
+        "real-20261122-e2e2 @100: line 17 \"✕ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 (replayed: line 1 building) @30: line 17 \"2026-11-22T14:15:56.403Z …\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 (replayed: line 1 building) @40: line 13 \"○ 6. … 2026-11-22T14:15:56.403Z are han…\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 (replayed: line 1 building) @60: line 13 \"○ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
+        "real-20261122-e2e2 (replayed: line 1 building) @100: line 12 \"○ 5. … the comments and changes on AGT-4926 since \" carries a raw ISO timestamp",
+        "real-20261122-e2e2 (replayed: line 1 building) @100: line 13 \"○ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
+        "real-20261129-phase1 @30: line 26 \"2026-11-29T09:09:02Z\" carries a raw ISO timestamp"
       ]
     },
     "own": {
