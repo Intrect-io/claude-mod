@@ -108,8 +108,6 @@ export function buildGraph(
   return nodes
 }
 
-// What the run record says about a shipped node beyond its state: why it is held, what failed
-// while CI is being fixed, and what a person must approve.
 function shipFacts(ship: ShipItem, state: NodeState): Partial<GraphNode> {
   if (state === 'held' && ship.note !== undefined) return { note: ship.note }
   if (state === 'fixing') return { red: ship.red, ...(ship.note !== undefined ? { note: ship.note } : {}) }
