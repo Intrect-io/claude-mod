@@ -315,13 +315,10 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
 
 export const EMPTY_GRAPH = 'The queue is empty: no milestones to draw.'
 
-// The node a person should look at first: one that waits for them, then a held or blocked one,
-// then the one being built (the Final check counts as built while it runs).
 export function focusNode(nodes: readonly GraphNode[]): GraphNode | undefined {
   return nodes.find(n => n.state === 'awaiting-human') ?? nodes.find(n => n.state === 'held' || n.state === 'blocked') ?? nodes.find(n => n.state === 'building')
 }
 
-// The glance a widget seat draws: the first line, and the focus node as one row.
 export function glanceLines(nodes: readonly GraphNode[], width = 72): string[] {
   const steps = nodes.filter(n => n.final === undefined)
   if (steps.length === 0) return []
