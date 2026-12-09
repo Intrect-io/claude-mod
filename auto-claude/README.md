@@ -172,17 +172,9 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0)
+## The graph view (1.28.0 to 1.32.0)
 
-`/auto-claude graph` draws the run as a graph: one box per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR. PRs adopted with `:: pr:` are drawn as lines of their own. The first pending line is marked `next`.
-
-The same command opens a pane beside the chat (placed at any width, since you asked for it). The pane follows the run: it is redrawn each time the status piece is, and each node takes its state's colour from the theme (merged green, building blue, shipping yellow, held or blocked red, waiting grey). A terminal too narrow for a pane gets the text in the command's answer.
-
-The pane draws from the run's nodes, not from text (1.31.0): it lays them out at its own width with the renderer `/auto-claude graph` prints, so a narrow pane wraps its titles rather than cutting its boxes, and the whole graph scrolls with the wheel and the scroll keys. Each time another milestone starts building, the pane scrolls to it once; it never moves on its own again while that milestone builds. A pane left from 1.30.0 or earlier says there is no run until the next status update writes the nodes.
-
-Each box also shows what the milestone took (1.29.0): its wall time, its tokens (every kind, subagents included) and the models its steps ran on, as `12m · 84.0k tok · opus·high +1` (the model that took most steps, and how many others took some). A milestone being built shows its live figures; a finished one keeps them. The model is labelled by its family and effort. The `tokens` event in the log carries the same `models` count (steps per model), so `stats` and any reader of the log can tell which tier did the work.
-
-The text is drawn for the width it is shown at (1.30.0), down to 16 columns, and no line is wider than that:
+`/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The first pending milestone is marked `next`.
 
 ```
 9/12 merged · 3h 12m · 1.4M tok · 1 building
@@ -199,12 +191,26 @@ The text is drawn for the width it is shown at (1.30.0), down to 16 columns, and
 ○ Final check · pending
 ```
 
-- **The first line** says how far the run is: how many milestones are merged out of all of them, the time and tokens they took together, and what the open ones are doing (`1 building · 1 in CI`).
-- **A merged milestone is one row**, with its PR and what it took; a narrow row gives up the model, then the tokens, before its title. More than six merged milestones at the top fold into one row, with the last three kept, so the milestone being built is near the top of a long run.
+- **The first line** (1.30.0) says how far the run is: how many milestones are merged out of all of them, the time and tokens they took together, and what the open ones are doing (`1 building · 1 in CI`).
+- **A merged milestone is one row**, with its PR and what it took; a narrow row gives up the model, then the tokens, before its title. More than six merged milestones at the top fold into one row, the last three kept, so the milestone being built is near the top of a long run.
 - **An open milestone is a box.** Its title wraps at spaces over two lines, never inside a word; a title that does not fit ends in `…`. Hangul and other wide characters count two columns.
+- **What a milestone took** (1.29.0): its wall time, its tokens (every kind, subagents included) and the models its steps ran on, as `12m · 84.0k tok · opus·high +1` (the model that took most steps, and how many others took some). A milestone being built shows its live figures; a finished one keeps them. The `tokens` event in the log carries the same `models` count (steps per model), so `stats` and any reader of the log can tell which tier did the work.
 - **The last line is the run's Final check**: pending, running, passed, or failed (it runs again after the next round). A queue built with `--queue` has none. It is not a milestone, so it is never counted or marked `next`.
 
-`bun auto-claude/eval/graph-audit.ts` checks five properties of this text on recorded queues (width, title, focus, header, final) and writes `eval/graph-audit.json`; `--gallery` writes [`docs/graph-gallery.md`](docs/graph-gallery.md), the same queues drawn at 40, 72 and 110 columns.
+The text is drawn for the width it is shown at, down to 16 columns, and no line is wider than that.
+
+### The pane
+
+The same command opens a pane beside the chat (placed at any width, since you asked for it); a terminal too narrow for a pane gets the text in the command's answer. The pane follows the run: its nodes are written each time the status piece is.
+
+- **It draws from the run's nodes** (1.31.0), with the same renderer as the command, at the pane's own width, so a narrow pane wraps its titles rather than cutting its boxes. Each node takes its state's colour from the theme (merged green, building blue, shipping yellow, held or blocked red, waiting grey). The whole graph scrolls with the wheel and the scroll keys, and each time another milestone starts building the pane scrolls to it once.
+- **Each node can be pressed** (1.32.0) to open its detail under it: the full condition, the check command, the PR, what it waits on, its note and what it took, wrapped to the pane. Press it again to close it. `d` opens every node, or closes them all when all are open. Which nodes are open is kept for the session, so they stay open as the pane is redrawn.
+
+A pane left from 1.30.0 or earlier says there is no run until the next status update writes the nodes.
+
+### Checking the drawing
+
+`bun auto-claude/eval/graph-audit.ts` checks five properties of the text on recorded queues and writes `eval/graph-audit.json`: no line is wider than the width (`width`), every open milestone's title can be read from its node (`title`), the milestone being built is drawn once and early in a long run (`focus`), the first line counts the merged milestones (`header`), and the Final check is the last node (`final`). `--require width,title,focus,header,final` exits 1 when one fails. `--gallery` writes [`docs/graph-gallery.md`](docs/graph-gallery.md), the same queues drawn at 40, 72 and 110 columns with what to look for, and `--gallery --check` fails when it is out of date.
 
 The picture of a run as a graph, and the idea of reading it at a glance, come from oh-my-hermes' `dag-ulw` (MIT, rlaope); the model and code are this repository's own. Nothing runs in parallel here: milestones still start one after another, with the CI stacking of 1.1.0. Dependencies between milestones (`:: needs:`) are not part of this release.
 

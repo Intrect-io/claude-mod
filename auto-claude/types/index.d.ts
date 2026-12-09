@@ -322,6 +322,7 @@ export type GraphNode = {
   // The note a held or blocked line carries.
   note?: string
   adopted?: boolean
+  check?: string
   // What it took (1.29.0): wall time, every token kind summed, and the models by label.
   cost?: NodeCost
   // Set on the run's Final check, drawn after the milestones; its id is 0.
@@ -335,6 +336,7 @@ declare module 'claude-code' {
     'auto-claude': {
       piece: Shaped<string>
       graph: Shaped<GraphView | null>
+      graphOpen: Shaped<number[]>
       goal: Shaped<Goal | null>
       view: Shaped<LoopView | null>
     }
