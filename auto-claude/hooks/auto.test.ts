@@ -4369,6 +4369,17 @@ describe('graph command (1.28.0)', () => {
     expect(lines[3]).toMatch(/^│ ◐ 1\. add\(\) returns a\+b/)
   })
 
+  test('/auto-claude graph draws at the width the terminal has as the command runs (1.33.0)', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    for (const columns of [50, 120]) {
+      const text = (await $.command.run({ command: 'auto-claude', args: 'graph', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns } })).text
+      const boxes = text.split('\n').filter(l => l.startsWith('┌') || l.startsWith('│') || l.startsWith('└'))
+      expect(boxes.length).toBeGreaterThan(0)
+      for (const line of boxes) expect(cells(line)).toBe(columns - 6)
+    }
+  })
+
   test('with the pane open the run writes its nodes each pulse and the pane follows the node being built (1.31.0)', async ($, on) => {
     const w = world(on)
     on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)

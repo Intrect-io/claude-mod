@@ -6,13 +6,9 @@
       "failures": []
     },
     "title": {
-      "pass": false,
-      "count": 3,
-      "failures": [
-        "real-20261120-run-a (replayed: line 1 building) @30: node 4 reads \"auto-claude 1.13.0:\", want \"auto-claude 1.13.0: auto\"",
-        "real-20261129-phase1 @30: node 4 reads \"auto-claude:\", want \"auto-claude: auto-claude\"",
-        "real-20261129-phase1 (replayed: line 1 building) @30: node 4 reads \"auto-claude:\", want \"auto-claude: auto-claude\""
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     },
     "focus": {
       "pass": true,

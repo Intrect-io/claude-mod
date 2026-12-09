@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { buildGraph, cells, finalStateOf, graphText } from './graph'
+import { buildGraph, cells, commandWidth, finalStateOf, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -1382,19 +1382,95 @@ describe('the run as a graph (1.28.0)', () => {
     expect(nodes[5]!.state).toBe('merged')
   })
 
-  test('the text draws a row for a merged node and a box for each open one, the next one marked', () => {
+  test('the text draws a row for a merged node, a box for the next one and a blocked one, and a row for the rest', () => {
     const text = graphText(buildGraph(parseQueue(Q), [ship('add() returns a+b', 'merged', 11)], undefined), 60)
     const lines = text.split('\n')
-    expect(lines[0]).toBe('1/6 merged · 1 waiting · 1 blocked')
-    expect(lines.filter(l => l.startsWith('┌'))).toHaveLength(5)
+    expect(lines[0]).toBe('1/6 merged · 1 blocked · 1 waiting')
+    expect(lines.filter(l => l.startsWith('┌'))).toEqual([expect.stringMatching(/^┌─ pending · next ─+┐$/), expect.stringMatching(/^┌─ blocked ─+┐$/)])
     expect(lines).toContain('● 1. add() returns a+b · #11')
-    expect(text).toContain('pending · next')
-    expect(text).toContain('waits: test -f /tmp/done')
+    expect(lines).toContain('○ 3. mul() returns a*b')
+    expect(lines).toContain('◌ 4. cache is built')
+    expect(lines).toContain('○ 6. review the open PR')
     for (const line of lines.filter(l => l.startsWith('│') || l.startsWith('┌') || l.startsWith('└'))) expect(cells(line)).toBe(60)
   })
 
   test('an empty queue says so', () => {
     expect(graphText([])).toContain('queue is empty')
+  })
+})
+
+describe('the graph by urgency (1.33.0)', () => {
+  const ship = (goal: string, state: string, pr?: number) => ({ goal, headRef: 'goal/x', branch: 'goal/x', state, red: 0, since: 0, ...(pr !== undefined ? { pr } : {}) }) as never
+  const line = (n: number, mark = ' ', tail = '') => `- [${mark}] milestone ${n} :: check: t${tail}`
+  const header = (text: string) => text.split('\n')[0]
+
+  test('the first line counts what needs a person first: waits for a person, held, blocked, then fixing CI, in CI, pushing, building, waiting (1.33.0)', () => {
+    const q = [line(1, 'x'), line(2), line(3), line(4), line(5), line(6), line(7), line(8, ' ', ' :: after: false'), line(9, '!')].join('\n')
+    const ships = [ship('milestone 2', 'push', 2), ship('milestone 3', 'ci', 3), ship('milestone 4', 'fixing', 4), ship('milestone 5', 'held', 5), ship('milestone 6', 'awaiting-human', 6)]
+    const nodes = buildGraph(parseQueue(q), ships, 'milestone 7')
+    expect(header(graphText(nodes, 160))).toBe('1/9 merged · 1 waits for a person · 1 held · 1 blocked · 1 fixing CI · 1 in CI · 1 pushing · 1 building · 1 waiting')
+  })
+
+  test('where the first line does not fit, the totals go first, then the least urgent counts become +N, and no part is cut (1.33.0)', () => {
+    const q = [line(1, 'x'), line(2), line(3), line(4), line(5, '!')].join('\n')
+    const nodes = buildGraph(parseQueue(q), [ship('milestone 2', 'held', 2), ship('milestone 3', 'ci', 3)], 'milestone 4', undefined, { 'milestone 1': { ms: 600_000, tokens: 50_000 } })
+    expect(header(graphText(nodes, 80))).toBe('1/5 merged · 10m · 50.0k tok · 1 held · 1 blocked · 1 in CI · 1 building')
+    expect(header(graphText(nodes, 60))).toBe('1/5 merged · 1 held · 1 blocked · 1 in CI · 1 building')
+    expect(header(graphText(nodes, 45))).toBe('1/5 merged · 1 held · 1 blocked · +2')
+    expect(header(graphText(nodes, 30))).toBe('1/5 merged · 1 held · +3')
+    expect(header(graphText(nodes, 20))).toBe('1/5 merged · +4')
+    for (const w of [16, 20, 30, 45, 60, 80]) expect(cells(header(graphText(nodes, w))!)).toBeLessThanOrEqual(w)
+  })
+
+  test('a title that repeats a long start of the one above is drawn from where they first differ, the shared words as … (1.33.0)', () => {
+    const shared = 'the linear-agent docs read well:'
+    const q = [`- [x] ${shared} done before :: check: t`, `- [!] ${shared} the install steps are numbered :: check: t`, `- [!] ${shared} the API table has every column :: check: t`, `- [!] the docs: a short one :: check: t`, `- [!] the docs: a short two :: check: t`].join('\n')
+    const text = graphText(buildGraph(parseQueue(q), [], undefined), 60)
+    // Not against a merged row, which is clipped: the first open one is drawn whole.
+    expect(text).toContain('✕ 2. the linear-agent docs read well: the install steps')
+    expect(text).toContain('✕ 3. … API table has every column')
+    // A shared start shorter than 24 characters is drawn whole.
+    expect(text).toContain('✕ 5. the docs: a short two')
+  })
+
+  test('a pending or waiting line that is not the next one is a row; the next one is boxed, and is the first waiting one when none is pending (1.33.0)', () => {
+    const q = [line(1, 'x'), line(2), line(3), line(4, ' ', ' :: after: false'), line(5)].join('\n')
+    const lines = graphText(buildGraph(parseQueue(q), [], 'milestone 2'), 60).split('\n')
+    expect(lines.filter(l => l.startsWith('┌'))).toEqual([expect.stringMatching(/^┌─ building ─+┐$/), expect.stringMatching(/^┌─ pending · next ─+┐$/)])
+    expect(lines).toContain('◌ 4. milestone 4')
+    expect(lines).toContain('○ 5. milestone 5')
+    const waiting = graphText(buildGraph(parseQueue([line(1, 'x'), line(2, ' ', ' :: after: test -f /tmp/a'), line(3, ' ', ' :: after: false')].join('\n')), [], undefined), 60).split('\n')
+    expect(waiting).toContain('┌─ waiting · next ─────────────────────────────────────────┐')
+    expect(waiting).toContain('│   waits: test -f /tmp/a                                  │')
+    expect(waiting).toContain('◌ 3. milestone 3')
+    // In a pane too narrow to keep the first words on one line, a row goes on to a second, indented.
+    const narrow = graphText(buildGraph(parseQueue(`${line(1)}\n${line(2)}\n- [ ] auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls :: check: t`), [], 'milestone 1'), 30).split('\n')
+    expect(narrow.slice(-2)).toEqual(['○ 3. auto-claude:', '  auto-claude/hooks/anomaly.t…'])
+  })
+
+  test('a note and a wait wrap over up to two lines, a note with its ISO stamps short and a wait kept by its end (1.33.0)', () => {
+    const q = [
+      '- [!] milestone 1 :: check: t <!-- deferred 2026-11-22T14:15:51Z (spec-ambiguous): the line names no section and no end state, so no check can prove it, and the person has to say which change they want -->',
+      '- [ ] milestone 2 :: check: t :: after: git fetch -q origin main && git show origin/main:auto-claude/hooks/register.ts | grep -q forged-event-of-the-driver-that-is-long',
+    ].join('\n')
+    const box = (text: string, id: number) => {
+      const lines = text.split('\n')
+      const at = lines.findIndex(l => new RegExp(`^│ \\S ${id}\\.`).test(l))
+      return lines.slice(at, lines.findIndex((l, i) => i > at && l.startsWith('└'))).map(l => l.slice(2, -2).trimEnd())
+    }
+    const text = graphText(buildGraph(parseQueue(q), [], undefined), 50)
+    expect(box(text, 1)).toEqual(['✕ 1. milestone 1', '  deferred 11-22 14:15 (spec-ambiguous): the', '  line names no section and no end state, so …'])
+    expect(box(text, 2)).toEqual(['◌ 2. milestone 2', '  waits: … | grep -q', '  forged-event-of-the-driver-that-is-long'])
+    // Where it fits, the whole command.
+    expect(box(graphText(buildGraph(parseQueue(q), [], undefined), 120), 2)).toEqual(['◌ 2. milestone 2', '  waits: git fetch -q origin main && git show origin/main:auto-claude/hooks/register.ts | grep -q', '  forged-event-of-the-driver-that-is-long'])
+  })
+
+  test('/auto-claude graph draws at the terminal width less the transcript indent, and at 72 where the engine does not say (1.33.0)', () => {
+    expect(commandWidth({ columns: 120 })).toBe(114)
+    expect(commandWidth({ columns: 50 })).toBe(44)
+    expect(commandWidth(undefined)).toBe(72)
+    expect(commandWidth({})).toBe(72)
+    expect(commandWidth({ columns: Number.NaN })).toBe(72)
   })
 })
 
@@ -1460,30 +1536,31 @@ describe('the graph text at any width (1.30.0)', () => {
   test('the first line says how far the run is, what it took and what the open milestones are doing', () => {
     const q = ['- [x] one :: check: t', '- [x] two :: check: t', '- [ ] three :: check: t', '- [ ] four :: check: t', '- [ ] five :: check: t'].join('\n')
     const nodes = buildGraph(parseQueue(q), [ship('four', 'ci', 7)], 'three', undefined, { one: { ms: 600_000, tokens: 50_000 }, three: { ms: 120_000, tokens: 4_000 } }, { final: 'pending' })
-    expect(graphText(nodes, 80).split('\n')[0]).toBe('2/5 merged · 12m · 54.0k tok · 1 building · 1 in CI')
+    expect(graphText(nodes, 80).split('\n')[0]).toBe('2/5 merged · 12m · 54.0k tok · 1 in CI · 1 building')
     // The Final check is not a milestone: it is not counted.
     expect(graphText(nodes, 12).split('\n')[0]!.startsWith('2/5 merged')).toBe(true)
     expect(graphText(buildGraph(parseQueue(q), [], undefined), 80).split('\n')[0]).toBe('2/5 merged')
   })
 
   test('a title wraps at spaces over at most two lines, and what is left out is marked', () => {
-    const nodes = buildGraph(parseQueue(LONG), [], undefined)
+    // Boxed as shipping, since 1.33.0 a pending line that is not the next one is a row.
+    const nodes = buildGraph(parseQueue(LONG), [], undefined).map(n => (n.state === 'pending' ? { ...n, state: 'ci' as const } : n))
     const box = (text: string, id: number) => {
       const lines = text.split('\n')
       const at = lines.findIndex(l => new RegExp(`^│ \\S ${id}\\.`).test(l))
       return lines.slice(at, lines.findIndex((l, i) => i > at && l.startsWith('└'))).map(l => l.slice(2, -2).trimEnd())
     }
-    expect(box(graphText(nodes, 60), 2)).toEqual(['○ 2. auto-claude/eval/graph-audit.ts exists and, run by', '  bun from the repository root, reads every queue', '  pending · next'])
+    expect(box(graphText(nodes, 60), 2)).toEqual(['◑ 2. auto-claude/eval/graph-audit.ts exists and, run by', '  bun from the repository root, reads every queue'])
     // Narrow: the second line gives up its last word to mark that more follows.
-    expect(box(graphText(nodes, 40), 2)).toEqual(['○ 2. auto-claude/eval/graph-audit.ts', '  exists and, run by bun from the …', '  pending · next'])
+    expect(box(graphText(nodes, 40), 2)).toEqual(['◑ 2. auto-claude/eval/graph-audit.ts', '  exists and, run by bun from the …'])
     // A first word too long for the head line starts on the next one, whole.
-    expect(box(graphText(nodes, 30), 2).slice(0, 2)).toEqual(['○ 2.', 'auto-claude/eval/graph-au…'])
+    expect(box(graphText(nodes, 30), 2).slice(0, 2)).toEqual(['◑ 2.', 'auto-claude/eval/graph-au…'])
     // A word longer than the line is cut once, flush left, never broken across two lines.
-    expect(box(graphText(nodes, 40), 4)).toEqual(['○ 4.', 'an-unbroken-identifier-that-is-far-…', '  and then some words', '  pending'])
+    expect(box(graphText(nodes, 40), 4)).toEqual(['◑ 4.', 'an-unbroken-identifier-that-is-far-…', '  and then some words'])
     // Hangul counts two cells a character.
     const hangul = box(graphText(nodes, 40), 3)
-    expect(hangul[0]).toBe('○ 3. 그래프 뷰가 좁은 패널에서도')
-    expect(hangul).toHaveLength(3)
+    expect(hangul[0]).toBe('◑ 3. 그래프 뷰가 좁은 패널에서도')
+    expect(hangul).toHaveLength(2)
     expect(hangul[1]!.endsWith(' …')).toBe(true)
   })
 
