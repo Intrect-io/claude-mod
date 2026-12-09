@@ -76,12 +76,11 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
     if (view === null || blocks.length === 0) return <Text color="inactive">{NO_RUN}</Text>
     const open = await read($, openNodes)
     const ids = blocks.flatMap(b => (b.id !== undefined ? [b.id] : []))
-    const texts = (lines: PaneLine[]) =>
-      lines.map(line => (
-        <Text color={line.color} bold={line.bold}>
-          {line.text}
-        </Text>
-      ))
+    const text = (line: PaneLine) => (
+      <Text color={line.color} bold={line.bold}>
+        {line.text}
+      </Text>
+    )
     return (
       <Box flexDirection="column">
         <Button key="details" plain hotkey={DETAILS_HOTKEY} onPress={() => update($, openNodes, o => toggledAll(o ?? [], ids))}>
@@ -89,13 +88,20 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
         </Button>
         {blocks.map(b => {
           const node = b.id === undefined ? undefined : view.nodes.find(n => n.id === b.id)
-          if (node === undefined) return <Box key={b.key} flexDirection="column">{texts(b.lines)}</Box>
+          if (node === undefined) return <Box key={b.key} flexDirection="column">{b.lines.map(text)}</Box>
+          const head = Math.max(b.lines.findIndex(l => l.bold === true), 0)
           return (
             <Box flexDirection="column">
-              <Button key={b.key} plain label={b.lines.find(l => l.bold)?.text ?? b.lines[0]?.text ?? b.key} onPress={() => update($, openNodes, o => toggled(o ?? [], node.id))}>
-                <Box flexDirection="column">{texts(b.lines)}</Box>
-              </Button>
-              {open.includes(node.id) ? texts(detailLines(node, e.props.bodyColumns).map(text => ({ text, color: 'inactive' }))) : null}
+              {b.lines.map((line, i) =>
+                i === head ? (
+                  <Button key={b.key} plain onPress={() => update($, openNodes, o => toggled(o ?? [], node.id))}>
+                    {text(line)}
+                  </Button>
+                ) : (
+                  text(line)
+                ),
+              )}
+              {open.includes(node.id) ? detailLines(node, e.props.bodyColumns).map(line => text({ text: line, color: 'inactive' })) : null}
             </Box>
           )
         })}
