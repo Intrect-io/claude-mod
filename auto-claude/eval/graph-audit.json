@@ -1,0 +1,162 @@
+{
+  "invariants": {
+    "width": {
+      "pass": false,
+      "count": 369,
+      "failures": [
+        "real-20261120-run-a @30: line 1 is 34 cells",
+        "real-20261120-run-a @30: line 2 is 34 cells",
+        "real-20261120-run-a @30: line 3 is 34 cells",
+        "real-20261120-run-a @30: line 4 is 34 cells",
+        "real-20261120-run-a @30: line 6 is 34 cells",
+        "real-20261120-run-a @30: line 7 is 34 cells",
+        "real-20261120-run-a @30: line 8 is 34 cells",
+        "real-20261120-run-a @30: line 9 is 34 cells",
+        "real-20261120-run-a @30: line 11 is 34 cells",
+        "real-20261120-run-a @30: line 12 is 34 cells",
+        "real-20261120-run-a @30: line 13 is 34 cells",
+        "real-20261120-run-a @30: line 14 is 34 cells"
+      ]
+    },
+    "title": {
+      "pass": false,
+      "count": 6,
+      "failures": [
+        "focus (20 lines, 14 done, 15 building) @30: node 15 reads \"15: [AGT-4926] e2e 3: m… buildin\", want \"15: [AGT-4926] e2e 3: ma\"",
+        "focus (20 lines, 14 done, 15 building) @30: node 16 reads \"16: [AGT-4926] e2e 3: m… pending\", want \"16: [AGT-4926] e2e 3: ma\"",
+        "focus (20 lines, 14 done, 15 building) @30: node 17 reads \"17: [AGT-4926] e2e 3: m… pending\", want \"17: [AGT-4926] e2e 3: ma\"",
+        "focus (20 lines, 14 done, 15 building) @30: node 18 reads \"18: fixtures/factory-v1… pending\", want \"18: fixtures/factory-v1 \"",
+        "focus (20 lines, 14 done, 15 building) @30: node 19 reads \"19: auto-claude: auto-c… pending\", want \"19: auto-claude: auto-cl\"",
+        "focus (20 lines, 14 done, 15 building) @30: node 20 reads \"20: auto-claude: auto-c… pending\", want \"20: auto-claude: auto-cl\""
+      ]
+    },
+    "focus": {
+      "pass": false,
+      "count": 1,
+      "failures": [
+        "focus (20 lines, 14 done, 15 building) @60: node 15's head is line 72, want within 20"
+      ]
+    },
+    "header": {
+      "pass": false,
+      "count": 36,
+      "failures": [
+        "real-20261120-run-a @30: first line is \"┌────────────────────────────────┐\", want 6/6 in it",
+        "real-20261120-run-a @60: first line is \"┌───────────────────────────────────────────────\", want 6/6 in it",
+        "real-20261120-run-a @100: first line is \"┌───────────────────────────────────────────────\", want 6/6 in it",
+        "real-20261120-run-a (replayed: line 1 building) @30: first line is \"┌────────────────────────────────┐\", want 0/6 in it",
+        "real-20261120-run-a (replayed: line 1 building) @60: first line is \"┌───────────────────────────────────────────────\", want 0/6 in it",
+        "real-20261120-run-a (replayed: line 1 building) @100: first line is \"┌───────────────────────────────────────────────\", want 0/6 in it",
+        "real-20261122-defects-unbuilt @30: first line is \"┌────────────────────────────────┐\", want 0/5 in it",
+        "real-20261122-defects-unbuilt @60: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it",
+        "real-20261122-defects-unbuilt @100: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it",
+        "real-20261122-defects-unbuilt (replayed: line 1 building) @30: first line is \"┌────────────────────────────────┐\", want 0/5 in it",
+        "real-20261122-defects-unbuilt (replayed: line 1 building) @60: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it",
+        "real-20261122-defects-unbuilt (replayed: line 1 building) @100: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it"
+      ]
+    },
+    "final": {
+      "pass": false,
+      "count": 36,
+      "failures": [
+        "real-20261120-run-a @30: the last node is \"● 6. auto-claude 1.15.0: befo…\"",
+        "real-20261120-run-a @60: the last node is \"● 6. auto-claude 1.15.0: before each shi\"",
+        "real-20261120-run-a @100: the last node is \"● 6. auto-claude 1.15.0: before each shi\"",
+        "real-20261120-run-a (replayed: line 1 building) @30: the last node is \"○ 6. auto-claude 1.15.0: befo…\"",
+        "real-20261120-run-a (replayed: line 1 building) @60: the last node is \"○ 6. auto-claude 1.15.0: before each shi\"",
+        "real-20261120-run-a (replayed: line 1 building) @100: the last node is \"○ 6. auto-claude 1.15.0: before each shi\"",
+        "real-20261122-defects-unbuilt @30: the last node is \"○ 5. auto-claude 1.17.9: a me…\"",
+        "real-20261122-defects-unbuilt @60: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\"",
+        "real-20261122-defects-unbuilt @100: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\"",
+        "real-20261122-defects-unbuilt (replayed: line 1 building) @30: the last node is \"○ 5. auto-claude 1.17.9: a me…\"",
+        "real-20261122-defects-unbuilt (replayed: line 1 building) @60: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\"",
+        "real-20261122-defects-unbuilt (replayed: line 1 building) @100: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\""
+      ]
+    }
+  },
+  "baseline": {
+    "renderer": "1.29.0",
+    "failing": [
+      "width",
+      "title",
+      "focus",
+      "header",
+      "final"
+    ],
+    "invariants": {
+      "width": {
+        "pass": false,
+        "count": 369,
+        "failures": [
+          "real-20261120-run-a @30: line 1 is 34 cells",
+          "real-20261120-run-a @30: line 2 is 34 cells",
+          "real-20261120-run-a @30: line 3 is 34 cells",
+          "real-20261120-run-a @30: line 4 is 34 cells",
+          "real-20261120-run-a @30: line 6 is 34 cells",
+          "real-20261120-run-a @30: line 7 is 34 cells",
+          "real-20261120-run-a @30: line 8 is 34 cells",
+          "real-20261120-run-a @30: line 9 is 34 cells",
+          "real-20261120-run-a @30: line 11 is 34 cells",
+          "real-20261120-run-a @30: line 12 is 34 cells",
+          "real-20261120-run-a @30: line 13 is 34 cells",
+          "real-20261120-run-a @30: line 14 is 34 cells"
+        ]
+      },
+      "title": {
+        "pass": false,
+        "count": 6,
+        "failures": [
+          "focus (20 lines, 14 done, 15 building) @30: node 15 reads \"15: [AGT-4926] e2e 3: m… buildin\", want \"15: [AGT-4926] e2e 3: ma\"",
+          "focus (20 lines, 14 done, 15 building) @30: node 16 reads \"16: [AGT-4926] e2e 3: m… pending\", want \"16: [AGT-4926] e2e 3: ma\"",
+          "focus (20 lines, 14 done, 15 building) @30: node 17 reads \"17: [AGT-4926] e2e 3: m… pending\", want \"17: [AGT-4926] e2e 3: ma\"",
+          "focus (20 lines, 14 done, 15 building) @30: node 18 reads \"18: fixtures/factory-v1… pending\", want \"18: fixtures/factory-v1 \"",
+          "focus (20 lines, 14 done, 15 building) @30: node 19 reads \"19: auto-claude: auto-c… pending\", want \"19: auto-claude: auto-cl\"",
+          "focus (20 lines, 14 done, 15 building) @30: node 20 reads \"20: auto-claude: auto-c… pending\", want \"20: auto-claude: auto-cl\""
+        ]
+      },
+      "focus": {
+        "pass": false,
+        "count": 1,
+        "failures": [
+          "focus (20 lines, 14 done, 15 building) @60: node 15's head is line 72, want within 20"
+        ]
+      },
+      "header": {
+        "pass": false,
+        "count": 36,
+        "failures": [
+          "real-20261120-run-a @30: first line is \"┌────────────────────────────────┐\", want 6/6 in it",
+          "real-20261120-run-a @60: first line is \"┌───────────────────────────────────────────────\", want 6/6 in it",
+          "real-20261120-run-a @100: first line is \"┌───────────────────────────────────────────────\", want 6/6 in it",
+          "real-20261120-run-a (replayed: line 1 building) @30: first line is \"┌────────────────────────────────┐\", want 0/6 in it",
+          "real-20261120-run-a (replayed: line 1 building) @60: first line is \"┌───────────────────────────────────────────────\", want 0/6 in it",
+          "real-20261120-run-a (replayed: line 1 building) @100: first line is \"┌───────────────────────────────────────────────\", want 0/6 in it",
+          "real-20261122-defects-unbuilt @30: first line is \"┌────────────────────────────────┐\", want 0/5 in it",
+          "real-20261122-defects-unbuilt @60: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it",
+          "real-20261122-defects-unbuilt @100: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it",
+          "real-20261122-defects-unbuilt (replayed: line 1 building) @30: first line is \"┌────────────────────────────────┐\", want 0/5 in it",
+          "real-20261122-defects-unbuilt (replayed: line 1 building) @60: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it",
+          "real-20261122-defects-unbuilt (replayed: line 1 building) @100: first line is \"┌───────────────────────────────────────────────\", want 0/5 in it"
+        ]
+      },
+      "final": {
+        "pass": false,
+        "count": 36,
+        "failures": [
+          "real-20261120-run-a @30: the last node is \"● 6. auto-claude 1.15.0: befo…\"",
+          "real-20261120-run-a @60: the last node is \"● 6. auto-claude 1.15.0: before each shi\"",
+          "real-20261120-run-a @100: the last node is \"● 6. auto-claude 1.15.0: before each shi\"",
+          "real-20261120-run-a (replayed: line 1 building) @30: the last node is \"○ 6. auto-claude 1.15.0: befo…\"",
+          "real-20261120-run-a (replayed: line 1 building) @60: the last node is \"○ 6. auto-claude 1.15.0: before each shi\"",
+          "real-20261120-run-a (replayed: line 1 building) @100: the last node is \"○ 6. auto-claude 1.15.0: before each shi\"",
+          "real-20261122-defects-unbuilt @30: the last node is \"○ 5. auto-claude 1.17.9: a me…\"",
+          "real-20261122-defects-unbuilt @60: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\"",
+          "real-20261122-defects-unbuilt @100: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\"",
+          "real-20261122-defects-unbuilt (replayed: line 1 building) @30: the last node is \"○ 5. auto-claude 1.17.9: a me…\"",
+          "real-20261122-defects-unbuilt (replayed: line 1 building) @60: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\"",
+          "real-20261122-defects-unbuilt (replayed: line 1 building) @100: the last node is \"○ 5. auto-claude 1.17.9: a met milestone\""
+        ]
+      }
+    }
+  }
+}
