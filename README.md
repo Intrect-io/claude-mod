@@ -1,15 +1,111 @@
+<div align="center">
+
 # claude-mod
 
-Claude Code mods (plugins with a hooks module), served as a local folder marketplace.
+**Mods for Claude Code.**<br>
+Your rules enforced at the tool call, a model and effort picked for every turn,<br>
+and whole repositories built, shipped and deployed while nobody watches.
 
-| mod | version | what it does |
-| --- | --- | --- |
-| [harness](harness/) | 0.7.0 | The integrated harness: the user's Claude rules enforced at the tool call, session tooling and workflow automation (formerly house-rules) |
-| [auto-claude](auto-claude/) | 1.25.1 | Unattended run of a repository through to live: plans the long-term goal, milestones and deploy; its own loop builds and judges each milestone in a worktree; ships each (push, PR, required CI, merge), deploys and smoke-checks it; a watchdog repairs or routes around stalls; replans until the final check passes. Absorbed goal-mode in 1.0.0; since 1.1.0 the session never rests: the next milestone is built, stacked, while a PR waits on CI; since 1.3.0 a line can wait on a training run or cache build (`:: after:`, `wait_until`) without ending the run; since 1.4.0 `--always-on` stands by after the final check and wakes for new cycles from Linear, the live smoke check, the default branch's CI and labelled GitHub issues; since 1.5.0 a run whose session went quiet is taken over by any free session of the repository; since 1.6.0 a finished run plans the next one toward the same aim by itself (within daily caps; `--once` opts out), only CodeQL results a run brings in block its deploys, and a wait on a removed milestone worktree goes to the model at once; since 1.7.0 the session that owns a run works in ultracode (standing dynamic workflows), and a milestone is judged only once the workflows its turn started have finished; since 1.11.0 `/auto-claude stats` shows where each run's time went, idle-quiet included; since 1.12.0 a diff judge holds a milestone whose diff circumvents its check (changed tests or test infrastructure, re-run on the base tests), measured on pinned fixtures by `auto-claude/eval/judge-eval.ts` since 1.13.0; since 1.14.0 `defer_goal` is open from the first check, with a category (spec-ambiguous for a spec its check contradicts); since 1.15.0 a PR touching a protected path (`.claude/protected.json` on the default branch, plus the CI and run files) waits for a person to merge it; since 1.16.0 issues delegated to the Linear app become milestones, and their agent sessions get the plan, activities and the PR, through the linear-agent Worker (`~/.claude/linear-agent.json`); since 1.17.0 a delegated issue with several milestones is split into delegated sub-issues, unclear milestones are asked in the session, and held milestones and a red default branch become Triage issues (never twice, `maxIssuesPerDay`); since 1.17.2 each run logs and tells once whether the bridge is on, and why not (`agent-bridge`, `/auto-claude status`); since 1.17.3 a delegated plan is split into sub-issues when it is accepted, before its first milestone starts; since 1.17.4 an issue several lines name moves to Done only when the last of them lands, and an issue owned by the app gets no merge comment under the person's name; since 1.18.0 `/auto-claude start` while a run is on replaces it with the new aim, `/auto-claude approve [pr]` lets a PR held for protected files land at the head the person saw, the owning session is told what waits on the person, and a Stop with a background `git commit` still running is not judged; since 1.19.0 the status line piece says whether the run is working, waiting on what it watches, or stalled, and since when (red for what needs a look, including a hung driver); since 1.19.1 the Linear app's own activity comments and Linear's session root comment are not counted as changes, so a deferral no longer queues a follow-up by itself; since 1.19.2 the bridge does not queue a delegated issue the plan deferred as spec-ambiguous or one already closed; since 1.19.3 a held or deferred milestone posts no comment under the person on an issue the Linear app owns; since 1.19.4 a met milestone whose branch adds no commits over the default branch is done without a PR, a merge or a deploy, instead of failing `gh pr create` until held; since 1.20.0 each milestone's token use (main loop and subagents, by token kind) is logged as a `tokens` event and `/auto-claude stats` shows each run's totals, the subagent share and the costliest milestones; since 1.20.1 the driver's own held comment is restamped, so it never queues a follow-up even when Linear moves `updatedAt` for it; since 1.20.2 so are its merge comments on an issue left open, so the last line naming an issue moves it to Done instead of queuing a follow-up for the first line's comment; since 1.20.3 the status line stops asking for approve the moment the person approves (merging approved), not once the merge and deploy have finished; since 1.20.4 one Claude Code process drives a run even when two hold its session (`claude -c` in a second terminal), each landing is booked once (an atomic claim under `.git/auto-claude`), and deploys and final checks lock their fixed checkouts, so one merge is never deployed twice into one checkout; since 1.21.1 a quote-aware shell lexer (`shared/shell.ts`, synced into `auto-claude/hooks/shell.ts`) says what a Bash command writes, removes or moves, for the guards that follow; since 1.22.0 the worktree guard resolves a path before it compares (`..`, a relative path, a symbolic link, the case a macOS disk ignores), a protected path is refused when written unless the milestone's line names it, `AUTO_CLAUDE_DRILL` lets an eval exercise the guards without a run, and `auto-claude/eval/inkblot-eval.sh` records live-model trials of them; since 1.22.1 a milestone start that no end will follow (two processes started milestones at once, and one overwrote the other's) is counted finished once its line is closed and nothing is being built, so the run's final check and deploy are no longer held off for good, and a start logged twice for one branch counts once; since 1.23.0 a wait reports its job's `:: progress:` (wait_until `progress`) to the person every hour with no model turn, on the desktop and to a Slack webhook (`~/.claude/auto-claude.json`), asks the model when that progress stops moving or exits 2, and leaves a moving wait out of `maxWaitHours`; since 1.24.0 such an ask goes to Slack first as buttons (keep waiting, hand to the model, hold the line) read back through the linear-agent Worker, and to the model when nobody answers in 30 min; since 1.25.0 the session that hosts a run merges what the person asks for (`merge_pr`, only in a turn the person opened; the driver squash-merges at the checked head once required CI is green, and a PR touching protected files still needs `/auto-claude approve <pr>`, which now takes any open PR), a `:: pr: <N>` queue line adopts an open PR instead of rebuilding it, and `.claude/goal-loop.deny` no longer refuses commands that only read; since 1.25.1 the diff judge holds back up to half of what it reads for the files that are not tests, so a PR adding thousands of test lines no longer hides its product change from the judge |
-| [model-tier](model-tier/) | 0.12.0 | Routes each main-loop turn to fable, opus, sonnet or haiku and a reasoning effort by task complexity, with a `set_tier` tool the model calls to correct either |
-| [refactor](refactor/) | 0.1.3 | Enforces the architecture a repo declares in `.claude/architecture.json` at Edit/Write (layer direction, forbidden imports), notes code smells with the refactoring.guru technique to apply, `/arch audit` for violations and import cycles |
+[![CI](https://github.com/Intrect-io/claude-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Intrect-io/claude-mod/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+![mods](https://img.shields.io/badge/mods-4-blue)
+![tests](https://img.shields.io/badge/tests-deterministic%20%2B%20live%20evals-8A2BE2)
 
-[linear-agent](linear-agent/) (0.3.0) is not a mod. It is the Cloudflare Worker behind auto-claude's Linear agent app, under its own app identity:
+[The mods](#the-mods) · [How they fit](#how-they-fit) · [Install](#install) · [Develop](#develop)
+
+</div>
+
+---
+
+A mod is a Claude Code plugin with a hooks module: TypeScript that sits between the model and the engine, and can refuse a tool call, rewrite a prompt, pick the model, draw a pane, or drive the session by itself. This repository is a marketplace of four of them, served from GitHub or from a local clone.
+
+## The mods
+
+| | mod | version | in one line |
+| :-: | --- | --- | --- |
+| 🛡️ | **[harness](harness/)** | ![harness](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FIntrect-io%2Fclaude-mod%2Fmain%2Fharness%2F.claude-plugin%2Fplugin.json&query=%24.version&label=&color=informational) | The user's Claude rules, enforced at the tool call instead of hoped for in a prompt |
+| 🤖 | **[auto-claude](auto-claude/)** | ![auto-claude](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FIntrect-io%2Fclaude-mod%2Fmain%2Fauto-claude%2F.claude-plugin%2Fplugin.json&query=%24.version&label=&color=informational) | An unattended run of a repository, through to what it built being live |
+| 🎚️ | **[model-tier](model-tier/)** | ![model-tier](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FIntrect-io%2Fclaude-mod%2Fmain%2Fmodel-tier%2F.claude-plugin%2Fplugin.json&query=%24.version&label=&color=informational) | Each turn routed to fable, opus, sonnet or haiku, and to a reasoning effort, by what the task needs |
+| 🧱 | **[refactor](refactor/)** | ![refactor](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FIntrect-io%2Fclaude-mod%2Fmain%2Frefactor%2F.claude-plugin%2Fplugin.json&query=%24.version&label=&color=informational) | The architecture a repository declares, enforced where Claude edits |
+
+The version badges read each mod's `plugin.json` on `main`, so this table never goes stale.
+
+### 🛡️ harness
+
+The rules in `~/.claude/CLAUDE.md`, enforced at the tool call. A check that is deterministic and unambiguous **refuses**; a heuristic one only adds a **note**, and is promoted once its false positives have been measured.
+
+- **guards** refuse or rewrite a single tool call: git, worktree location, delete, venv, port, Linear, memory and order guards.
+- **ship-gate** holds a release until the open PRs were listed and CodeQL ran, and a merge's Linear issues until they are moved to Done.
+- **report-lint** reads the final message of a turn and nudges once when it breaks the reporting rules (no `[SELF-AUDIT]` after a code change, a trailing plain-text question, an English-only line).
+- **`report_problem`** (0.8.0) is a tool the model calls when a long or unattended turn meets a problem it cannot fix itself, such as a missing file, a broken credential or a tool that exits 0 without doing its work. It records the problem in `~/.claude/harness-problems.jsonl` and shows a toast, and the work goes on; `/harness status` shows the last three.
+- **Session tooling and workflow automation:** `/commit` preflight, `/repo-size`, `/repo-status`, `/slim`, and the heartbeat loop.
+
+```
+/harness status                                   # what is on, and the problems reported
+/harness on|off guards|ship-gate|report-lint|repo-size
+/harness heartbeat start [5m] | stop | status
+```
+
+### 🤖 auto-claude
+
+Give it an aim in one line, or none at all. Claude plans the long-term end state, its milestones and how the repository deploys. Then the run goes by itself:
+
+```
+plan ──▶ build each milestone in its own worktree ──▶ judge it (its check, an evaluator, a diff judge)
+  ▲                                                        │
+  └── replan until the final check passes ◀── deploy and smoke-check ◀── ship (push, PR, CI, merge)
+```
+
+- A watchdog repairs or routes around stalls, and a line can wait on a training run or a cache build without ending the run.
+- Protected paths, credentials, payments and irreversible steps wait for a person.
+- `--always-on` stands by after the final check and wakes for new work from Linear, the live smoke check, the default branch's CI and labelled GitHub issues.
+
+```
+/auto-claude start [aim]      # plan, build, ship, deploy; --always-on to stand by afterwards
+/auto-claude graph            # the run as a graph, in a pane beside the chat
+/auto-claude status | stats | stop | resume | standby
+/auto-claude approve [pr]     # land a PR held for protected files (the person's word)
+```
+
+What each version added is in [auto-claude/README.md](auto-claude/README.md#history-at-a-glance).
+
+### 🎚️ model-tier
+
+A cheap classifier labels each prompt and routes the turn to **haiku**, **sonnet** or **opus**, with a reasoning effort to match. **fable** is reached by `/tier fable`, or by the classifier when `maxAutoTier` allows it. The model can correct the pick itself with the `set_tier` tool.
+
+```
+/tier                          # the current tier
+/tier fable|opus|sonnet|haiku  # pin one; /tier auto releases it
+/tier effort low|medium|high|xhigh|max   # pin the effort; /tier effort auto releases it
+/tier stats [days]             # where the turns went
+```
+
+### 🧱 refactor
+
+Opt-in per repository: `.claude/architecture.json` declares layers, their direction and forbidden imports, and an edit that breaks them is refused at Edit/Write. Code smells get a note naming the [refactoring.guru](https://refactoring.guru/refactoring) technique to apply.
+
+```
+/arch audit      # layer violations, import cycles, the worst files by smell
+/arch init       # a draft architecture.json from the directory names, printed, not written
+/arch fix [path] # hand the worst file (or path) to Claude to refactor, behaviour kept
+```
+
+## How they fit
+
+```mermaid
+flowchart LR
+    P([prompt]) --> MT["🎚️ model-tier<br/>model + effort for the turn"]
+    MT --> C((Claude))
+    C -- "tool call" --> H["🛡️ harness<br/>guards · ship gate"]
+    C -- "Edit / Write" --> R["🧱 refactor<br/>architecture rules"]
+    H --> W[("repository<br/>git · shell")]
+    R --> W
+    C -- "final report" --> L["🛡️ harness<br/>report lint"]
+    AC["🤖 auto-claude<br/>plan → build → judge → ship → deploy"] -. "drives the session" .-> P
+    AC -. "agent sessions" .-> LA["linear-agent<br/>Cloudflare Worker"]
+```
+
+[linear-agent](linear-agent/) is not a mod. It is the Cloudflare Worker behind auto-claude's Linear agent app, under its own app identity:
 
 - it verifies Linear's webhooks and queues agent session events in D1;
 - it holds the app's OAuth token;
@@ -27,19 +123,42 @@ claude plugin install auto-claude@claude-mod
 claude plugin install refactor@claude-mod
 ```
 
-For development, add a local clone instead (`claude plugin marketplace add /path/to/claude-mod`): installed plugins are then read from that folder directly, and after an edit `/reload-plugins` in a session picks it up. `scripts/reload-sessions.sh --apply [--host <ssh host>]` sends it to every idle session in tmux, here or on another machine, but never to the session running the script. No reinstall or version bump is needed. `scripts/deploy.sh` does the whole deploy: it fast-forwards the checkout here and on vela, updates every installed mod, and reloads idle sessions. auto-claude runs it after each merge in this repository (`.claude/auto-deploy.json`).
+<details>
+<summary><b>Working from a local clone</b></summary>
+
+<br>
+
+Add the clone instead (`claude plugin marketplace add /path/to/claude-mod`). Installed plugins are then read from that folder directly, and after an edit `/reload-plugins` in a session picks it up. No reinstall or version bump is needed.
+
+- `scripts/reload-sessions.sh --apply [--host <ssh host>]` sends the reload to every idle session in tmux, here or on another machine, but never to the session running the script.
+- `scripts/deploy.sh` does the whole deploy: it fast-forwards the checkout here and on vela, updates every installed mod, and reloads idle sessions. auto-claude runs it after each merge in this repository (`.claude/auto-deploy.json`).
+
+</details>
 
 ## Develop
 
 ```sh
 claude plugin validate <mod>
 claude plugin test <mod>
+bash scripts/ci.sh          # the whole gate, as CI runs it
 ```
 
-Files that several mods share live in `shared/`. A mod imports nothing outside its folder, so `bun scripts/sync-shared.ts` writes each mod's copy, and CI fails when a copy differs from `shared/`. Edit the file in `shared/`, never a copy. (goal-mode, whose loop auto-claude drove through a file protocol kept in `shared/loop-protocol.jsonl`, merged into auto-claude in 1.0.0; the loop and its driver now call each other directly.)
+`scripts/ci.sh` runs the gate that `.github/workflows/ci.yml` runs on every pull request and on main. It validates the marketplace and every mod, runs every mod's tests, and typechecks each mod that has a tsconfig.json. It also runs linear-agent's `bun test` and type check. `claude plugin test` exits 0 even when a test fails, so the script reads the pass and fail counts instead.
 
-`scripts/ci.sh` runs the whole gate that `.github/workflows/ci.yml` runs on every pull request and on main. It validates the marketplace and every mod, runs every mod's tests, and typechecks each mod that has a tsconfig.json. It also runs linear-agent's `bun test` and type check. `claude plugin test` exits 0 even when a test fails, so the script reads the pass and fail counts instead.
+Files that several mods share live in `shared/`. A mod imports nothing outside its folder, so `bun scripts/sync-shared.ts` writes each mod's copy, and CI fails when a copy differs from `shared/`. Edit the file in `shared/`, never a copy. (goal-mode, whose loop auto-claude once drove through a file protocol, merged into auto-claude in 1.0.0; the loop and its driver now call each other directly.)
 
-```sh
-bash scripts/ci.sh
 ```
+claude-mod/
+├── harness/         rules at the tool call, session tooling
+├── auto-claude/     the unattended run: plan, loop, ship, deploy
+├── model-tier/      model and effort per turn
+├── refactor/        architecture rules and smell notes
+├── linear-agent/    the Cloudflare Worker behind the Linear agent app
+├── shared/          files several mods share (edit here, then sync)
+├── fixtures/        pinned contracts the evals are measured on
+└── scripts/         ci.sh, deploy.sh, reload-sessions.sh, sync-shared.ts
+```
+
+## License
+
+[MIT](LICENSE)
