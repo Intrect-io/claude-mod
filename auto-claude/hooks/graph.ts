@@ -435,7 +435,6 @@ function endLines(opts: GraphOptions, width: number): string[] {
   return lines.length > END_LINES ? [...lines.slice(0, END_LINES - 1), more(lines[END_LINES - 1]!, width)] : lines
 }
 
-// The words that fit first win: a header of several parts, the later ones dropped as the width shrinks.
 function fitting(parts: readonly string[], width: number): string {
   for (let kept = parts.length; kept > 1; kept--) {
     const text = parts.slice(0, kept).join(' · ')
