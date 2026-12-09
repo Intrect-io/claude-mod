@@ -1,45 +1,51 @@
-// The graph pane (1.28.0): the run drawn beside the chat, redrawn whenever the status piece is
-// (show() in register.ts writes the text; this module only holds and draws it). The same text
-// is what /auto-claude graph prints, so a narrow terminal loses nothing.
+// The graph pane (1.28.0): the run drawn beside the chat, redrawn whenever the status piece is.
+// show() in register.ts writes the nodes; this module draws them with the renderer that
+// /auto-claude graph prints (graphBlocks), at the pane's own width.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
+import type { GraphNode, GraphView, NodeState } from '../types'
+import { graphBlocks } from './graph'
+
 export const GRAPH_PANE = 'auto-claude-graph'
 
-// The theme colour of each state's glyph, so the pane follows the person's theme (green merged,
-// blue building, yellow shipping, red held or blocked, grey waiting).
-const GLYPH_COLOR: Record<string, string> = { '●': 'success', '◐': 'suggestion', '◑': 'warning', '◌': 'inactive', '✕': 'error', '◈': 'permission' }
+// Each state in the theme's colour, so the pane follows the person's theme. Pending has none.
+const STATE_COLOR: Record<NodeState, string | undefined> = {
+  pending: undefined,
+  waiting: 'inactive',
+  building: 'suggestion',
+  push: 'warning',
+  ci: 'warning',
+  fixing: 'warning',
+  merged: 'success',
+  held: 'error',
+  blocked: 'error',
+  'awaiting-human': 'permission',
+}
+
+export function scrollTarget(nodes: readonly GraphNode[], last: number | undefined): number | undefined {
+  const building = nodes.find(n => n.state === 'building')?.id
+  return building !== undefined && building !== last ? building : undefined
+}
 
 export type PaneLine = { text: string; color?: string; bold?: boolean }
 
-const glyphOf = (line: string): string | undefined => line.match(/^(?:│ )?(\S) (?:\d+[.-]|Final check)/)?.[1]
+export type PaneBlock = { key: string; lines: PaneLine[] }
 
-export function paneLines(text: string): PaneLine[] {
-  const lines = text.split('\n')
-  let color: string | undefined
-  let inBox = false
-  return lines.map((line, i) => {
-    const tinted = (extra: Partial<PaneLine> = {}): PaneLine => ({ text: line, ...(color !== undefined ? { color } : {}), ...extra })
-    if (line.startsWith('┌')) {
-      inBox = true
-      color = GLYPH_COLOR[glyphOf(lines[i + 1] ?? '') ?? '']
-      return tinted()
-    }
-    if (line.startsWith('└')) {
-      inBox = false
-      return tinted()
-    }
-    if (inBox) return tinted(lines[i - 1]?.startsWith('┌') === true ? { bold: true } : {})
-    const glyph = glyphOf(line)
-    if (glyph !== undefined) return { text: line, ...(GLYPH_COLOR[glyph] !== undefined ? { color: GLYPH_COLOR[glyph] } : {}) }
-    return i === 0 ? { text: line, bold: true } : { text: line, color: 'inactive' }
+export function paneBlocks(nodes: readonly GraphNode[], columns: number): PaneBlock[] {
+  return graphBlocks(nodes, columns).map(b => {
+    if (b.key === 'header') return { key: b.key, lines: b.lines.map((text, i) => (i === 0 ? { text, bold: true } : { text })) }
+    const color = b.state === undefined ? undefined : STATE_COLOR[b.state]
+    const isBox = b.lines[0]?.startsWith('┌') === true
+    return { key: b.key, lines: b.lines.map((text, i) => ({ text, ...(color !== undefined ? { color } : {}), ...(isBox && i === 1 ? { bold: true } : {}) })) }
   })
 }
 
-const graphText = atom({ plugin: 'auto-claude', key: 'graph' } as const, '', { shape: 'graph-1' })
+const graphView = atom({ plugin: 'auto-claude', key: 'graph' } as const, null, { shape: 'graph-2' })
 
-export async function setGraphText($: EngineInterface, text: string): Promise<void> {
-  if ((await read($, graphText)) !== text) await update($, graphText, () => text)
+export async function setGraphNodes($: EngineInterface, nodes: GraphNode[]): Promise<void> {
+  const view: GraphView = { nodes }
+  if (JSON.stringify(await read($, graphView)) !== JSON.stringify(view)) await update($, graphView, () => view)
 }
 
 export async function openGraphPane($: EngineInterface): Promise<boolean> {
@@ -51,18 +57,24 @@ export async function graphPaneOpen($: EngineInterface): Promise<boolean> {
   return (await $.ui.panes().catch(() => [])).some(p => p.id === GRAPH_PANE)
 }
 
+export const NO_RUN = 'No auto-claude run in this repository.'
+
 export const registerGraphPane = (on: Parameters<Register>[0]): void => {
   on('ui.render', { component: 'Pane', requestId: GRAPH_PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
-    const text = await read($, graphText)
-    const lines = text === '' ? [{ text: 'No auto-claude run in this repository.', color: 'inactive' }] : paneLines(text)
-    const room = Math.max(1, (e.viewport?.rows ?? 24) - 2)
+    const view = await read($, graphView)
+    const blocks = view === null || view.nodes.length === 0 ? [] : paneBlocks(view.nodes, e.props.bodyColumns)
+    if (blocks.length === 0) return <Text color="inactive">{NO_RUN}</Text>
     return (
       <Box flexDirection="column">
-        {lines.slice(0, room).map(line => (
-          <Text color={line.color} bold={line.bold}>
-            {line.text}
-          </Text>
+        {blocks.map(b => (
+          <Box key={b.key} flexDirection="column">
+            {b.lines.map(line => (
+              <Text color={line.color} bold={line.bold}>
+                {line.text}
+              </Text>
+            ))}
+          </Box>
         ))}
       </Box>
     )

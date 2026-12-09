@@ -4368,6 +4368,23 @@ describe('graph command (1.28.0)', () => {
     expect(lines[3]).toMatch(/^│ ◐ 1\. add\(\) returns a\+b/)
   })
 
+  test('with the pane open the run writes its nodes each pulse and the pane follows the node being built (1.31.0)', async ($, on) => {
+    const w = world(on)
+    on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)
+    const PANE = { plugin: 'auto-claude', component: 'Pane', requestId: 'auto-claude-graph', surface: 'terminal', props: { title: 'auto-claude', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 4 }, view: {} } } as const
+    await planned($, w)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    let ui = await $.ui.mount(PANE)
+    expect((await ui.find({ type: 'Box', key: 'node:1' }))?.text).toContain('◐ 1. add() returns a+b')
+    await ui.unmount()
+    await meet($, w)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    ui = await $.ui.mount(PANE)
+    expect((await ui.find({ type: 'Box', key: 'node:1' }))?.text).toContain('● 1. add() returns a+b')
+    expect((await ui.find({ type: 'Box', key: 'node:2' }))?.text).toContain('◐ 2. sub() returns a-b')
+    await ui.unmount()
+  })
+
   test('no run: nothing to draw', async ($, on) => {
     world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
