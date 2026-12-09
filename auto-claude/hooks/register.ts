@@ -1,6 +1,6 @@
 import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
-import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
+import type { AutoPhase, AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
 import { buildGraph, commandWidth, finalStateOf, graphText, nodeKey } from './graph'
@@ -308,6 +308,7 @@ const REWRITE_MS = 60_000
 async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: number) {
   if (r === undefined || !r.on) {
     shown = undefined
+    if (r !== undefined) await refreshGraphPane($, r.root).catch(() => undefined)
     await segment($, r?.phase === 'done' ? 'auto·done' : '')
     return
   }
@@ -2665,7 +2666,7 @@ async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record
     if (current !== undefined) {
       const live = (await readLedger($, r.root))?.goals[current.condition]
       const model = modelsText(live?.models)
-      out[current.condition] = { ms: (await $.clock.now()) - current.startedAt, ...(live !== undefined ? { tokens: bucketTotal(live) } : {}), ...(model !== undefined ? { model } : {}) }
+      out[current.condition] = { ...(r.on ? { ms: (await $.clock.now()) - current.startedAt } : {}), ...(live !== undefined ? { tokens: bucketTotal(live) } : {}), ...(model !== undefined ? { model } : {}) }
     }
   } catch {
     // The graph is drawn without cost.
@@ -2674,19 +2675,22 @@ async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record
 }
 
 // The run drawn as a graph: /auto-claude graph (1.28.0).
-async function graphNodes($: EngineInterface, root: string): Promise<GraphNode[] | undefined> {
+async function graphNodes($: EngineInterface, root: string): Promise<{ nodes: GraphNode[]; phase: AutoPhase; why?: string } | undefined> {
   const r = await readRecord($, root)
   if (r === undefined) return undefined
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  return buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), fixes: r.fixes, now: await $.clock.now(), ...(r.waits !== undefined ? { waits: r.waits } : {}) })
+  const nodes = buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
+  return { nodes, phase: r.phase, ...(!r.on && r.note !== undefined ? { why: r.note } : {}) }
 }
 
 // The open graph pane follows the run: its nodes are written with the status piece.
 async function refreshGraphPane($: EngineInterface, root: string, live?: string): Promise<GraphNode[] | undefined> {
   if (!(await graphPaneOpen($))) return undefined
-  const nodes = await graphNodes($, root)
-  if (nodes !== undefined) await setGraphNodes($, nodes, live)
+  const got = await graphNodes($, root)
+  if (got === undefined) return undefined
+  const { nodes, ...view } = got
+  await setGraphNodes($, nodes, { ...view, ...(live !== undefined ? { live } : {}) })
   return nodes
 }
 
@@ -3184,10 +3188,11 @@ export const register: Register = (on, options) => {
     if (action === 'status') return { text: await statusText($) }
     if (action === 'graph') {
       const root = activeRoot ?? (await sessionRoot($)).root
-      const nodes = root === undefined ? undefined : await graphNodes($, root)
-      if (nodes === undefined) return { text: NO_RUN }
-      await setGraphNodes($, nodes)
-      const text = graphText(nodes, commandWidth(e.presentation))
+      const got = root === undefined ? undefined : await graphNodes($, root)
+      if (got === undefined) return { text: NO_RUN }
+      const { nodes, ...view } = got
+      await setGraphNodes($, nodes, view)
+      const text = graphText(nodes, commandWidth(e.presentation), view)
       // Asked by the person, so the pane is placed at any width; a narrow terminal gets the text below.
       return { text: (await openGraphPane($)) ? `${text}\n\n(the graph pane is open beside the chat and follows the run)` : text }
     }

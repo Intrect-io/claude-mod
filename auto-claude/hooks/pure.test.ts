@@ -1800,6 +1800,29 @@ describe('the graph text at any width (1.30.0)', () => {
     expect(graphText(buildGraph([], [], undefined, undefined, {}, { final: 'pending' }))).toContain('queue is empty')
   })
 
+  test('a run that ended builds nothing: the milestone it left is pending and interrupted, its Final check not run (1.40.0)', () => {
+    const q = '- [x] one :: check: t\n- [ ] two :: check: t\n- [ ] three :: check: t\n'
+    const live = buildGraph(parseQueue(q), [], 'two', undefined, {}, { final: 'pending', phase: 'run' })
+    expect(live.find(n => n.id === 2)).toMatchObject({ state: 'building' })
+    expect(live.find(n => n.id === 2)?.interrupted).toBeUndefined()
+    for (const phase of ['stopped', 'done'] as const) {
+      const nodes = buildGraph(parseQueue(q), [], 'two', undefined, {}, { final: 'pending', phase })
+      expect(nodes.find(n => n.id === 2)).toMatchObject({ state: 'pending', interrupted: true })
+      expect(nodes.find(n => n.id === 3)?.interrupted).toBeUndefined()
+      const text = graphText(nodes, 60, { phase, why: 'stopped by the person' })
+      expect(text).not.toContain('◐')
+      expect(text.split('\n')[1]).toBe(`■ ${phase}: stopped by the person`)
+      expect(text).toContain('stopped while building')
+      expect(text.split('\n').at(-1)).toBe(`○ Final check · not run · run ${phase}`)
+      expect(detailLines(nodes.find(n => n.id === 2)!, 100)).toContain('  stopped while building: /auto-claude resume starts it again')
+    }
+    // A Final check that failed before the stop says so; one that passed is not touched.
+    expect(graphText(buildGraph(parseQueue(q), [], undefined, undefined, {}, { final: 'failed', phase: 'stopped' }), 60, { phase: 'stopped' }).split('\n').at(-1)).toBe('✕ Final check · failed · run stopped')
+    expect(graphText(buildGraph(parseQueue('- [x] one :: check: t'), [], undefined, undefined, {}, { final: 'passed', phase: 'done' }), 60, { phase: 'done' }).split('\n').at(-1)).toBe('● Final check · passed')
+    // An active run's header has no end line, whatever note it carries.
+    expect(graphText(live, 60, { phase: 'run', why: 'x' })).toBe(graphText(live, 60))
+  })
+
   test('where the Final check stands is read from the run: its phase, its round, how it ended', () => {
     const r = { phase: 'run', round: 1 }
     expect(finalStateOf(r)).toBe('pending')
