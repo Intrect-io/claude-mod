@@ -230,8 +230,9 @@ test('a stopped run draws the milestone it left pending with no clock, says how 
     for (const t of texts) expect(cells(t)).toBeLessThanOrEqual(bodyColumns)
     await ui.unmount()
   }
-  const ui = await mount($, 'terminal', 'dock', 60)
+  const ui = await mount($, 'terminal', 'dock', 40)
   expect((await ui.find({ type: 'Text', text: /^■ stopped/ }))?.props).toMatchObject({ color: 'inactive' })
+  expect((await ui.find({ type: 'Text', text: /^at 12-10 09:14$/ }))?.props).toMatchObject({ color: 'inactive' })
   expect((await ui.find({ type: 'Button', key: 'node:2' }))?.text).toContain('○ 2. the graph pane')
   await ui.unmount()
 })

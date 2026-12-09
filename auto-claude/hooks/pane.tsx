@@ -35,7 +35,12 @@ export type PaneBlock = { key: string; id?: number; lines: PaneLine[] }
 
 export function paneBlocks(nodes: readonly GraphNode[], columns: number, opts: GraphOptions = {}): PaneBlock[] {
   return graphBlocks(nodes, columns, opts).map(b => {
-    if (b.key === 'header') return { key: b.key, lines: b.lines.map((text, i) => (i === 0 ? { text, bold: true } : text.startsWith('!') ? { text, color: 'error' } : text.startsWith('■') ? { text, color: 'inactive' } : { text })) }
+    if (b.key === 'header') {
+      // The end line of a run that is off may wrap: its second line keeps its colour.
+      const end = b.lines.findIndex(t => t.startsWith('■'))
+      const lines = b.lines.map((text, i): PaneLine => (i === 0 ? { text, bold: true } : text.startsWith('!') ? { text, color: 'error' } : end > 0 && i >= end && text !== '' ? { text, color: 'inactive' } : { text }))
+      return { key: b.key, lines }
+    }
     const color = b.state === undefined ? undefined : STATE_COLOR[b.state]
     const isBox = b.lines[0]?.startsWith('┌') === true
     const id = b.key.startsWith('node:') ? Number(b.key.slice(5)) : undefined
