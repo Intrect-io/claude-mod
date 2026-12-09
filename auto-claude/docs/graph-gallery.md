@@ -598,36 +598,36 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 14/20 merged · 1 building
 
 ● 1-11 · 11 merged
-● 12. 12: [AGT-4927] linear-agent/READM…
-● 13. 13: [AGT-4928] linear-agent/READM…
-● 14. 14: [AGT-4924] e2e: root README l…
+● 12. [AGT-4927] linear-agent/README.md…
+● 13. [AGT-4928] linear-agent/README.md…
+● 14. [AGT-4924] e2e: root README links…
 ┌──────────────────────────────────────┐
-│ ◐ 15. 15: [AGT-4926] e2e 3: make the │
+│ ◐ 15. [AGT-4926] e2e 3: make the     │
 │   linear-agent docs nicer: what …    │
 │   building                           │
 └──────────────────────────────────────┘
 ┌──────────────────────────────────────┐
-│ ○ 16. 16: [AGT-4926] e2e 3: make the │
+│ ○ 16. [AGT-4926] e2e 3: make the     │
 │   linear-agent docs nicer: the …     │
 │   pending · next                     │
 └──────────────────────────────────────┘
 ┌──────────────────────────────────────┐
-│ ○ 17. 17: [AGT-4926] e2e 3: make the │
+│ ○ 17. [AGT-4926] e2e 3: make the     │
 │   linear-agent docs nicer: the …     │
 │   pending                            │
 └──────────────────────────────────────┘
 ┌──────────────────────────────────────┐
-│ ○ 18. 18: fixtures/factory-v1 exists │
-│   as the contract for the next …     │
+│ ○ 18. fixtures/factory-v1 exists as  │
+│   the contract for the next …        │
 │   pending                            │
 └──────────────────────────────────────┘
 ┌──────────────────────────────────────┐
-│ ○ 19. 19: auto-claude:               │
+│ ○ 19. auto-claude:                   │
 │   auto-claude/hooks/hidden.ts …      │
 │   pending                            │
 └──────────────────────────────────────┘
 ┌──────────────────────────────────────┐
-│ ○ 20. 20: auto-claude:               │
+│ ○ 20. auto-claude:                   │
 │   auto-claude/hooks/anomaly.ts …     │
 │   pending                            │
 └──────────────────────────────────────┘
@@ -640,37 +640,37 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 14/20 merged · 1 building
 
 ● 1-11 · 11 merged
-● 12. 12: [AGT-4927] linear-agent/README.md links back to the root READ…
-● 13. 13: [AGT-4928] linear-agent/README.md links auto-claude's bridge …
-● 14. 14: [AGT-4924] e2e: root README links linear-agent's install step…
+● 12. [AGT-4927] linear-agent/README.md links back to the root README (…
+● 13. [AGT-4928] linear-agent/README.md links auto-claude's bridge docs…
+● 14. [AGT-4924] e2e: root README links linear-agent's install steps: w…
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ◐ 15. 15: [AGT-4926] e2e 3: make the linear-agent docs nicer: what   │
+│ ◐ 15. [AGT-4926] e2e 3: make the linear-agent docs nicer: what       │
 │   Linear AGT-4926 asks (delegated to auto-claude) is resolved on …   │
 │   building                                                           │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ○ 16. 16: [AGT-4926] e2e 3: make the linear-agent docs nicer: the    │
+│ ○ 16. [AGT-4926] e2e 3: make the linear-agent docs nicer: the        │
 │   comments and changes on AGT-4926 since 2026-11-22T14:14:52.917Z …  │
 │   pending · next                                                     │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ○ 17. 17: [AGT-4926] e2e 3: make the linear-agent docs nicer: the    │
+│ ○ 17. [AGT-4926] e2e 3: make the linear-agent docs nicer: the        │
 │   comments and changes on AGT-4926 since 2026-11-22T14:15:56.403Z …  │
 │   pending                                                            │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ○ 18. 18: fixtures/factory-v1 exists as the contract for the next    │
+│ ○ 18. fixtures/factory-v1 exists as the contract for the next        │
 │   milestones and is written before any implementation (README …      │
 │   pending                                                            │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ○ 19. 19: auto-claude: auto-claude/hooks/hidden.ts implements        │
+│ ○ 19. auto-claude: auto-claude/hooks/hidden.ts implements            │
 │   parseHidden, hiddenFor, hiddenRefusal and checkoutIntact exactly … │
 │   pending                                                            │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ○ 20. 20: auto-claude: auto-claude/hooks/anomaly.ts implements       │
-│   scanCalls exactly as fixtures/factory-v1/README.md specifies; …    │
+│ ○ 20. auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls │
+│   exactly as fixtures/factory-v1/README.md specifies; the driver …   │
 │   pending                                                            │
 └──────────────────────────────────────────────────────────────────────┘
 ○ Final check · pending
@@ -682,36 +682,36 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 14/20 merged · 1 building
 
 ● 1-11 · 11 merged
-● 12. 12: [AGT-4927] linear-agent/README.md links back to the root README (`../README.md`) within its first 1…
-● 13. 13: [AGT-4928] linear-agent/README.md links auto-claude's bridge docs (`../auto-claude/README.md`) wher…
-● 14. 14: [AGT-4924] e2e: root README links linear-agent's install steps: what Linear AGT-4924 asks (delegate…
+● 12. [AGT-4927] linear-agent/README.md links back to the root README (`../README.md`) within its first 12 li…
+● 13. [AGT-4928] linear-agent/README.md links auto-claude's bridge docs (`../auto-claude/README.md`) where it…
+● 14. [AGT-4924] e2e: root README links linear-agent's install steps: what Linear AGT-4924 asks (delegated to…
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ◐ 15. 15: [AGT-4926] e2e 3: make the linear-agent docs nicer: what Linear AGT-4926 asks (delegated to      │
+│ ◐ 15. [AGT-4926] e2e 3: make the linear-agent docs nicer: what Linear AGT-4926 asks (delegated to          │
 │   auto-claude) is resolved on this branch                                                                  │
 │   building                                                                                                 │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ○ 16. 16: [AGT-4926] e2e 3: make the linear-agent docs nicer: the comments and changes on AGT-4926 since   │
+│ ○ 16. [AGT-4926] e2e 3: make the linear-agent docs nicer: the comments and changes on AGT-4926 since       │
 │   2026-11-22T14:14:52.917Z are handled on this branch (read it first: get_issue and list_comments on …     │
 │   pending · next                                                                                           │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ○ 17. 17: [AGT-4926] e2e 3: make the linear-agent docs nicer: the comments and changes on AGT-4926 since   │
+│ ○ 17. [AGT-4926] e2e 3: make the linear-agent docs nicer: the comments and changes on AGT-4926 since       │
 │   2026-11-22T14:15:56.403Z are handled on this branch (read it first: get_issue and list_comments on …     │
 │   pending                                                                                                  │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ○ 18. 18: fixtures/factory-v1 exists as the contract for the next milestones and is written before any     │
+│ ○ 18. fixtures/factory-v1 exists as the contract for the next milestones and is written before any         │
 │   implementation (README contracts for hidden.ts and anomaly.ts, cases.json, reference.ts, run.ts, …       │
 │   pending                                                                                                  │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ○ 19. 19: auto-claude: auto-claude/hooks/hidden.ts implements parseHidden, hiddenFor, hiddenRefusal and    │
+│ ○ 19. auto-claude: auto-claude/hooks/hidden.ts implements parseHidden, hiddenFor, hiddenRefusal and        │
 │   checkoutIntact exactly as fixtures/factory-v1/README.md specifies; verifyFresh's checkout lives in a …   │
 │   pending                                                                                                  │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ ○ 20. 20: auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls exactly as                        │
+│ ○ 20. auto-claude: auto-claude/hooks/anomaly.ts implements scanCalls exactly as                            │
 │   fixtures/factory-v1/README.md specifies; the driver records each milestone's tool calls and check runs … │
 │   pending                                                                                                  │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -721,18 +721,21 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ## What to look for
 
 A planner reads this gallery, with `bun auto-claude/eval/graph-audit.ts`, to judge the drawing.
-It plans only a defect it can point at in a block above:
+It plans only a defect it can point at in a block above. The invariant that holds each point is
+named in brackets:
 
-1. **Width.** A line runs past its block's width, or a box breaks when the width shrinks.
-2. **Titles.** A node not done cannot be told from its neighbours by its title. Its condition is
-   clipped before the words that name it.
-3. **Focus.** The node being built, or the next one, is not on the first screen (about 20 lines),
-   pushed down by finished work.
-4. **Progress.** How far the run is (N/M) is not on the first line.
+1. **Width** [width]. A line runs past its block's width, or a box breaks when the width shrinks.
+2. **Titles** [title, distinct]. A node not done cannot be told from its neighbours by its title.
+   Its condition is clipped before the words that name it, or two nodes draw the same text.
+3. **Focus** [focus, next]. The node being built, or the next one, is not on the first screen
+   (about 20 lines), pushed down by finished work or by boxes for lines that only wait.
+4. **Progress** [header, urgent]. How far the run is (N/M) is not on the first line, or a count
+   that needs a person (waits for a person, held, blocked) is cut from it.
 5. **States.** Two states look the same without colour. The glyph and the label must tell
    building, in CI, held, waiting, blocked, adopted and done apart.
-6. **The end.** The run's Final check is not drawn, or its state is not shown.
-7. **Detail.** What a line waits on, its note, PR or cost is lost, or it repeats what the head says.
+6. **The end** [final]. The run's Final check is not drawn, or its state is not shown.
+7. **Detail** [note]. What a line waits on, its note's deferral category, PR or cost is lost, or
+   it repeats what the head says.
 8. **Noise.** Lines that carry nothing a reader needs, such as connectors, empty rows or
    repeated labels, take room the nodes need.
 

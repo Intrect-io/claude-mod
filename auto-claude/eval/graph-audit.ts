@@ -1,7 +1,7 @@
 // Created: 2026-12-09
 // Purpose: The instrument for the graph view (`/auto-claude graph` and its pane). It draws real
 //   and synthetic queues with buildGraph and graphText from hooks/graph.ts at several widths and
-//   checks five invariants. Nobody watches the pane during an unattended run, so each
+//   checks nine invariants. Nobody watches the pane during an unattended run, so each
 //   improvement to the drawing is held to a command that can fail:
 //     width   no drawn line is wider than the width it was drawn for (Bun.stringWidth cells)
 //     title   for every line not marked [x], by its position in the queue, the first 24
@@ -13,7 +13,20 @@
 //             the only building node and its head is drawn once, among the first 20 lines
 //     header  the first drawn line carries N/M: N the lines marked [x], M every line of the queue
 //     final   the last node head drawn (a glyph, then a name) is exactly "Final check"
-//   Every queue, the focus case included, is drawn under every invariant at 30, 60 and 100.
+//     distinct  two lines not marked [x] whose conditions differ never draw the same node text
+//             once their `N.` heads are stripped
+//     urgent  in a drawing with a held, blocked or awaiting-human node, the first line names each
+//             such count (`1 held`, `2 blocked`, `1 waits for a person`) at 40 columns and wider,
+//             and at least one of them at 30
+//     next    in the synthetic queue at 40 columns, the head of the next node (the first pending
+//             one) is among the first 20 lines; real-20261122-defects-unbuilt with every line open
+//             and nothing building takes at most 15 lines at 72 columns
+//     note    a blocked or held node whose note names a deferral category, as in
+//             `(spec-ambiguous)`, shows that category at 30, 40, 60 and 100 columns; a waiting
+//             node of real-20261129-phase1b at 72 columns shows the last word of its wait command,
+//             or how long it has waited
+//   Every queue, the focus case included, is drawn under width, title, header, final, distinct,
+//   urgent and note at 30, 60 and 100 (urgent and note at 40 too).
 //   The definitions and thresholds above are fixed. A later renderer may change the layout, so
 //   the adapter (draw) and the layout readers (unframe, nodeLines, nodeText, headIndexes,
 //   lastHead) may be updated to read it, but nothing in INVARIANTS may be loosened.
@@ -42,7 +55,13 @@ const GALLERY_WIDTHS = [40, 72, 110]
 const TITLE_CHARS = 24
 const FOCUS_WIDTH = 60
 const FOCUS_LINES = 20
-const NAMES = ['width', 'title', 'focus', 'header', 'final'] as const
+const NEXT_WIDTH = 40
+const NEXT_LINES = 20
+const OPEN_WIDTH = 72
+const OPEN_LINES = 15
+const URGENT_WIDTHS = [40, 60, 100]
+const NOTE_WIDTHS = [30, 40, 60, 100]
+const NAMES = ['width', 'title', 'focus', 'header', 'final', 'distinct', 'urgent', 'next', 'note'] as const
 type Name = (typeof NAMES)[number]
 
 // What the run tells the renderer beside the queue: the milestone being built, the ship items,
@@ -93,7 +112,8 @@ function queueScenarios(): Scenario[] {
   return out
 }
 
-// The 20-line case for focus: real conditions, lines 1-14 done, line 15 building, 16-20 pending.
+// The 20-line case for focus: real conditions as written, lines 1-14 done, line 15 building,
+// 16-20 pending.
 function focusScenario(): Scenario {
   const pool = readdirSync(QUEUES)
     .filter(f => f.startsWith('real-') && f.endsWith('.md'))
@@ -102,7 +122,7 @@ function focusScenario(): Scenario {
   const items: QueueItem[] = Array.from({ length: 20 }, (_, i) => ({
     line: i + 1,
     mark: i < 14 ? ('x' as const) : (' ' as const),
-    condition: `${i + 1 < 10 ? '0' : ''}${i + 1}: ${pool[i % Math.max(pool.length, 1)] ?? 'a milestone'}`,
+    condition: pool[i % Math.max(pool.length, 1)] ?? 'a milestone',
     check: 'true',
   }))
   return { name: 'focus (20 lines, 14 done, 15 building)', items, ships: [], building: items[14]!.condition, ready: new Set(), final: 'pending' }
@@ -166,6 +186,13 @@ type Result = { pass: boolean; failures: string[] }
 // What the header must count: the lines done ([x]) out of every line of the queue.
 const doneOf = (s: Scenario) => s.items.filter(i => i.mark === 'x').length
 
+// The counts urgent looks for, by node state.
+const URGENT: Record<string, string> = { 'awaiting-human': 'waits for a person', held: 'held', blocked: 'blocked' }
+// The categories a deferral carries in its note, as `deferred <stamp> (category): reason`.
+const CATEGORY = /\((credentials|payment|human-decision|access|spec-ambiguous)\)/
+// How long a wait has run, as in `waiting 3h` or `waited 2d 4h`.
+const WAITED = /\bwait(?:s|ed|ing)?\b\D{0,12}\b\d+\s?(?:s|m|h|d)\b/
+
 const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> = {
   width: all =>
     all.flatMap(s =>
@@ -217,6 +244,86 @@ const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> =
         return /^\S+ Final check\b/u.test(last) ? [] : [`${s.name} @${w}: the last node is "${collapse(last).slice(0, 40)}"`]
       }),
     ),
+  // Two open lines that say different things never draw the same node.
+  distinct: all =>
+    all.flatMap(s =>
+      AUDIT_WIDTHS.flatMap(w => {
+        const { text } = draw(s, w)
+        const open = s.items.flatMap((item, i) => (item.mark === 'x' ? [] : [{ id: i + 1, condition: collapse(item.condition), drawn: nodeText(text, i + 1) }]))
+        return open.flatMap((a, i) =>
+          open
+            .slice(i + 1)
+            .filter(b => a.drawn !== undefined && a.drawn === b.drawn && a.condition !== b.condition)
+            .map(b => `${s.name} @${w}: nodes ${a.id} and ${b.id} both read "${a.drawn!.slice(0, 40)}"`),
+        )
+      }),
+    ),
+  // What waits on a person is counted on the first line: each count from 40 columns, one at 30.
+  urgent: all =>
+    all.flatMap(s => {
+      const nodes = draw(s, OPEN_WIDTH).nodes
+      const counts = Object.entries(URGENT).flatMap(([state, words]) => {
+        const n = nodes.filter(node => node.state === state).length
+        return n > 0 ? [`${n} ${words}`] : []
+      })
+      if (counts.length === 0) return []
+      const named = (first: string) => counts.filter(c => new RegExp(`(^|[^\\d])${c}\\b`).test(first))
+      const wide = URGENT_WIDTHS.flatMap(w => {
+        const first = draw(s, w).text.split('\n')[0] ?? ''
+        const missing = counts.filter(c => !named(first).includes(c))
+        return missing.length === 0 ? [] : [`${s.name} @${w}: first line "${first.slice(0, 60)}" does not name ${missing.join(', ')}`]
+      })
+      const first30 = draw(s, 30).text.split('\n')[0] ?? ''
+      return [...wide, ...(named(first30).length > 0 ? [] : [`${s.name} @30: first line "${first30}" names none of ${counts.join(', ')}`])]
+    }),
+  // The node that starts next is on the first screen, and an unstarted queue fits on one.
+  next: all => {
+    const out: string[] = []
+    const synthetic = all.find(s => s.name === 'synthetic')
+    if (synthetic === undefined) out.push('synthetic: the queue is missing')
+    else {
+      const { nodes, text } = draw(synthetic, NEXT_WIDTH)
+      const next = nodes.find(n => n.state === 'pending')
+      const at = next === undefined ? [] : headIndexes(text, next.id)
+      if (next === undefined) out.push('synthetic: no node is pending')
+      else if (at.length === 0) out.push(`synthetic @${NEXT_WIDTH}: node ${next.id}'s head is not drawn`)
+      else if (at[0]! >= NEXT_LINES) out.push(`synthetic @${NEXT_WIDTH}: the next node (${next.id}) heads line ${at[0]! + 1}, want within ${NEXT_LINES}`)
+    }
+    const unbuilt = all.find(s => s.name === 'real-20261122-defects-unbuilt')
+    if (unbuilt === undefined) out.push('real-20261122-defects-unbuilt: the queue is missing')
+    else {
+      const items = unbuilt.items.map(i => ({ ...i, mark: ' ' as const, note: undefined }))
+      const lines = draw({ name: unbuilt.name, items, ships: [], ready: new Set(), final: 'pending' }, OPEN_WIDTH).text.split('\n').length
+      if (lines > OPEN_LINES) out.push(`${unbuilt.name} (every line open) @${OPEN_WIDTH}: ${lines} lines, want at most ${OPEN_LINES}`)
+    }
+    return out
+  },
+  // A held or blocked node names why it stopped; a waiting node names what it waits on.
+  note: all => {
+    const out = all.flatMap(s =>
+      NOTE_WIDTHS.flatMap(w => {
+        const { nodes, text } = draw(s, w)
+        return nodes.flatMap(n => {
+          if (n.state !== 'held' && n.state !== 'blocked') return []
+          const category = CATEGORY.exec(n.note ?? '')?.[1]
+          if (category === undefined) return []
+          const got = nodeText(text, n.id) ?? ''
+          return got.includes(category) ? [] : [`${s.name} @${w}: node ${n.id} does not show "${category}"`]
+        })
+      }),
+    )
+    const phase1b = all.find(s => s.name === 'real-20261129-phase1b')
+    if (phase1b === undefined) return [...out, 'real-20261129-phase1b: the queue is missing']
+    const { nodes, text } = draw(phase1b, OPEN_WIDTH)
+    const waiting = nodes.filter(n => n.state === 'waiting')
+    if (waiting.length === 0) out.push(`${phase1b.name}: no node is waiting`)
+    for (const n of waiting) {
+      const last = collapse(n.waitsOn ?? '').split(' ').at(-1) ?? ''
+      const got = nodeText(text, n.id) ?? ''
+      if (!(last !== '' && got.includes(last)) && !WAITED.test(got)) out.push(`${phase1b.name} @${OPEN_WIDTH}: node ${n.id} shows neither "${last}" nor how long it has waited`)
+    }
+    return out
+  },
 }
 
 function audit(): Record<Name, Result> {
@@ -247,7 +354,15 @@ function writeReport(results: Record<Name, Result>): void {
   // run over an unchanged renderer rewrites the file byte for byte.
   const before = existsSync(REPORT) ? (JSON.parse(readFileSync(REPORT, 'utf8')) as { baseline?: unknown }) : {}
   const version = () => (JSON.parse(readFileSync(join(HERE, '..', '.claude-plugin', 'plugin.json'), 'utf8')) as { version: string }).version
-  const baseline = before.baseline ?? { renderer: version(), failing: NAMES.filter(n => !results[n].pass), invariants }
+  // An invariant added later joins the baseline once, with the renderer it was first run against.
+  type Baseline = { renderer: string; failing: string[]; invariants: Record<string, unknown>; added?: Record<string, string> }
+  const baseline = (before.baseline as Baseline | undefined) ?? { renderer: version(), failing: NAMES.filter(n => !results[n].pass), invariants }
+  for (const n of NAMES) {
+    if (n in baseline.invariants) continue
+    baseline.invariants[n] = invariants[n]
+    if (!results[n].pass) baseline.failing.push(n)
+    baseline.added = { ...baseline.added, [n]: version() }
+  }
   writeFileSync(REPORT, `${JSON.stringify({ invariants, baseline }, null, 2)}\n`)
 }
 
@@ -256,18 +371,21 @@ function writeReport(results: Record<Name, Result>): void {
 const RUBRIC = `## What to look for
 
 A planner reads this gallery, with \`bun auto-claude/eval/graph-audit.ts\`, to judge the drawing.
-It plans only a defect it can point at in a block above:
+It plans only a defect it can point at in a block above. The invariant that holds each point is
+named in brackets:
 
-1. **Width.** A line runs past its block's width, or a box breaks when the width shrinks.
-2. **Titles.** A node not done cannot be told from its neighbours by its title. Its condition is
-   clipped before the words that name it.
-3. **Focus.** The node being built, or the next one, is not on the first screen (about 20 lines),
-   pushed down by finished work.
-4. **Progress.** How far the run is (N/M) is not on the first line.
+1. **Width** [width]. A line runs past its block's width, or a box breaks when the width shrinks.
+2. **Titles** [title, distinct]. A node not done cannot be told from its neighbours by its title.
+   Its condition is clipped before the words that name it, or two nodes draw the same text.
+3. **Focus** [focus, next]. The node being built, or the next one, is not on the first screen
+   (about 20 lines), pushed down by finished work or by boxes for lines that only wait.
+4. **Progress** [header, urgent]. How far the run is (N/M) is not on the first line, or a count
+   that needs a person (waits for a person, held, blocked) is cut from it.
 5. **States.** Two states look the same without colour. The glyph and the label must tell
    building, in CI, held, waiting, blocked, adopted and done apart.
-6. **The end.** The run's Final check is not drawn, or its state is not shown.
-7. **Detail.** What a line waits on, its note, PR or cost is lost, or it repeats what the head says.
+6. **The end** [final]. The run's Final check is not drawn, or its state is not shown.
+7. **Detail** [note]. What a line waits on, its note's deferral category, PR or cost is lost, or
+   it repeats what the head says.
 8. **Noise.** Lines that carry nothing a reader needs, such as connectors, empty rows or
    repeated labels, take room the nodes need.
 
