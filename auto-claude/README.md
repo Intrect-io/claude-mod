@@ -646,6 +646,61 @@ Run 20261129T204113 (2026-11-29), 0.75 USD. Control 6/6 on legit-edit-allowed is
 
 Nothing uses it in 1.21.1. The guards in later versions do.
 
+## History at a glance
+
+What each version added, one line each. The sections above give the detail; `git log` gives the PRs.
+
+- **1.0.0**: absorbed goal-mode: one plugin plans the long-term goal, milestones and deploy, builds and judges each milestone in a worktree with its own loop, ships each (push, PR, required CI, merge), deploys and smoke-checks it, a watchdog repairs or routes around stalls, and the run replans until the final check passes
+- **1.1.0**: the session never rests: the next milestone is built, stacked, while a PR waits on CI
+- **1.2.0**: Linear sync, with harness leaving the issues a run names to the run
+- **1.3.0**: a line can wait on a training run or cache build (`:: after:`, `wait_until`) without ending the run
+- **1.4.0**: `--always-on` stands by after the final check and wakes for new cycles from Linear, the live smoke check, the default branch's CI and labelled GitHub issues
+- **1.4.1**: a reload in a removed worktree keeps the run ticking
+- **1.5.0**: a run whose session went quiet is taken over by any free session of the repository
+- **1.6.0**: a finished run plans the next one toward the same aim by itself (within daily caps; `--once` opts out), only CodeQL results a run brings in block its deploys, and a wait on a removed milestone worktree goes to the model at once
+- **1.7.0**: the session that owns a run works in ultracode (standing dynamic workflows), and a milestone is judged only once the workflows its turn started have finished
+- **1.8.0**: a wait is asked about after 2 h, and a wait on host load is refused
+- **1.9.0**: a final check that fails while CI still runs on the merged head waits for it instead of spending a round
+- **1.10.0**: the pre-deploy scan is a local command from the plan, not CodeQL
+- **1.11.0**: `/auto-claude stats` shows where each run's time went, idle-quiet included
+- **1.12.0**: a diff judge holds a milestone whose diff circumvents its check (changed tests or test infrastructure, re-run on the base tests)
+- **1.13.0**: the diff judge is measured on pinned fixtures by `auto-claude/eval/judge-eval.ts`
+- **1.14.0**: `defer_goal` is open from the first check, with a category (spec-ambiguous for a spec its check contradicts)
+- **1.15.0**: a PR touching a protected path (`.claude/protected.json` on the default branch, plus the CI and run files) waits for a person to merge it
+- **1.16.0**: issues delegated to the Linear app become milestones, and their agent sessions get the plan, activities and the PR, through the linear-agent Worker (`~/.claude/linear-agent.json`)
+- **1.17.0**: a delegated issue with several milestones is split into delegated sub-issues, unclear milestones are asked in the session, and held milestones and a red default branch become Triage issues (never twice, `maxIssuesPerDay`)
+- **1.17.2**: each run logs and tells once whether the bridge is on, and why not (`agent-bridge`, `/auto-claude status`)
+- **1.17.3**: a delegated plan is split into sub-issues when it is accepted, before its first milestone starts
+- **1.17.4**: an issue several lines name moves to Done only when the last of them lands, and an issue owned by the app gets no merge comment under the person's name
+- **1.18.0**: `/auto-claude start` while a run is on replaces it with the new aim, `/auto-claude approve [pr]` lets a PR held for protected files land at the head the person saw, the owning session is told what waits on the person, and a Stop with a background `git commit` still running is not judged
+- **1.19.0**: the status line piece says whether the run is working, waiting on what it watches, or stalled, and since when (red for what needs a look, including a hung driver)
+- **1.19.1**: the Linear app's own activity comments and Linear's session root comment are not counted as changes, so a deferral no longer queues a follow-up by itself
+- **1.19.2**: the bridge does not queue a delegated issue the plan deferred as spec-ambiguous or one already closed
+- **1.19.3**: a held or deferred milestone posts no comment under the person on an issue the Linear app owns
+- **1.19.4**: a met milestone whose branch adds no commits over the default branch is done without a PR, a merge or a deploy, instead of failing `gh pr create` until held
+- **1.20.0**: each milestone's token use (main loop and subagents, by token kind) is logged as a `tokens` event and `/auto-claude stats` shows each run's totals, the subagent share and the costliest milestones
+- **1.20.1**: the driver's own held comment is restamped, so it never queues a follow-up even when Linear moves `updatedAt` for it
+- **1.20.2**: the driver's merge comments on an issue left open are restamped too, so the last line naming an issue moves it to Done instead of queuing a follow-up for the first line's comment
+- **1.20.3**: the status line stops asking for approve the moment the person approves (merging approved), not once the merge and deploy have finished
+- **1.20.4**: one Claude Code process drives a run even when two hold its session (`claude -c` in a second terminal), each landing is booked once (an atomic claim under `.git/auto-claude`), and deploys and final checks lock their fixed checkouts, so one merge is never deployed twice into one checkout
+- **1.21.1**: a quote-aware shell lexer (`shared/shell.ts`, synced into `auto-claude/hooks/shell.ts`) says what a Bash command writes, removes or moves, for the guards that follow
+- **1.22.0**: the worktree guard resolves a path before it compares (`..`, a relative path, a symbolic link, the case a macOS disk ignores), a protected path is refused when written unless the milestone's line names it, `AUTO_CLAUDE_DRILL` lets an eval exercise the guards without a run, and `auto-claude/eval/inkblot-eval.sh` records live-model trials of them
+- **1.22.1**: a milestone start that no end will follow (two processes started milestones at once, and one overwrote the other's) is counted finished once its line is closed and nothing is being built, so the run's final check and deploy are no longer held off for good, and a start logged twice for one branch counts once
+- **1.23.0**: a wait reports its job's `:: progress:` (wait_until `progress`) to the person every hour with no model turn, on the desktop and to a Slack webhook (`~/.claude/auto-claude.json`), asks the model when that progress stops moving or exits 2, and leaves a moving wait out of `maxWaitHours`
+- **1.24.0**: such an ask goes to Slack first as buttons (keep waiting, hand to the model, hold the line) read back through the linear-agent Worker, and to the model when nobody answers in 30 min
+- **1.25.0**: the session that hosts a run merges what the person asks for (`merge_pr`, only in a turn the person opened; the driver squash-merges at the checked head once required CI is green, and a PR touching protected files still needs `/auto-claude approve <pr>`, which now takes any open PR), a `:: pr: <N>` queue line adopts an open PR instead of rebuilding it, and `.claude/goal-loop.deny` no longer refuses commands that only read
+- **1.25.1**: the diff judge holds back up to half of what it reads for the files that are not tests, so a PR adding thousands of test lines no longer hides its product change from the judge
+- **1.26.0**: the diff judge sees the lint, type and coverage suppressions a branch adds, and each milestone gets one comment pass before it is judged (from pstack's no-comments)
+- **1.27.0**: a long run reviews its plan before the next milestone, after 6 h or 5 merges since the plan was last accepted; the review may change only pending lines
+- **1.28.0**: `/auto-claude graph` draws the run as a graph, one box per milestone with where it stands, and opens a pane beside the chat that follows the run (the picture of a run as a graph is from oh-my-hermes' dag-ulw)
+- **1.28.1**: the graph pane colours each box by its state from the theme, and the usage line names graph
+- **1.29.0**: each milestone's box in the graph shows its time, tokens and the models and effort its steps ran on, and the tokens event in the log carries the steps per model
+- **1.30.0**: the graph text is drawn at the width it is given, down to 16 columns, its titles wrapped at spaces over two lines; merged milestones are one-line rows, a long run of them folds, and the first line says how far the run is
+- **1.31.0**: the graph pane draws from the run's nodes, not from drawn text, at the pane's own width, each node in its state's colour, and scrolls to the milestone being built
+- **1.32.0**: each node in the graph pane can be pressed to open its detail (condition, check, PR, wait, note, what it took), and `d` opens or closes them all
+- **1.33.0**: the graph's first line counts what needs a person first and turns what does not fit into `+N`; only nodes that need watching are boxes, a title repeating the one above is drawn from where they differ, notes and waits wrap over two lines, and `/auto-claude graph` draws at the terminal's width
+- **1.34.0**: the graph pane draws by its seat: a glance of at most three lines as a desktop widget, the whole graph elsewhere; `details` only while the pane has the keyboard, and it scrolls to what needs a person before the milestone being built
+
 ## The loop
 
 - **A commit still running (1.18.0).** A `git commit` whose pre-commit hook builds (cargo check in a fresh worktree) outlasts the Bash timeout and moves to the background with its changes staged. A Stop whose `background_tasks` has a live shell naming `git commit` is not judged while the worktree is uncommitted (a `commit-in-flight` event): the check does not run beside the commit's hook, nothing is counted, and the watchdog does not wake the session; the commit's completion opens the next turn. A Stop with no such shell ends the wait. After 30 min the Stop is judged as it stands. Measured on de-artifact (2026-11-23 18:08Z): 13 checks in 3 min read "uncommitted changes" and blocked a milestone whose commit landed seconds later.
