@@ -322,6 +322,13 @@ export type GraphNode = {
   // The note a held or blocked line carries.
   note?: string
   adopted?: boolean
+  // A PR the person handed to the run with no queue line: drawn after the milestones, and
+  // counted in neither number of the header.
+  person?: boolean
+  // fixing: the red CI runs so far.
+  red?: number
+  // awaiting-human: the protected files its diff touches.
+  protectedFiles?: string[]
   check?: string
   // What it took (1.29.0): wall time, every token kind summed, and the models by label.
   cost?: NodeCost

@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { buildGraph, cells, commandWidth, finalStateOf, graphText } from './graph'
+import { buildGraph, cells, commandWidth, detailLines, finalStateOf, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -1471,6 +1471,61 @@ describe('the graph by urgency (1.33.0)', () => {
     expect(commandWidth(undefined)).toBe(72)
     expect(commandWidth({})).toBe(72)
     expect(commandWidth({ columns: Number.NaN })).toBe(72)
+  })
+})
+
+describe('the graph from the run record (1.35.0)', () => {
+  const ship = (goal: string, state: string, pr: number, more: Record<string, unknown> = {}) => ({ goal, headRef: goal, branch: goal, state, pr, red: 0, since: 0, ...more }) as never
+  const flat = (s: string) => s.replace(/[│┌┐└┘├┤─]/g, ' ').replace(/\s+/g, ' ')
+  const approve = (pr: number) => `/auto-claude ${'appr' + 'ove'} ${pr}`
+
+  test('an adopted line marked [x] is drawn in its ship state with its PR, not as merged (1.35.0)', () => {
+    const q = '- [x] adopted one :: check: t :: pr: 116\n- [ ] next one :: check: t'
+    const nodes = buildGraph(parseQueue(q), [ship('adopted one', 'ci', 116, { adopted: 'plan' })], undefined)
+    expect(nodes[0]).toMatchObject({ state: 'ci', pr: 116, adopted: true })
+    expect(graphText(nodes, 60).split('\n')[0]).toStartWith('0/2 merged')
+    // With no ship left for it, an adopted line marked [x] is merged.
+    expect(buildGraph(parseQueue(q), [], undefined)[0]).toMatchObject({ state: 'merged', pr: 116 })
+  })
+
+  test('a held node shows why it was held, from its ship, not the queue line note (1.35.0)', () => {
+    const q = '- [x] held one :: check: t <!-- done 2026-11-28T02:01:48Z goal/38-h, 0 failed checks -->'
+    const nodes = buildGraph(parseQueue(q), [ship('held one', 'held', 88, { note: 'after 3 failures: CI failed: test' })], undefined)
+    expect(nodes[0]!.note).toBe('after 3 failures: CI failed: test')
+    const text = flat(graphText(nodes, 60))
+    expect(text).toContain('after 3 failures: CI failed: test')
+    expect(text).not.toContain('0 failed checks')
+  })
+
+  test('a PR that waits for a person names its protected files and the command that merges it (1.35.0)', () => {
+    const files = ['scripts/ci.sh', 'a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts']
+    const nodes = buildGraph(parseQueue('- [ ] guarded :: check: t'), [ship('guarded', 'awaiting-human', 13, { protectedFiles: files })], undefined)
+    const text = flat(graphText(nodes, 72))
+    expect(text).toContain(approve(13))
+    expect(text).toContain('protected: scripts/ci.sh, a.ts, b.ts, c.ts, d.ts, …')
+    expect(text).not.toContain('e.ts')
+    expect(flat(detailLines(nodes[0]!, 72).join(' '))).toContain(`to merge it: ${approve(13)}`)
+  })
+
+  test('a node fixing CI shows how many runs were red and what failed (1.35.0)', () => {
+    const nodes = buildGraph(parseQueue('- [ ] red one :: check: t'), [ship('red one', 'fixing', 14, { red: 2, note: 'typecheck failed' })], undefined)
+    expect(flat(graphText(nodes, 60))).toContain('red 2 · typecheck failed')
+    expect(flat(detailLines(nodes[0]!, 60).join(' '))).toContain('note: red 2 · typecheck failed')
+  })
+
+  test('a PR the person handed over with no queue line is drawn after the milestones, before the Final check, once, and not counted in N/M (1.35.0)', () => {
+    const q = '- [x] one :: check: t\n- [ ] two :: check: t :: pr: 121'
+    const ships = [ship('PR #120: bump', 'awaiting-human', 120, { adopted: 'person' }), ship('PR #120: bump', 'awaiting-human', 120, { adopted: 'person' }), ship('PR #121: lined', 'ci', 121, { adopted: 'person' })]
+    const nodes = buildGraph(parseQueue(q), ships, undefined, undefined, {}, { final: 'pending' })
+    expect(nodes.map(n => [n.id, n.pr, n.state])).toEqual([
+      [1, undefined, 'merged'],
+      [2, 121, 'ci'],
+      [3, 120, 'awaiting-human'],
+      [0, undefined, 'pending'],
+    ])
+    const text = graphText(nodes, 72)
+    expect(text.split('\n')[0]).toStartWith('1/2 merged · 1 waits for a person')
+    expect(text).toContain('PR #120: bump')
   })
 })
 
