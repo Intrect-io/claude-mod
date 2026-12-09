@@ -6,6 +6,25 @@ import type { EngineInterface, Register } from 'claude-code'
 
 export const GRAPH_PANE = 'auto-claude-graph'
 
+// The theme colour of each state's glyph, so the pane follows the person's theme (green merged,
+// blue building, yellow shipping, red held or blocked, grey waiting).
+const GLYPH_COLOR: Record<string, string> = { '●': 'success', '◐': 'suggestion', '◑': 'warning', '◌': 'inactive', '✕': 'error', '◈': 'permission' }
+
+export type PaneLine = { text: string; color?: string; bold?: boolean }
+
+// A box takes the colour of its head line's glyph; the connectors and the count are dim.
+export function paneLines(text: string): PaneLine[] {
+  let color: string | undefined
+  return text.split('\n').map(line => {
+    if (line.startsWith('┌')) color = undefined
+    const head = line.match(/^│ (\S) \d+\. /)
+    if (head !== null) color = GLYPH_COLOR[head[1]!]
+    if (head !== null) return { text: line, ...(color !== undefined ? { color } : {}), bold: true }
+    if (line.startsWith('│ ') || line.startsWith('┌') || line.startsWith('└')) return { text: line, ...(color !== undefined ? { color } : {}) }
+    return { text: line, color: 'inactive' }
+  })
+}
+
 const graphText = atom({ plugin: 'auto-claude', key: 'graph' } as const, '', { shape: 'graph-1' })
 
 export async function setGraphText($: EngineInterface, text: string): Promise<void> {
@@ -25,12 +44,14 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
   on('ui.render', { component: 'Pane', requestId: GRAPH_PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const text = await read($, graphText)
-    const lines = text === '' ? ['No auto-claude run in this repository.'] : text.split('\n')
+    const lines = text === '' ? [{ text: 'No auto-claude run in this repository.', color: 'inactive' }] : paneLines(text)
     const room = Math.max(1, (e.viewport?.rows ?? 24) - 2)
     return (
       <Box flexDirection="column">
         {lines.slice(0, room).map(line => (
-          <Text>{line}</Text>
+          <Text color={line.color} bold={line.bold}>
+            {line.text}
+          </Text>
         ))}
       </Box>
     )

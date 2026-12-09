@@ -2374,7 +2374,7 @@ const clearedNote = (c: { cleared: boolean }) => (c.cleared ? ' A leftover .clau
 // finish first, for up to 30 s; a slower one is kept out by writeRecord.
 const REPLACE_WAIT_MS = 30_000
 
-const USAGE = `Usage: /${COMMAND} start [aim] (again while a run is on: replaces it) | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stats [days] | stop (or off) | resume`
+const USAGE = `Usage: /${COMMAND} start [aim] (again while a run is on: replaces it) | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | graph | stats [days] | stop (or off) | resume`
 
 async function replaceRun($: EngineInterface, seen: AutoRecord): Promise<string> {
   const deadline = (await $.clock.now()) + REPLACE_WAIT_MS
