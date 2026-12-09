@@ -140,8 +140,6 @@ function more(line: string, inner: number): string {
   return kept.trim() !== '' && !/^\S+ \d+\.$/.test(kept.trim()) ? `${kept} …` : clip(`${line}…`, inner)
 }
 
-// `flush`: a word longer than a continued line starts flush left, using the indent too. A row
-// keeps the indent, so its second line cannot be taken for another node.
 function wrapTitle(head: string, title: string, inner: number, flush = true): string[] {
   const words = title.replace(/\s+/g, ' ').trim().split(' ')
   const indent = '  '
@@ -175,9 +173,6 @@ function wrapTitle(head: string, title: string, inner: number, flush = true): st
   return out
 }
 
-// A title that repeats a long start of the title drawn above it is drawn from where the two
-// first differ, the shared words as `…`. Long is at least as many characters as a reader
-// needs to tell one milestone from the next (24).
 const SHARED_MIN = 24
 
 function sharedTail(above: string | undefined, title: string): string {
@@ -189,11 +184,8 @@ function sharedTail(above: string | undefined, title: string): string {
   return k < b.length && b.slice(0, k).join(' ').length >= SHARED_MIN ? `… ${b.slice(k).join(' ')}` : title
 }
 
-// An ISO stamp in a note reads as its month, day and minute: 2026-11-22T14:15:51Z is 11-22 14:15.
 const shortStamps = (s: string) => s.replace(/\b\d{4}-(\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z\b/g, '$1 $2')
 
-// A wait is drawn by its end, where its command names what it waits for: when the whole of it
-// does not fit in two lines, its first words give way to `…`.
 function waitLines(waitsOn: string, inner: number): string[] {
   const words = waitsOn.replace(/\s+/g, ' ').trim().split(' ')
   for (let from = 0; from < words.length; from++) {
@@ -212,9 +204,6 @@ function mergedRow(n: GraphNode, width: number): string {
   return `${clip(head, width - cells(tail))}${tail}`
 }
 
-// A pending or waiting milestone that is not the next one: one row, its glyph telling which.
-// Where one line cannot keep the first words of its title (32 characters, about five words),
-// as in a narrow pane, the title goes on to a second line.
 const ROW_MIN = 32
 
 function rowOf(n: GraphNode, title: string, width: number): string[] {
@@ -226,12 +215,8 @@ function rowOf(n: GraphNode, title: string, width: number): string[] {
 const FOLD_OVER = 6
 const FOLD_KEEP = 3
 
-// The counts on the first line, the ones that need a person first.
 const TALLY: readonly NodeState[] = ['awaiting-human', 'held', 'blocked', 'fixing', 'ci', 'push', 'building', 'waiting']
 
-// The first line: how far the run is, what it took, and what the open milestones are doing.
-// Where it does not fit, the totals go first, then the counts from the least urgent, which
-// become `+N` (the milestones they counted). A part is never cut.
 function headerText(steps: readonly GraphNode[], width: number): string {
   const done = steps.filter(n => n.state === 'merged').length
   const tally = TALLY.flatMap(state => {
@@ -253,8 +238,6 @@ function headerText(steps: readonly GraphNode[], width: number): string {
   return clip(first, width)
 }
 
-// A box: its state, PR and whether it is next in the top rule, then the title, what it took,
-// what it waits on and its note, each of the last two over up to two lines.
 function boxOf(n: GraphNode, title: string, width: number, isNext: boolean): string[] {
   const inner = width - 4
   const row = (text: string) => `│ ${pad(clip(text, inner), inner)} │`
@@ -304,7 +287,6 @@ export function detailLines(n: GraphNode, width: number): string[] {
 
 export const nodeKey = (id: number): string => `node:${id}`
 
-// Drawn as rows unless next; every other open state is boxed.
 const ROWS: readonly NodeState[] = ['pending', 'waiting']
 
 export type GraphBlock = { key: string; state?: NodeState; lines: string[] }
@@ -321,7 +303,6 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
   if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${steps[0]!.id}-${steps[folded - 1]!.id} · ${folded} merged`, w)] })
   let above: GraphNode | undefined
   for (const n of steps.slice(folded)) {
-    // A merged row is clipped, so no title is drawn against it.
     const title = sharedTail(above?.state === 'merged' ? undefined : above?.title, n.title)
     const lines = n.state === 'merged' ? [mergedRow(n, w)] : ROWS.includes(n.state) && n.id !== next ? rowOf(n, title, w) : boxOf(n, title, w, n.id === next)
     out.push({ key: nodeKey(n.id), state: n.state, lines })
@@ -334,9 +315,7 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
 
 export const EMPTY_GRAPH = 'The queue is empty: no milestones to draw.'
 
-// The width /auto-claude graph draws at (1.33.0): the terminal's as the command runs, less the
-// cells the transcript indents a command's output by, so no box wraps; 72 where the engine
-// does not say (an engine before presentation, or a run with no terminal).
+// The transcript indents a command's answer, so a graph drawn at the full terminal width wraps.
 const COMMAND_GUTTER = 6
 
 export function commandWidth(presentation: { columns?: number } | undefined): number {
