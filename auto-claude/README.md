@@ -210,7 +210,19 @@ A pane left from 1.30.0 or earlier says there is no run until the next status up
 
 ### Checking the drawing
 
-`bun auto-claude/eval/graph-audit.ts` checks five properties of the text on recorded queues and writes `eval/graph-audit.json`: no line is wider than the width (`width`), every open milestone's title can be read from its node (`title`), the milestone being built is drawn once and early in a long run (`focus`), the first line counts the merged milestones (`header`), and the Final check is the last node (`final`). `--require width,title,focus,header,final` exits 1 when one fails. `--gallery` writes [`docs/graph-gallery.md`](docs/graph-gallery.md), the same queues drawn at 40, 72 and 110 columns with what to look for, and `--gallery --check` fails when it is out of date.
+`bun auto-claude/eval/graph-audit.ts` checks nine properties of the text on recorded queues and writes `eval/graph-audit.json`:
+
+- `width`: no line is wider than the width it was drawn for.
+- `title`: every open milestone's title can be read from its node.
+- `focus`: the milestone being built is drawn once and early in a long run.
+- `header`: the first line counts the merged milestones out of all of them.
+- `final`: the Final check is the last node.
+- `distinct`: two open milestones whose conditions differ never draw the same node.
+- `urgent`: the first line names how many milestones wait for a person, are held or are blocked (every count from 40 columns, at least one at 30).
+- `next`: the next milestone is within the first 20 lines of the synthetic queue at 40 columns, and a five-line queue with nothing started fits in 15 lines at 72.
+- `note`: a held or blocked milestone shows its deferral category (`spec-ambiguous`), and a waiting one shows the end of its wait command or how long it has waited.
+
+The report keeps a `baseline`, what failed on the renderer each invariant was first run against. `--require width,title,focus,header,final` exits 1 when a named invariant fails, and 2 on an unknown name. `--gallery` writes [`docs/graph-gallery.md`](docs/graph-gallery.md), the same queues drawn at 40, 72 and 110 columns with what to look for, and `--gallery --check` fails when it is out of date.
 
 The picture of a run as a graph, and the idea of reading it at a glance, come from oh-my-hermes' `dag-ulw` (MIT, rlaope); the model and code are this repository's own. Nothing runs in parallel here: milestones still start one after another, with the CI stacking of 1.1.0. Dependencies between milestones (`:: needs:`) are not part of this release.
 
