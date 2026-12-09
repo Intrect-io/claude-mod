@@ -3,10 +3,6 @@
 // PRs the run adopted beside them. Pure: the queue, the ship items and the milestone being
 // built go in, text comes out. The idea of a drawn run is oh-my-hermes' dag-ulw (MIT); the
 // model is this repository's own.
-//
-// The text (1.30.0) is drawn at whatever width it is given: a header with how far the run is,
-// merged milestones as one-line rows, a box for each one still open with its title wrapped
-// over two lines, and the run's Final check last. eval/graph-audit.ts holds it to that.
 import type { ShipItem } from '../types'
 import type { QueueItem } from './queue'
 import { shortCount, shortDuration } from './tokens'
@@ -25,7 +21,6 @@ export type GraphNode = {
   adopted?: boolean
   // What it took (1.29.0): wall time, every token kind summed, and the models by label.
   cost?: NodeCost
-  // The run's Final check, drawn after the milestones (1.30.0). Its id is 0.
   final?: FinalState
 }
 
@@ -35,10 +30,6 @@ const FINAL_NODE: Record<FinalState, NodeState> = { pending: 'pending', running:
 
 const FINAL_LABEL: Record<FinalState, string> = { pending: 'pending', running: 'running', passed: 'passed', failed: 'failed, runs again after the next round' }
 
-// Where the run's Final check stands, from its record: `final` while it runs, `standby` or a
-// run that finished on it once it passed, and failed from the moment it fails until it runs
-// again (a new round is planned, or it waits for the default branch's CI). A queue built with
-// `start --queue` has no Final check.
 export function finalStateOf(r: { phase: string; round: number; note?: string; finalCiSince?: number; buildOnly?: boolean }): FinalState | undefined {
   if (r.buildOnly === true) return undefined
   if (r.phase === 'final') return 'running'
@@ -142,7 +133,6 @@ function cellsOf(ch: string): number {
 
 export const cells = (s: string): number => [...s].reduce((n, ch) => n + cellsOf(ch), 0)
 
-// `s` cut to `n` cells, the cut marked with an ellipsis.
 function clip(s: string, n: number): string {
   if (cells(s) <= n) return s
   let out = ''
@@ -160,8 +150,6 @@ const pad = (s: string, n: number) => `${s}${' '.repeat(Math.max(n - cells(s), 0
 
 const TITLE_LINES = 2
 
-// Marks a line as having more words after it: ` …` after a whole word (a cut word carries its
-// own ellipsis). A full line gives up its last word for the mark, or is cut when it has one.
 function more(line: string, inner: number): string {
   if (line.endsWith('…')) return line
   if (cells(line) + 2 <= inner) return `${line} …`
@@ -170,9 +158,6 @@ function more(line: string, inner: number): string {
   return kept.trim() !== '' && !/^\S+ \d+\.$/.test(kept.trim()) ? `${kept} …` : clip(`${line}…`, inner)
 }
 
-// A title after its head (`◐ 3. `), wrapped at spaces over at most two lines of `inner` cells.
-// A first word too long for the head line leaves the head alone on its line; a word longer
-// than a whole line is cut, never broken across lines, so the title reads back in order.
 function wrapTitle(head: string, title: string, inner: number): string[] {
   const words = title.replace(/\s+/g, ' ').trim().split(' ')
   const indent = '  '
@@ -195,7 +180,6 @@ function wrapTitle(head: string, title: string, inner: number): string[] {
         continue
       }
       if (!empty) break
-      // Alone on its line and still too long: flush left, cut at the edge.
       line = lead === head ? clip(`${head}${word}`, inner) : clip(word, inner)
       empty = false
       at++
@@ -207,23 +191,19 @@ function wrapTitle(head: string, title: string, inner: number): string[] {
   return out
 }
 
-// A merged milestone on one line: its title cut to make room for what it took.
 function mergedRow(n: GraphNode, width: number): string {
   const head = `${MARK.merged} ${n.id}. ${n.title.replace(/\s+/g, ' ').trim()}`
   const cost = costParts(n.cost)
   const tails = [[...(n.pr !== undefined ? [`#${n.pr}`] : []), ...cost], cost.slice(0, 2), cost.slice(0, 1), []].map(parts => (parts.length > 0 ? ` · ${parts.join(' · ')}` : ''))
-  // The title keeps at least 16 cells after its number; a tail that leaves less is dropped.
   const tail = tails.find(t => width - cells(t) >= cells(`${MARK.merged} ${n.id}. `) + 16) ?? ''
   return `${clip(head, width - cells(tail))}${tail}`
 }
 
-// A run of merged milestones at the top longer than this folds into one row, the last few kept.
 const FOLD_OVER = 6
 const FOLD_KEEP = 3
 
 const TALLY: readonly NodeState[] = ['building', 'push', 'ci', 'fixing', 'waiting', 'awaiting-human', 'held', 'blocked']
 
-// The first line: how many milestones are merged, what the run took, what the others are doing.
 function headerText(steps: readonly GraphNode[], width: number): string {
   const done = steps.filter(n => n.state === 'merged').length
   const tally = TALLY.flatMap(state => {
@@ -252,11 +232,8 @@ function boxOf(n: GraphNode, width: number, isNext: boolean): string[] {
   ]
 }
 
-// Narrower than this nothing readable fits in a box; the text is drawn at this width instead.
 const MIN_WIDTH = 16
 
-// The run from the top: the header, merged milestones as rows, a box for each open one (the
-// first pending one marked next), and the Final check.
 export function graphText(nodes: readonly GraphNode[], width = 72): string {
   const steps = nodes.filter(n => n.final === undefined)
   if (steps.length === 0) return 'The queue is empty: no milestones to draw.'

@@ -12,12 +12,8 @@ const GLYPH_COLOR: Record<string, string> = { '●': 'success', '◐': 'suggesti
 
 export type PaneLine = { text: string; color?: string; bold?: boolean }
 
-// The glyph of a node's head: in a box (`│ ◐ 3. …`) or as a row (`● 1. …`, `● 1-9 · …`,
-// `○ Final check · …`).
 const glyphOf = (line: string): string | undefined => line.match(/^(?:│ )?(\S) (?:\d+[.-]|Final check)/)?.[1]
 
-// The header is bold; a box takes the colour of its head's glyph, the head line bold; a row
-// (a merged milestone, the Final check) takes its own glyph's colour; the rest is dim.
 export function paneLines(text: string): PaneLine[] {
   const lines = text.split('\n')
   let color: string | undefined
