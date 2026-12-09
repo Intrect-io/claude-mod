@@ -251,16 +251,27 @@ function wrapTitle(head: string, title: string, inner: number, flush = true): st
 
 const SHARED_MIN = 24
 
-function sharedTail(above: string | undefined, title: string): string {
-  if (above === undefined) return title
+const OWN_MIN = 3
+const STAMP_WORD = /^(?:\d{2}-\d{2}|\d{2}:\d{2})$/
+
+function sharedTail(above: string | undefined, title: string, fitsWhole: boolean): string {
+  if (above === undefined || fitsWhole) return title
   const a = above.replace(/\s+/g, ' ').trim().split(' ')
   const b = title.replace(/\s+/g, ' ').trim().split(' ')
   let k = 0
   while (k < a.length && k < b.length && a[k] === b[k]) k++
-  return k < b.length && b.slice(0, k).join(' ').length >= SHARED_MIN ? `… ${b.slice(k).join(' ')}` : title
+  const own = b.slice(k).filter(word => /\p{L}/u.test(word) && !STAMP_WORD.test(word)).length
+  return own >= OWN_MIN && b.slice(0, k).join(' ').length >= SHARED_MIN ? `… ${b.slice(k).join(' ')}` : title
 }
 
-const shortStamps = (s: string) => s.replace(/\b\d{4}-(\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z\b/g, '$1 $2')
+const shortStamps = (s: string) => s.replace(/\b\d{4}-(\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, '$1 $2')
+
+function noteLine(note: string): string {
+  const m = /^(.*?)\s*\((credentials|payment|human-decision|access|spec-ambiguous)\):\s*([\s\S]*)$/.exec(note.replace(/\s+/g, ' ').trim())
+  if (m === null) return shortStamps(note)
+  const [, before, category, reason] = m
+  return shortStamps(`(${category}) ${reason}${before !== '' ? ` · ${before}` : ''}`)
+}
 
 function waitLines(waitsOn: string, inner: number): string[] {
   const words = waitsOn.replace(/\s+/g, ' ').trim().split(' ')
@@ -273,7 +284,7 @@ function waitLines(waitsOn: string, inner: number): string[] {
 }
 
 function mergedRow(n: GraphNode, width: number): string {
-  const head = `${MARK.merged} ${n.id}. ${n.title.replace(/\s+/g, ' ').trim()}`
+  const head = `${MARK.merged} ${n.id}. ${shortStamps(n.title).replace(/\s+/g, ' ').trim()}`
   const cost = costParts(n.cost)
   const tails = [[...(n.pr !== undefined ? [`#${n.pr}`] : []), ...cost], cost.slice(0, 2), cost.slice(0, 1), []].map(parts => (parts.length > 0 ? ` · ${parts.join(' · ')}` : ''))
   const tail = tails.find(t => width - cells(t) >= cells(`${MARK.merged} ${n.id}. `) + 16) ?? ''
@@ -340,7 +351,7 @@ function boxOf(n: GraphNode, title: string, width: number, isNext: boolean, extr
     ...(spent !== '' ? [row(`  ${spent}`)] : []),
     ...(n.waitsOn !== undefined ? waitLines(n.waitsOn, inner).map(row) : []),
     ...(waitedText(n) !== undefined ? wrapTitle('  ', waitedText(n)!, inner).map(row) : []),
-    ...(noteText(n) !== undefined ? wrapTitle('  ', shortStamps(noteText(n)!), inner).map(row) : []),
+    ...(noteText(n) !== undefined ? wrapTitle('  ', noteLine(noteText(n)!), inner).map(row) : []),
     ...(approveText(n) !== undefined ? wrapAll(approveText(n)!, inner).map(row) : []),
   ]
 }
@@ -400,8 +411,12 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72): GraphBlock
   if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${main[0]!.id}-${main[folded - 1]!.id} · ${folded} merged`, w)] })
   let above: GraphNode | undefined
   const drawNode = (n: GraphNode, extra: string[] = []) => {
-    const title = sharedTail(above?.state === 'merged' ? undefined : above?.title, n.title)
-    const lines = n.state === 'merged' ? [mergedRow(n, w)] : ROWS.includes(n.state) && n.id !== next ? rowOf(n, title, w) : boxOf(n, title, w, n.id === next, extra)
+    const isRow = ROWS.includes(n.state) && n.id !== next
+    const whole = shortStamps(n.title)
+    const head = `${MARK[n.state]} ${n.id}. `
+    const fitsWhole = isRow ? cells(`${head}${whole.replace(/\s+/g, ' ').trim()}`) <= w : !wrapTitle(head, whole, w - 4).at(-1)!.endsWith('…')
+    const title = sharedTail(above?.state === 'merged' || above === undefined ? undefined : shortStamps(above.title), whole, fitsWhole)
+    const lines = n.state === 'merged' ? [mergedRow(n, w)] : isRow ? rowOf(n, title, w) : boxOf(n, title, w, n.id === next, extra)
     out.push({ key: nodeKey(n.id), state: n.state, lines: ROWS.includes(n.state) && n.id !== next ? [...lines, ...extra.map(e => clip(e, w))] : lines })
     above = n
   }
@@ -434,7 +449,7 @@ export function glanceLines(nodes: readonly GraphNode[], width = 72): string[] {
   const n = focusNode(nodes)
   if (n === undefined) return [headerText(steps, w)]
   const tail = ` · ${n.final !== undefined ? FINAL_LABEL[n.final] : LABEL[n.state]}`
-  const head = n.final !== undefined ? `${MARK[n.state]} ${n.title}` : `${MARK[n.state]} ${n.id}. ${n.title.replace(/\s+/g, ' ').trim()}`
+  const head = n.final !== undefined ? `${MARK[n.state]} ${n.title}` : `${MARK[n.state]} ${n.id}. ${shortStamps(n.title).replace(/\s+/g, ' ').trim()}`
   const room = w - cells(tail)
   return [headerText(steps, w), room >= cells(`${MARK[n.state]} ${n.id}. `) + 8 ? `${clip(head, room)}${tail}` : clip(head, w)]
 }

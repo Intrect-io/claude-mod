@@ -82,45 +82,19 @@
       "failures": []
     },
     "why": {
-      "pass": false,
-      "count": 2,
-      "failures": [
-        "real-20261122-e2e2 @40: node 4 does not show \"AGT-4926 asks only\"",
-        "real-20261129-phase1b @40: node 1 does not show \"The line's inkblot\""
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     },
     "stamps": {
-      "pass": false,
-      "count": 31,
-      "failures": [
-        "real-20261122-e2e2 @30: line 18 \"2026-11-22T14:15:56.403…\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @40: line 17 \"✕ 6. … 2026-11-22T14:15:56.403Z are\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @60: line 13 \"2026-11-22T14:14:52.917Z are handled on this branc\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @60: line 17 \"✕ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @100: line 12 \"✕ 5. … the comments and changes on AGT-4926 since \" carries a raw ISO timestamp",
-        "real-20261122-e2e2 @100: line 17 \"✕ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @30: line 17 \"2026-11-22T14:15:56.403Z …\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @40: line 13 \"○ 6. … 2026-11-22T14:15:56.403Z are han…\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @60: line 13 \"○ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @100: line 12 \"○ 5. … the comments and changes on AGT-4926 since \" carries a raw ISO timestamp",
-        "real-20261122-e2e2 (replayed: line 1 building) @100: line 13 \"○ 6. … 2026-11-22T14:15:56.403Z are handled on thi\" carries a raw ISO timestamp",
-        "real-20261129-phase1 @30: line 26 \"2026-11-29T09:09:02Z\" carries a raw ISO timestamp"
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     },
     "own": {
-      "pass": false,
-      "count": 9,
-      "failures": [
-        "real-20261122-e2e2 @30: node 6 reads \"… 2026-11-22T14:15:56.403… deferred 11-22 14:30 (s\", fewer than 3 words of its own",
-        "real-20261122-e2e2 (replayed: line 1 building) @30: node 6 reads \"… 2026-11-22T14:15:56.403Z …\", fewer than 3 words of its own",
-        "real-20261122-e2e2 (replayed: line 1 building) @40: node 6 reads \"… 2026-11-22T14:15:56.403Z are han…\", fewer than 3 words of its own",
-        "real-20261129-phase1 (replayed: line 1 building) @30: node 7 reads \"… 2026-11-29T09:09:02Z\", fewer than 3 words of its own",
-        "real-20261129-phase1 (replayed: line 1 building) @40: node 7 reads \"… 2026-11-29T09:09:02Z\", fewer than 3 words of its own",
-        "real-20261129-phase1 (replayed: line 1 building) @60: node 7 reads \"… 2026-11-29T09:09:02Z\", fewer than 3 words of its own",
-        "real-20261129-phase1 (replayed: line 1 building) @100: node 7 reads \"… 2026-11-29T09:09:02Z\", fewer than 3 words of its own",
-        "focus (20 lines, 14 done, 15 building) @30: node 17 reads \"… 2026-11-22T14:15:56.403Z …\", fewer than 3 words of its own",
-        "focus (20 lines, 14 done, 15 building) @40: node 17 reads \"… 2026-11-22T14:15:56.403Z are ha…\", fewer than 3 words of its own"
-      ]
+      "pass": true,
+      "count": 0,
+      "failures": []
     }
   },
   "baseline": {

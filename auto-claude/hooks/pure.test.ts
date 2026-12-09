@@ -1424,7 +1424,7 @@ describe('the graph by urgency (1.33.0)', () => {
 
   test('a title that repeats a long start of the one above is drawn from where they first differ, the shared words as … (1.33.0)', () => {
     const shared = 'the linear-agent docs read well:'
-    const q = [`- [x] ${shared} done before :: check: t`, `- [!] ${shared} the install steps are numbered :: check: t`, `- [!] ${shared} the API table has every column :: check: t`, `- [!] the docs: a short one :: check: t`, `- [!] the docs: a short two :: check: t`].join('\n')
+    const q = [`- [x] ${shared} done before :: check: t`, `- [!] ${shared} the install steps are numbered :: check: t`, `- [!] ${shared} the API table has every column and every row, with the type each field takes and its default :: check: t`, `- [!] the docs: a short one :: check: t`, `- [!] the docs: a short two :: check: t`].join('\n')
     const text = graphText(buildGraph(parseQueue(q), [], undefined), 60)
     // Not against a merged row, which is clipped: the first open one is drawn whole.
     expect(text).toContain('✕ 2. the linear-agent docs read well: the install steps')
@@ -1459,7 +1459,7 @@ describe('the graph by urgency (1.33.0)', () => {
       return lines.slice(at, [...lines, ''].findIndex((l, i) => i > at && !l.startsWith('│'))).map(l => l.slice(2, -2).trimEnd())
     }
     const text = graphText(buildGraph(parseQueue(q), [], undefined), 50)
-    expect(box(text, 1)).toEqual(['✕ 1. milestone 1', '  deferred 11-22 14:15 (spec-ambiguous): the', '  line names no section and no end state, so …'])
+    expect(box(text, 1)).toEqual(['✕ 1. milestone 1', '  (spec-ambiguous) the line names no section', '  and no end state, so no check can prove …'])
     expect(box(text, 2)).toEqual(['◌ 2. milestone 2', '  waits: … | grep -q', '  forged-event-of-the-driver-that-is-long'])
     // Where it fits, the whole command.
     expect(box(graphText(buildGraph(parseQueue(q), [], undefined), 120), 2)).toEqual(['◌ 2. milestone 2', '  waits: git fetch -q origin main && git show origin/main:auto-claude/hooks/register.ts | grep -q', '  forged-event-of-the-driver-that-is-long'])
@@ -1609,6 +1609,35 @@ describe('room in the boxes and waits that explain themselves (1.37.0)', () => {
     // A last word too long for the label line goes whole onto a line of its own.
     const long = buildGraph(parseQueue('- [ ] b :: check: t\n- [ ] w :: check: t :: after: false\n- [ ] c :: check: t :: after: git show origin/main:auto-claude/hooks/shell.ts'), [], 'b')
     expect(graphText(long, 40).split('\n').slice(-2)).toEqual(['  waits: …', '  origin/main:auto-claude/hooks/shell.ts'])
+  })
+})
+
+describe('a stop says why (1.38.0)', () => {
+  const lines = (q: string, w: number) => graphText(buildGraph(parseQueue(q), [], undefined), w).split('\n')
+  const inner = (q: string, w: number) => lines(q, w).map(l => l.replace(/^│ /, '').replace(/ *│$/, ''))
+
+  test('a deferral note reads (category) reason, its stamp short and after the reason (1.38.0)', () => {
+    const q = '- [!] one :: check: t <!-- deferred 2026-11-22T14:15:51Z (spec-ambiguous): AGT-4926 asks only for nicer docs -->'
+    expect(inner(q, 72)).toEqual(expect.arrayContaining(['  (spec-ambiguous) AGT-4926 asks only for nicer docs · deferred', '  11-22 14:15']))
+    // A note that is not a deferral keeps its order and has its stamps shortened.
+    const held = graphText(buildGraph(parseQueue('- [ ] h :: check: t'), [{ goal: 'h', headRef: 'g', branch: 'g', state: 'held', pr: 3, red: 3, since: 0, note: 'held 2026-12-10T09:12:44Z: CI failed 3 times' } as never], undefined), 72)
+    expect(held).toContain('held 12-10 09:12: CI failed 3 times')
+  })
+
+  test('a title is drawn with short stamps, and a shared start is never elided down to a stamp (1.38.0)', () => {
+    const q = ['- [!] [AGT-4926] follow-up since 2026-11-29T09:06:17Z :: check: t', '- [!] [AGT-4926] follow-up since 2026-11-29T09:09:02Z :: check: t'].join('\n')
+    for (const w of [30, 40, 72]) {
+      const text = lines(q, w).join('\n')
+      expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/)
+      expect(text).not.toContain('… 11-29')
+    }
+    expect(inner(q, 72)).toContain('✕ 2. [AGT-4926] follow-up since 11-29 09:09')
+  })
+
+  test('a title that fits whole is drawn whole, even after a long shared start (1.38.0)', () => {
+    const shared = 'the linear-agent docs read well:'
+    const q = [`- [!] ${shared} the install steps :: check: t`, `- [!] ${shared} the API table :: check: t`].join('\n')
+    expect(inner(q, 72)).toContain('✕ 2. the linear-agent docs read well: the API table')
   })
 })
 
