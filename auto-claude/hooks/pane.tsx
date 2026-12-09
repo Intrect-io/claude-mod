@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { GraphNode, GraphView, NodeState } from '../types'
-import { detailLines, graphBlocks } from './graph'
+import { detailLines, focusNode, glanceLines, graphBlocks } from './graph'
 
 export const GRAPH_PANE = 'auto-claude-graph'
 
@@ -24,8 +24,8 @@ const STATE_COLOR: Record<NodeState, string | undefined> = {
 }
 
 export function scrollTarget(nodes: readonly GraphNode[], last: number | undefined): number | undefined {
-  const building = nodes.find(n => n.state === 'building')?.id
-  return building !== undefined && building !== last ? building : undefined
+  const target = focusNode(nodes)?.id
+  return target !== undefined && target !== last ? target : undefined
 }
 
 export type PaneLine = { text: string; color?: string; bold?: boolean }
@@ -72,36 +72,64 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
   on('ui.render', { component: 'Pane', requestId: GRAPH_PANE }, async ($, e) => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const view = await read($, graphView)
-    const blocks = view === null || view.nodes.length === 0 ? [] : paneBlocks(view.nodes, e.props.bodyColumns)
-    if (view === null || blocks.length === 0) return <Text color="inactive">{NO_RUN}</Text>
+    const nodes = view?.nodes ?? []
+    if (e.props.placement === 'widget') {
+      const glance = glanceLines(nodes, e.props.bodyColumns)
+      if (glance.length === 0) return (
+        <Text key="no-run" color="inactive">
+          {NO_RUN}
+        </Text>
+      )
+      const focus = focusNode(nodes)
+      const color = focus === undefined ? undefined : STATE_COLOR[focus.state]
+      return (
+        <Box key="glance" flexDirection="column">
+          {glance.map((line, i) => (
+            <Text key={`glance:${i}`} bold={i === 0 ? true : undefined} color={i === 0 ? undefined : color}>
+              {line}
+            </Text>
+          ))}
+        </Box>
+      )
+    }
+    const blocks = nodes.length === 0 ? [] : paneBlocks(nodes, e.props.bodyColumns)
+    if (blocks.length === 0) return (
+        <Text key="no-run" color="inactive">
+          {NO_RUN}
+        </Text>
+      )
     const open = await read($, openNodes)
-    const ids = blocks.flatMap(b => (b.id !== undefined ? [b.id] : []))
-    const text = (line: PaneLine) => (
-      <Text color={line.color} bold={line.bold}>
+    const pressable = (b: PaneBlock) => (b.id === undefined ? undefined : nodes.find(n => n.id === b.id && n.final === undefined))
+    const ids = blocks.flatMap(b => (pressable(b) !== undefined ? [b.id!] : []))
+    const text = (line: PaneLine, key: string) => (
+      <Text key={key} color={line.color} bold={line.bold}>
         {line.text}
       </Text>
     )
     return (
-      <Box flexDirection="column">
-        <Button key="details" plain hotkey={DETAILS_HOTKEY} onPress={() => update($, openNodes, o => toggledAll(o ?? [], ids))}>
-          details
-        </Button>
+      <Box key="graph" flexDirection="column">
+        {e.props.isFocused ? (
+          <Button key="details" plain hotkey={DETAILS_HOTKEY} onPress={() => update($, openNodes, o => toggledAll(o ?? [], ids))}>
+            details
+          </Button>
+        ) : null}
         {blocks.map(b => {
-          const node = b.id === undefined ? undefined : view.nodes.find(n => n.id === b.id)
-          if (node === undefined) return <Box key={b.key} flexDirection="column">{b.lines.map(text)}</Box>
+          const node = pressable(b)
+          const lines = b.lines.map((line, i) => text(line, `${b.key}:${i}`))
+          if (node === undefined) return <Box key={`block:${b.key}`} flexDirection="column">{lines}</Box>
           const head = Math.max(b.lines.findIndex(l => l.bold === true), 0)
           return (
-            <Box flexDirection="column">
+            <Box key={`block:${b.key}`} flexDirection="column">
               {b.lines.map((line, i) =>
                 i === head ? (
                   <Button key={b.key} plain onPress={() => update($, openNodes, o => toggled(o ?? [], node.id))}>
-                    {text(line)}
+                    {text(line, `${b.key}:head`)}
                   </Button>
                 ) : (
-                  text(line)
+                  lines[i]
                 ),
               )}
-              {open.includes(node.id) ? detailLines(node, e.props.bodyColumns).map(line => text({ text: line, color: 'inactive' })) : null}
+              {open.includes(node.id) ? detailLines(node, e.props.bodyColumns).map((line, i) => text({ text: line, color: 'inactive' }, `${b.key}:detail:${i}`)) : null}
             </Box>
           )
         })}
