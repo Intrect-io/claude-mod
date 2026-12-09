@@ -1,7 +1,7 @@
 // Created: 2026-12-09
 // Purpose: The instrument for the graph view (`/auto-claude graph` and its pane). It draws real
 //   and synthetic queues with buildGraph and graphText from hooks/graph.ts at several widths and
-//   checks sixteen invariants. Nobody watches the pane during an unattended run, so each
+//   checks twenty-three invariants. Nobody watches the pane during an unattended run, so each
 //   improvement to the drawing is held to a command that can fail:
 //     width   no drawn line is wider than the width it was drawn for (Bun.stringWidth cells)
 //     title   for every line not marked [x], by its position in the queue, the first 24
@@ -43,6 +43,33 @@
 //             (`YYYY-MM-DDTHH:MM`)
 //     own     at 30, 40, 60 and 100 columns a node whose title opens with `…` (a prefix shared with
 //             the node above, elided) shows at least three words of its own that are not a timestamp
+//   The seven below (2026-12-10, run 4) each draw their own inline cases, as focus does, except
+//   narrow, which reads the fixtures; the sixteen above never run on those cases:
+//     empty   with no nodes, graphText at 30, 40 and 60 names `plan` on line 1 for a run in plan,
+//             and for a run done or stopped with a why W draws a line starting `■ done: W…` /
+//             `■ stopped: W…`; glanceLines with no nodes for a run in plan with a live alarm is at
+//             most 3 lines and carries the alarm
+//     record  a queue of three [x] lines and one open, its ships awaiting-human (PR 86, approved),
+//             in CI (PR 87) and fixing CI (PR 88), drawn at 40, 60 and 100 for a run on and a run
+//             stopped: no line says `approve 86`, line 1 does not say `waits for a person`, some
+//             line says `approved`; stopped, line 1 says neither `in CI` nor `fixing CI` and the
+//             box rules of #87 and #88 say `unwatched`; a --queue run done draws no `merged` and
+//             `built` on line 1; a stacked ship is not `pushing` and names its parent's PR on its
+//             line or the one above
+//     finalhead  with a failed or running Final check after one [x] line, glanceLines at 30, 40
+//             and 60, when longer than one line, names `Final check` on line 2; a Final check
+//             that failed while CI runs on the default branch says `CI` on its line and never
+//             `next round`
+//     wide    Hangul, emoji and spaceless Chinese titles at 16, 20, 30, 40, 60 and 100: no line of
+//             graphText, glanceLines or detailLines is wider than the width (Bun.stringWidth), all
+//             box lines have one width, and a 35-character Chinese title being built shows at
+//             least 30 of its characters at 40
+//     detail  at 30 and 40, detailLines of a PR waiting for a person, a waiting line and a
+//             blocked note clip nothing (no line ends in `…`), carry no raw ISO timestamp, and
+//             keep the protected file and the wait command's file name whole
+//     narrow  every fixture drawn with no ships at 16 and 20 has no blank framed line (`│   │`)
+//     ship    with nothing building, one PR fixing CI and one in CI, glanceLines at 30, 40 and 60
+//             names the fixing milestone on line 2 (`◑ 2.` and `fixing CI`)
 //   Every queue, the focus case included, is drawn under width, title, header, final, distinct,
 //   urgent and note at 30, 60 and 100 (urgent and note at 40 too).
 //   The definitions and thresholds above are fixed. A later renderer may change the layout, so
@@ -58,7 +85,7 @@
 //   bun auto-claude/eval/graph-audit.ts --gallery --check   exit 1 when the gallery is not current
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildGraph, focusNode, glanceLines, graphText } from '../hooks/graph'
+import { buildGraph, detailLines, focusNode, glanceLines, graphText } from '../hooks/graph'
 import type { GraphNode } from '../hooks/graph'
 import { parseQueue } from '../hooks/queue'
 import type { QueueItem } from '../hooks/queue'
@@ -87,7 +114,16 @@ const FRAME_WIDTH = 40
 const WHY_WIDTH = 40
 const WHY_WORDS = 3
 const OWN_WORDS = 3
-const NAMES = ['width', 'title', 'focus', 'header', 'final', 'distinct', 'urgent', 'next', 'note', 'tally', 'glance', 'waits', 'frame', 'why', 'stamps', 'own'] as const
+const EMPTY_WIDTHS = [30, 40, 60]
+const RECORD_WIDTHS = [40, 60, 100]
+const FINALHEAD_WIDTHS = [30, 40, 60]
+const WIDE_WIDTHS = [16, 20, 30, 40, 60, 100]
+const WIDE_CJK_WIDTH = 40
+const WIDE_CJK_SHOWN = 30
+const DETAIL_WIDTHS = [30, 40]
+const NARROW_WIDTHS = [16, 20]
+const SHIP_WIDTHS = [30, 40, 60]
+const NAMES = ['width', 'title', 'focus', 'header', 'final', 'distinct', 'urgent', 'next', 'note', 'tally', 'glance', 'waits', 'frame', 'why', 'stamps', 'own', 'empty', 'record', 'finalhead', 'wide', 'detail', 'narrow', 'ship'] as const
 type Name = (typeof NAMES)[number]
 
 // What the run tells the renderer beside the queue: the milestone being built, the ship items,
@@ -100,6 +136,14 @@ type Scenario = {
   ready: Set<string>
   final: 'pending' | 'running' | 'passed' | 'failed'
   fixes?: Record<string, string>
+  // What the run record adds (run 4): approved PRs, the run's phase and why it ended, a --queue
+  // run, a Final check waiting for CI, and the status line's live label.
+  approved?: number[]
+  phase?: string
+  why?: string
+  buildOnly?: boolean
+  finalCi?: boolean
+  live?: string
 }
 
 // A queue file may open with `<!-- graph-audit: {json} -->` naming building, ships, ready and fixes.
@@ -163,8 +207,27 @@ function draw(s: Scenario, width: number): { nodes: GraphNode[]; text: string } 
   // The building node carries what a live run draws for it: register.ts milestoneCosts gives the
   // current milestone its time and tokens so far.
   const costs = s.building === undefined ? {} : { [s.building]: { ms: 25 * 60_000, tokens: 310_000 } }
-  const nodes = build(s.items, s.ships, s.building, isReady, costs, { final: s.final, ...(s.fixes !== undefined ? { fixes: s.fixes } : {}) })
-  return { nodes, text: graphText(nodes, width) }
+  const run = {
+    final: s.final,
+    ...(s.fixes !== undefined ? { fixes: s.fixes } : {}),
+    ...(s.approved !== undefined ? { approved: s.approved } : {}),
+    ...(s.phase !== undefined ? { phase: s.phase } : {}),
+    ...(s.buildOnly !== undefined ? { buildOnly: s.buildOnly } : {}),
+    ...(s.finalCi !== undefined ? { finalCi: s.finalCi } : {}),
+  }
+  const nodes = build(s.items, s.ships, s.building, isReady, costs, run)
+  return { nodes, text: (graphText as (...args: unknown[]) => string)(nodes, width, opts(s)) }
+}
+
+// The drawing options: the run's phase and why, and the live label.
+const opts = (s: Scenario) => ({ ...(s.phase !== undefined ? { phase: s.phase } : {}), ...(s.why !== undefined ? { why: s.why } : {}), ...(s.live !== undefined ? { live: s.live } : {}) })
+
+const glance = (s: Scenario, width: number): string[] => (glanceLines as (...args: unknown[]) => string[])(draw(s, width).nodes, width, opts(s))
+
+// An inline case: lines given as [mark, condition], every check `t`.
+function inline(name: string, lines: [' ' | 'x', string][], extra: Partial<Scenario> = {}): Scenario {
+  const items = parseQueue(lines.map(([mark, title]) => `- [${mark}] ${title} :: check: t`).join('\n') + '\n')
+  return { name, items, ships: [], ready: new Set(), final: 'pending', ...extra }
 }
 
 // --- Layout readers (may follow the layout; the invariants below may not change). ---
@@ -470,6 +533,129 @@ const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> =
         })
       }),
     ),
+  // A run with no milestones is still drawn as a run.
+  empty: () => {
+    const why = 'nothing worth a run is left without the person: x'
+    return EMPTY_WIDTHS.flatMap(w => {
+      const out: string[] = []
+      const plan = draw(inline('empty plan', [], { phase: 'plan' }), w).text.split('\n')
+      if (!/plan/.test(plan[0] ?? '')) out.push(`plan @${w}: line 1 "${plan[0]}" does not name plan`)
+      for (const phase of ['done', 'stopped']) {
+        const lines = draw(inline(`empty ${phase}`, [], { phase, why }), w).text.split('\n')
+        if (!lines.some(l => l.startsWith(`■ ${phase}: nothing worth a`))) out.push(`${phase} @${w}: no line starts "■ ${phase}: nothing worth a"`)
+      }
+      const g = glance(inline('empty plan, stalled', [], { phase: 'plan', live: '!stalled: idle 12m' }), w)
+      if (g.length > GLANCE_LINES || !g.some(l => l.includes('!stalled'))) out.push(`glance @${w}: ${JSON.stringify(g)} does not carry the alarm in ${GLANCE_LINES} lines`)
+      return out
+    })
+  },
+  // The graph draws the states the run record moved to.
+  record: () => {
+    const out: string[] = []
+    const lines: [' ' | 'x', string][] = [['x', 'a works'], ['x', 'b works'], ['x', 'c works'], [' ', 'd works']]
+    const ships = [
+      ship({ goal: 'a works', headRef: 'goal/a', state: 'awaiting-human', pr: 86, protectedFiles: ['x/guard.ts'] } as Partial<ShipItem>),
+      ship({ goal: 'b works', headRef: 'goal/b', state: 'ci', pr: 87 }),
+      ship({ goal: 'c works', headRef: 'goal/c', state: 'fixing', pr: 88, red: 1, note: 'typecheck failed' }),
+    ]
+    for (const phase of ['stopped', 'run']) {
+      const s = inline(`record (${phase})`, lines, { ships, approved: [86], phase, ...(phase === 'stopped' ? { why: 'stopped by the person' } : {}) })
+      for (const w of RECORD_WIDTHS) {
+        const text = draw(s, w).text.split('\n')
+        if (text.some(l => l.includes('approve 86'))) out.push(`${phase} @${w}: an approved PR still asks for "approve 86"`)
+        if ((text[0] ?? '').includes('waits for a person')) out.push(`${phase} @${w}: line 1 counts an approved PR as waiting for a person`)
+        if (!text.some(l => /approved/.test(l))) out.push(`${phase} @${w}: no line says approved`)
+        if (phase !== 'stopped') continue
+        if (/in CI|fixing CI/.test(text[0] ?? '')) out.push(`stopped @${w}: line 1 "${text[0]}" counts CI nobody watches`)
+        for (const pr of [87, 88]) if (!text.some(l => isTop(l) && l.includes(`#${pr}`) && l.includes('unwatched'))) out.push(`stopped @${w}: the box rule of #${pr} does not say unwatched`)
+      }
+    }
+    const built = draw(inline('record (--queue, done)', [['x', 'a'], ['x', 'b']], { buildOnly: true, phase: 'done', why: 'the queue is built' }), 60).text
+    if (/merged/.test(built) || !/built/.test(built.split('\n')[0] ?? '')) out.push('--queue @60: a built branch is drawn merged, or line 1 does not say built')
+    const stacked = draw(inline('record (stacked)', [['x', 'a'], ['x', 'b']], { ships: [ship({ goal: 'a', headRef: 'goal/a', state: 'ci', pr: 1 }), ship({ goal: 'b', headRef: 'goal/b', state: 'stacked' })] }), OPEN_WIDTH).text.split('\n')
+    const at = stacked.findIndex(l => / 2\. b/.test(l))
+    const near = `${stacked[at - 1] ?? ''} ${stacked[at] ?? ''}`
+    if (stacked.some(l => /pushing/.test(l)) || !/#1\b/.test(near)) out.push(`stacked @${OPEN_WIDTH}: a stacked ship is drawn pushing, or does not name PR #1`)
+    return out
+  },
+  // The glance names the Final check, and a Final check waiting for CI does not spend a round.
+  finalhead: () => {
+    const out: string[] = []
+    for (const final of ['failed', 'running'] as const) {
+      const s = inline(`finalhead (${final})`, [['x', 'a']], { final })
+      for (const w of FINALHEAD_WIDTHS) {
+        const g = glance(s, w)
+        if (g.length > 1 && !(g[1] ?? '').includes('Final check')) out.push(`${final} @${w}: glance line 2 ${JSON.stringify(g[1])} does not name the Final check`)
+      }
+    }
+    const ci = draw(inline('finalhead (failed, CI)', [['x', 'a']], { final: 'failed', finalCi: true }), 60).text.split('\n')
+    if (ci.some(l => /next round/.test(l)) || !ci.some(l => l.includes('Final check') && /CI/.test(l))) out.push('failed while CI runs @60: the Final check says next round, or does not say CI')
+    return out
+  },
+  // Wide characters are measured as the terminal draws them.
+  wide: () => {
+    const out: string[] = []
+    const chinese = '在图形视图中显示中文标题并检查宽度计算是否正确以及边框是否对齐不会溢出'
+    const lines: [' ' | 'x', string][] = [['x', '그래프 보기에서 한글 제목을 그리고 너비를 확인한다'], [' ', 'Ship ✅ the release ⏳ then ⭐ the repo ⚡ fast'], [' ', 'Fix ❌ red CI ☕ and ⌚ the clock'], [' ', chinese]]
+    const s = inline('wide', lines)
+    s.building = s.items[1]!.condition
+    for (const w of WIDE_WIDTHS) {
+      const { nodes, text } = draw(s, w)
+      const drawn = text.split('\n')
+      const over = [...drawn, ...glance(s, w), ...nodes.flatMap(n => detailLines(n, w))].find(l => Bun.stringWidth(l) > w)
+      if (over !== undefined) out.push(`@${w}: "${over}" is ${Bun.stringWidth(over)} cells`)
+      const box = new Set(drawn.filter(l => /^[│┌└]/.test(l)).map(l => Bun.stringWidth(l)))
+      if (box.size > 1) out.push(`@${w}: box lines are ${[...box].join(', ')} cells wide`)
+    }
+    const zh = { ...s, building: chinese }
+    const shown = [...draw(zh, WIDE_CJK_WIDTH).text].filter(c => chinese.includes(c)).length
+    if (shown < WIDE_CJK_SHOWN) out.push(`a ${[...chinese].length}-character Chinese title being built shows ${shown} of them at ${WIDE_CJK_WIDTH}`)
+    return out
+  },
+  // A node's detail keeps its words whole.
+  detail: () => {
+    const nodes = [
+      { id: 3, title: 'Bump', state: 'awaiting-human', pr: 118, protectedFiles: ['auto-claude/.claude-plugin/plugin.json'] },
+      { id: 5, title: 'Train', state: 'waiting', waitsOn: 'grep -q DONE ~/data/m21/very-long-directory-name/cache-build.log' },
+      { id: 4, title: 'x', state: 'blocked', note: 'blocked 2026-12-10T01:02:03.000Z: the wait command exited 2' },
+    ] as GraphNode[]
+    return DETAIL_WIDTHS.flatMap(w =>
+      nodes.flatMap(n => {
+        const lines = detailLines(n, w)
+        const joined = lines.map(l => l.trim()).join('')
+        const out: string[] = []
+        if (lines.some(l => l.endsWith('…'))) out.push(`node ${n.id} @${w}: a detail line is clipped`)
+        if (lines.some(l => ISO.test(l))) out.push(`node ${n.id} @${w}: a detail line carries a raw ISO timestamp`)
+        for (const whole of ['plugin.json', 'cache-build.log']) if (joined.includes(whole.slice(0, 6)) && !joined.includes(whole)) out.push(`node ${n.id} @${w}: ${whole} is not kept whole`)
+        return out
+      }),
+    )
+  },
+  // No blank framed line at the narrowest widths.
+  narrow: () =>
+    readdirSync(QUEUES)
+      .filter(f => f.endsWith('.md'))
+      .sort()
+      .flatMap(f => {
+        const s: Scenario = { name: f, items: parseQueue(readFileSync(join(QUEUES, f), 'utf8')), ships: [], ready: new Set(), final: 'pending' }
+        return NARROW_WIDTHS.flatMap(w => {
+          const blank = draw(s, w).text.split('\n').filter(l => /^│\s+│$/.test(l)).length
+          return blank > 0 ? [`${f} @${w}: ${blank} blank framed line(s)`] : []
+        })
+      }),
+  // With nothing building, the glance names the PR that fixes CI.
+  ship: () => {
+    const nodes = [
+      { id: 1, title: 'a', state: 'merged' },
+      { id: 2, title: 'b c', state: 'fixing', pr: 97, red: 2, note: 'typecheck failed' },
+      { id: 3, title: 'd e', state: 'ci', pr: 98 },
+      { id: 0, title: 'Final check', state: 'pending', final: 'pending' },
+    ] as GraphNode[]
+    return SHIP_WIDTHS.flatMap(w => {
+      const g = glanceLines(nodes, w)
+      return /^◑ 2\./.test(g[1] ?? '') && /fixing CI/.test(g[1] ?? '') ? [] : [`@${w}: ${JSON.stringify(g)} does not name the milestone fixing CI on line 2`]
+    })
+  },
 }
 
 function audit(): Record<Name, Result> {
@@ -520,20 +706,27 @@ A planner reads this gallery, with \`bun auto-claude/eval/graph-audit.ts\`, to j
 It plans only a defect it can point at in a block above. The invariant that holds each point is
 named in brackets:
 
-1. **Width** [width]. A line runs past its block's width, or a box breaks when the width shrinks.
+1. **Width** [width, wide, narrow]. A line runs past its block's width, a wide character (Hangul,
+   Chinese, emoji) is measured as one cell, or a box breaks or draws blank lines when the width
+   shrinks.
 2. **Titles** [title, distinct]. A node not done cannot be told from its neighbours by its title.
    Its condition is clipped before the words that name it, or two nodes draw the same text.
 3. **Focus** [focus, next]. The node being built, or the next one, is not on the first screen
    (about 20 lines), pushed down by finished work or by boxes for lines that only wait.
-4. **Progress** [header, urgent, tally, glance]. How far the run is (N/M) is not on the first
-   line, a count that needs a person (waits for a person, held, blocked) is cut from it, an
-   overflow is a bare number, or the minimized glance does not say what its node is doing.
-5. **States.** Two states look the same without colour. The glyph and the label must tell
-   building, in CI, held, waiting, blocked, adopted and done apart.
-6. **The end** [final]. The run's Final check is not drawn, or its state is not shown.
-7. **Detail** [note, waits, why, stamps, own]. What a line waits on, its note's deferral category
-   or reason, PR or cost is lost, a raw timestamp takes the room, an elided title says nothing of
-   its own, or it repeats what the head says.
+4. **Progress** [header, urgent, tally, glance, empty, ship]. How far the run is (N/M) is not on
+   the first line, a count that needs a person (waits for a person, held, blocked) is cut from
+   it, an overflow is a bare number, the minimized glance does not say what its node is doing or
+   misses the PR that fixes CI, or a run with no milestones (planning, or ended with nothing to
+   build) is drawn as no run.
+5. **States** [record]. Two states look the same without colour, or a node keeps a state the run
+   record moved past: an approved PR still asks for approval, CI nobody watches after a stop is
+   counted live, a --queue branch is called merged, a stacked one pushing. The glyph and the
+   label must tell building, in CI, held, waiting, blocked, adopted and done apart.
+6. **The end** [final, finalhead]. The run's Final check is not drawn, its state is not shown,
+   the glance draws it as a node with no name, or one waiting for CI says it waits for a round.
+7. **Detail** [note, waits, why, stamps, own, detail]. What a line waits on, its note's deferral
+   category or reason, PR or cost is lost, a raw timestamp takes the room, an elided title says
+   nothing of its own, a detail line clips the file it names, or it repeats what the head says.
 8. **Noise** [frame]. Lines that carry nothing a reader needs, such as bare frame, connectors,
    empty rows or repeated labels, take room the nodes need.
 
