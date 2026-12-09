@@ -4,20 +4,25 @@
 //   checks five invariants. Nobody watches the pane during an unattended run, so each
 //   improvement to the drawing is held to a command that can fail:
 //     width   no drawn line is wider than the width it was drawn for (Bun.stringWidth cells)
-//     title   for every node whose line is not done, the first 24 characters of its condition
-//             (whitespace collapsed) read in order from its box's text lines joined by spaces
-//     focus   in the 20-line case (lines 1-14 done, 15 building) drawn at 60 columns, the head
-//             line of the node being built is among the first 20 lines
-//     header  the first drawn line carries the N/M count (the count 1.29.0 prints last)
-//     final   the last node drawn is named "Final check"
+//     title   for every line not marked [x], by its position in the queue, the first 24
+//             characters of its condition (whitespace collapsed) read in order from its node's
+//             text lines (its box, or its one-line row) joined by single spaces. A node the
+//             renderer leaves out fails. Joining adds a space at each wrap, so a title wrapped in
+//             the middle of a word fails: wrap at spaces and clip a word longer than the line.
+//     focus   in the 20-line case (lines 1-14 done, 15 building) drawn at 60 columns, node 15 is
+//             the only building node and its head is drawn once, among the first 20 lines
+//     header  the first drawn line carries N/M: N the lines marked [x], M every line of the queue
+//     final   the last node head drawn (a glyph, then a name) is exactly "Final check"
+//   Every queue, the focus case included, is drawn under every invariant at 30, 60 and 100.
 //   The definitions and thresholds above are fixed. A later renderer may change the layout, so
-//   the adapter (draw) and the layout readers (boxes, nodeText, headIndex) may be updated to read
-//   it, but nothing in INVARIANTS may be loosened.
+//   the adapter (draw) and the layout readers (unframe, nodeLines, nodeText, headIndexes,
+//   lastHead) may be updated to read it, but nothing in INVARIANTS may be loosened.
 // Dependencies: bun.
 // Test Status: run by the auto-claude milestone checks from 2026-12-09 (run 56 onward).
 // Usage (from the repository root):
 //   bun auto-claude/eval/graph-audit.ts                     report, write graph-audit.json, exit 0
 //   bun auto-claude/eval/graph-audit.ts --require a,b,...   exit 1 when a named invariant fails
+//                                                           (writes nothing; exit 2 on no or unknown names)
 //   bun auto-claude/eval/graph-audit.ts --gallery           write auto-claude/docs/graph-gallery.md
 //   bun auto-claude/eval/graph-audit.ts --gallery --check   exit 1 when the gallery is not current
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -56,7 +61,14 @@ type Directive = { building?: string; ships?: Partial<ShipItem>[]; ready?: strin
 
 function directive(text: string): Directive {
   const m = text.match(/<!--\s*graph-audit:\s*([\s\S]*?)-->/)
-  return m === null ? {} : (JSON.parse(m[1]!) as Directive)
+  if (m === null) return {}
+  try {
+    return JSON.parse(m[1]!) as Directive
+  } catch (err) {
+    // A broken directive is a defect of the instrument: drawn without it, and named loudly.
+    console.error(`graph-audit: a graph-audit directive does not parse: ${err instanceof Error ? err.message : String(err)}`)
+    return {}
+  }
 }
 
 const ship = (s: Partial<ShipItem>): ShipItem => ({ goal: '', headRef: 'goal/x', branch: 'goal/x', state: 'push', red: 0, since: 0, ...s }) as ShipItem
@@ -84,7 +96,7 @@ function queueScenarios(): Scenario[] {
 // The 20-line case for focus: real conditions, lines 1-14 done, line 15 building, 16-20 pending.
 function focusScenario(): Scenario {
   const pool = readdirSync(QUEUES)
-    .filter(f => f.startsWith('real-'))
+    .filter(f => f.startsWith('real-') && f.endsWith('.md'))
     .sort()
     .flatMap(f => parseQueue(readFileSync(join(QUEUES, f), 'utf8')).map(i => i.condition))
   const items: QueueItem[] = Array.from({ length: 20 }, (_, i) => ({
@@ -107,36 +119,43 @@ function draw(s: Scenario, width: number): { nodes: GraphNode[]; text: string } 
 
 // --- Layout readers (may follow the layout; the invariants below may not change). ---
 
-// Each box as its lines with the frame taken off: from a `┌` line to its `└` line.
-function boxes(text: string): { start: number; lines: string[] }[] {
+// A drawn line with its box frame taken off (square or rounded corners), trimmed.
+const unframe = (line: string) => line.replace(/^[│|] ?/, '').replace(/ ?[│|]$/, '').trim()
+const isTop = (line: string) => /^[┌╭]/.test(line)
+const isBottom = (line: string) => /^[└╰]/.test(line)
+
+// A node's head, boxed or as a one-line row: its glyph (one or more non-space characters), then
+// `N.` for a milestone (its title on the same line or from the next) or `Final check` for the
+// run's end.
+const headOf = (id: number) => new RegExp(`^\\S+ ${id}\\.(?:\\s|$)`, 'u')
+const ANY_HEAD = /^\S+ (\d+\.(\s|$)|Final check\b)/u
+
+// The lines of node `id`: its box's lines (frame taken off) when it is boxed, else its own row.
+function nodeLines(text: string, id: number): string[] | undefined {
   const lines = text.split('\n')
-  const out: { start: number; lines: string[] }[] = []
-  let open: { start: number; lines: string[] } | undefined
-  for (const [i, line] of lines.entries()) {
-    if (line.startsWith('┌')) open = { start: i, lines: [] }
-    else if (line.startsWith('└')) {
-      if (open !== undefined) out.push(open)
-      open = undefined
-    } else if (open !== undefined) open.lines.push(line.replace(/^│ ?/, '').replace(/ ?│$/, ''))
-  }
-  return out
+  const at = lines.findIndex(line => headOf(id).test(unframe(line)))
+  if (at < 0) return undefined
+  const top = lines.slice(0, at + 1).findLastIndex(isTop)
+  const inBox = top >= 0 && !lines.slice(top + 1, at).some(isBottom) && lines[at]!.startsWith('│')
+  if (!inBox) return [unframe(lines[at]!)]
+  const end = lines.findIndex((line, i) => i > at && isBottom(line))
+  return lines.slice(at, end < 0 ? undefined : end).map(unframe)
 }
 
-// A node's head: its glyph, then `N. `.
-const headOf = (id: number) => new RegExp(`^\\S ${id}\\. `)
-
-// The text of node `id`'s box, head prefix taken off, lines joined by single spaces.
+// The text of node `id`, head prefix taken off, its lines joined by single spaces.
 function nodeText(text: string, id: number): string | undefined {
-  const box = boxes(text).find(b => headOf(id).test(b.lines[0]?.trim() ?? ''))
-  if (box === undefined) return undefined
-  const [head, ...rest] = box.lines.map(l => l.trim())
+  const lines = nodeLines(text, id)
+  if (lines === undefined) return undefined
+  const [head, ...rest] = lines
   return [head!.replace(headOf(id), ''), ...rest].join(' ').replace(/\s+/g, ' ').trim()
 }
 
-// The index of the drawn line that holds node `id`'s head, boxed or not.
-function headIndex(text: string, id: number): number {
-  return text.split('\n').findIndex(line => headOf(id).test(line.replace(/^│ ?/, '').trim()))
-}
+// Every drawn line index that holds node `id`'s head.
+const headIndexes = (text: string, id: number) =>
+  text.split('\n').flatMap((line, i) => (headOf(id).test(unframe(line)) ? [i] : []))
+
+// The last node head drawn, boxed or not.
+const lastHead = (text: string) => text.split('\n').map(unframe).filter(l => ANY_HEAD.test(l)).at(-1)
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim()
 
@@ -144,61 +163,71 @@ const collapse = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 type Result = { pass: boolean; failures: string[] }
 
-const INVARIANTS: Record<Name, (scenarios: Scenario[], focus: Scenario) => string[]> = {
-  width: scenarios =>
-    scenarios.flatMap(s =>
+// What the header must count: the lines done ([x]) out of every line of the queue.
+const doneOf = (s: Scenario) => s.items.filter(i => i.mark === 'x').length
+
+const INVARIANTS: Record<Name, (all: Scenario[], focus: Scenario) => string[]> = {
+  width: all =>
+    all.flatMap(s =>
       AUDIT_WIDTHS.flatMap(w =>
         draw(s, w)
           .text.split('\n')
           .flatMap((line, i) => (Bun.stringWidth(line) > w ? [`${s.name} @${w}: line ${i + 1} is ${Bun.stringWidth(line)} cells`] : [])),
       ),
     ),
-  title: scenarios =>
-    scenarios.flatMap(s =>
+  // Every line not marked [x], by its queue position: a node the renderer leaves out, or a state
+  // it gives the line, does not exempt it.
+  title: all =>
+    all.flatMap(s =>
       AUDIT_WIDTHS.flatMap(w => {
-        const { nodes, text } = draw(s, w)
-        return nodes.flatMap(n => {
-          const item = s.items[n.id - 1]
-          if (item === undefined || item.mark === 'x' || n.state === 'merged') return []
+        const { text } = draw(s, w)
+        return s.items.flatMap((item, i) => {
+          if (item.mark === 'x') return []
+          const id = i + 1
           const want = collapse(item.condition).slice(0, TITLE_CHARS)
-          const got = nodeText(text, n.id)
-          if (got === undefined) return [`${s.name} @${w}: node ${n.id} has no box`]
-          return got.startsWith(want) ? [] : [`${s.name} @${w}: node ${n.id} reads "${got.slice(0, TITLE_CHARS + 8)}", want "${want}"`]
+          const got = nodeText(text, id)
+          if (got === undefined) return [`${s.name} @${w}: node ${id} is not drawn`]
+          return got.startsWith(want) ? [] : [`${s.name} @${w}: node ${id} reads "${got.slice(0, TITLE_CHARS + 8)}", want "${want}"`]
         })
       }),
     ),
+  // Line 15 is the one being built; its head is drawn once, within the first 20 lines.
   focus: (_, f) => {
     const { nodes, text } = draw(f, FOCUS_WIDTH)
-    const building = nodes.find(n => n.state === 'building')
-    if (building === undefined) return [`${f.name}: no node is building`]
-    const at = headIndex(text, building.id)
-    if (at < 0) return [`${f.name}: node ${building.id}'s head is not drawn`]
-    return at < FOCUS_LINES ? [] : [`${f.name} @${FOCUS_WIDTH}: node ${building.id}'s head is line ${at + 1}, want within ${FOCUS_LINES}`]
+    const building = nodes.filter(n => n.state === 'building').map(n => n.id)
+    if (building.length !== 1 || building[0] !== 15) return [`${f.name}: the building node is ${JSON.stringify(building)}, want [15]`]
+    const at = headIndexes(text, 15)
+    if (at.length !== 1) return [`${f.name}: node 15's head is drawn ${at.length} times, want once`]
+    return at[0]! < FOCUS_LINES ? [] : [`${f.name} @${FOCUS_WIDTH}: node 15's head is line ${at[0]! + 1}, want within ${FOCUS_LINES}`]
   },
-  header: (scenarios, f) =>
-    [...scenarios, f].flatMap(s =>
+  // The first line carries N/M: N the lines done, M every line of the queue.
+  header: all =>
+    all.flatMap(s =>
       AUDIT_WIDTHS.flatMap(w => {
         const first = draw(s, w).text.split('\n')[0] ?? ''
-        return /\d+\/\d+ merged/.test(first) ? [] : [`${s.name} @${w}: first line is "${first.slice(0, 40)}"`]
+        const want = `${doneOf(s)}/${s.items.length}`
+        return new RegExp(`(^|[^\\d])${want}([^\\d]|$)`).test(first) ? [] : [`${s.name} @${w}: first line is "${first.slice(0, 48)}", want ${want} in it`]
       }),
     ),
-  final: (scenarios, f) =>
-    [...scenarios, f].flatMap(s =>
+  // The last node head drawn is the Final check: a glyph, then exactly that name.
+  final: all =>
+    all.flatMap(s =>
       AUDIT_WIDTHS.flatMap(w => {
-        const last = boxes(draw(s, w).text).at(-1)?.lines[0] ?? ''
-        return last.includes('Final check') ? [] : [`${s.name} @${w}: the last node is "${collapse(last).slice(0, 40)}"`]
+        const last = lastHead(draw(s, w).text) ?? ''
+        return /^\S+ Final check\b/u.test(last) ? [] : [`${s.name} @${w}: the last node is "${collapse(last).slice(0, 40)}"`]
       }),
     ),
 }
 
 function audit(): Record<Name, Result> {
-  const scenarios = queueScenarios()
   const focus = focusScenario()
+  // The focus case is drawn under every invariant too: it is the one with two-digit open ids.
+  const all = [...queueScenarios(), focus]
   const out = {} as Record<Name, Result>
   for (const name of NAMES) {
     let failures: string[]
     try {
-      failures = INVARIANTS[name](scenarios, focus)
+      failures = INVARIANTS[name](all, focus)
     } catch (err) {
       failures = [`threw: ${err instanceof Error ? err.message : String(err)}`]
     }
@@ -210,15 +239,16 @@ function audit(): Record<Name, Result> {
 const KEEP = 12
 
 function writeReport(results: Record<Name, Result>): void {
-  const version = (JSON.parse(readFileSync(join(HERE, '..', '.claude-plugin', 'plugin.json'), 'utf8')) as { version: string }).version
   const invariants = Object.fromEntries(
     NAMES.map(n => [n, { pass: results[n].pass, count: results[n].failures.length, failures: results[n].failures.slice(0, KEEP) }]),
   )
   // The baseline is written once, on the first run, and kept: what failed on the renderer the
-  // audit was written against.
+  // audit was written against. Nothing else in the report depends on the plugin's version, so a
+  // run over an unchanged renderer rewrites the file byte for byte.
   const before = existsSync(REPORT) ? (JSON.parse(readFileSync(REPORT, 'utf8')) as { baseline?: unknown }) : {}
-  const baseline = before.baseline ?? { renderer: version, failing: NAMES.filter(n => !results[n].pass), invariants }
-  writeFileSync(REPORT, `${JSON.stringify({ renderer: version, invariants, baseline }, null, 2)}\n`)
+  const version = () => (JSON.parse(readFileSync(join(HERE, '..', '.claude-plugin', 'plugin.json'), 'utf8')) as { version: string }).version
+  const baseline = before.baseline ?? { renderer: version(), failing: NAMES.filter(n => !results[n].pass), invariants }
+  writeFileSync(REPORT, `${JSON.stringify({ invariants, baseline }, null, 2)}\n`)
 }
 
 // --- The gallery: what the planner of the next run reads. ---
@@ -264,6 +294,22 @@ function gallery(): string {
 }
 
 const args = process.argv.slice(2)
+// `--require a,b` or `--require=a,b`: the named invariants must pass. An empty or unknown name is
+// an error (exit 2), never a requirement that holds by naming nothing.
+const requireArg = args.find(a => a.startsWith('--require='))?.slice('--require='.length) ?? (args.includes('--require') ? (args[args.indexOf('--require') + 1] ?? '') : undefined)
+const need = requireArg === undefined ? undefined : requireArg.split(',').map(n => n.trim()).filter(Boolean)
+if (need !== undefined) {
+  const unknown = need.filter(n => !(NAMES as readonly string[]).includes(n))
+  if (need.length === 0 || unknown.length > 0) {
+    console.error(`graph-audit: --require needs invariant names from ${NAMES.join(',')}${unknown.length > 0 ? `; unknown: ${unknown.join(', ')}` : ''}`)
+    process.exit(2)
+  }
+}
+if (args.includes('--gallery') && need !== undefined) {
+  console.error('graph-audit: --gallery and --require are separate runs; run each on its own')
+  process.exit(2)
+}
+
 if (args.includes('--gallery')) {
   const want = gallery()
   if (args.includes('--check')) {
@@ -285,15 +331,9 @@ for (const name of NAMES) {
   const r = results[name]
   console.log(`${r.pass ? 'PASS' : 'FAIL'} ${name}${r.pass ? '' : ` (${r.failures.length}): ${r.failures[0]}`}`)
 }
-writeReport(results)
-const at = args.indexOf('--require')
-if (at >= 0) {
-  const need = (args[at + 1] ?? '').split(',').filter(Boolean)
-  const unknown = need.filter(n => !(NAMES as readonly string[]).includes(n))
-  if (unknown.length > 0) {
-    console.error(`graph-audit: unknown invariant ${unknown.join(', ')}`)
-    process.exit(2)
-  }
+// Report mode writes graph-audit.json; --require only judges, so a check leaves no file changed.
+if (need === undefined) writeReport(results)
+else {
   const failing = need.filter(n => !results[n as Name].pass)
   if (failing.length > 0) {
     console.error(`graph-audit: required invariants fail: ${failing.join(', ')}`)
