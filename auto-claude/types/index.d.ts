@@ -310,6 +310,7 @@ declare module 'claude-code' {
   interface PluginState {
     'auto-claude': {
       piece: Shaped<string>
+      graph: Shaped<string>
       goal: Shaped<Goal | null>
       view: Shaped<LoopView | null>
     }

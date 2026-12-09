@@ -4342,3 +4342,25 @@ describe('plan review (1.27.0)', () => {
     expect(w.adds.at(-1)).toContain(WT2)
   })
 })
+
+describe('graph command (1.28.0)', () => {
+  test('/auto-claude graph draws the queue with where each milestone stands', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const text = (await cmd($, 'graph')).text
+    expect(text).toContain('◐ 1. add() returns a+b')
+    expect(text).toContain('building')
+    expect(text).toContain('○ 2. sub() returns a-b')
+    expect(text).toContain('0/2 merged')
+    await meet($, w)
+    await w.clock.advance(TICK)
+    const after = (await cmd($, 'graph')).text
+    expect(after).toContain('● 1. add() returns a+b')
+  })
+
+  test('no run: nothing to draw', async ($, on) => {
+    world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    expect((await cmd($, 'graph')).text).toContain('No auto-claude run')
+  })
+})

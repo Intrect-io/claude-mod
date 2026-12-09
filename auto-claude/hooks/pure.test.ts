@@ -16,6 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
+import { buildGraph, graphText } from './graph'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
@@ -1345,5 +1346,52 @@ describe('plan review (1.27.0)', () => {
     expect(text).toContain('Merged since the last plan: add() returns a+b')
     expect(text).toContain('git log --oneline -20 origin/main')
     expect(text).toContain('auto_plan_ready refuses a review that changes them')
+  })
+})
+
+describe('the run as a graph (1.28.0)', () => {
+  const Q = [
+    '- [x] add() returns a+b :: check: t1',
+    '- [ ] sub() returns a-b :: check: t2',
+    '- [ ] mul() returns a*b :: check: t3',
+    '- [ ] cache is built :: check: t4 :: after: test -f /tmp/done',
+    '- [!] div :: check: t5 <!-- blocked: needs credentials -->',
+    '- [ ] review the open PR :: check: gh pr checks 9 :: pr: 9',
+  ].join('\n')
+  const ship = (goal: string, state: string, pr?: number, extra = {}) => ({ goal, headRef: 'goal/x', branch: 'goal/x', state, red: 0, since: 0, ...(pr !== undefined ? { pr } : {}), ...extra }) as never
+
+  test('each line gets its state: done, building, waiting, pending, blocked, adopted', () => {
+    const nodes = buildGraph(parseQueue(Q), [ship('sub() returns a-b', 'ci', 12), ship('add() returns a+b', 'merged', 11)], undefined)
+    expect(nodes.map(n => n.state)).toEqual(['merged', 'ci', 'pending', 'waiting', 'blocked', 'pending'])
+    expect(nodes[1]).toMatchObject({ pr: 12 })
+    expect(nodes[3]).toMatchObject({ waitsOn: 'test -f /tmp/done' })
+    expect(nodes[4]!.note).toContain('blocked: needs credentials')
+    expect(nodes[5]).toMatchObject({ adopted: true, pr: 9 })
+  })
+
+  test('the milestone the loop builds shows as building, and a ready wait is pending', () => {
+    const nodes = buildGraph(parseQueue(Q), [], 'sub() returns a-b', () => true)
+    expect(nodes[1]!.state).toBe('building')
+    expect(nodes[3]!.state).toBe('pending')
+  })
+
+  test('a held ship keeps its line held; an adopted PR follows its ship item', () => {
+    const nodes = buildGraph(parseQueue(Q), [ship('sub() returns a-b', 'held'), ship('review the open PR', 'merged', 9, { adopted: 'plan' })], undefined)
+    expect(nodes[1]!.state).toBe('held')
+    expect(nodes[5]!.state).toBe('merged')
+  })
+
+  test('the text draws one box per node, the next one marked, and counts the merged', () => {
+    const text = graphText(buildGraph(parseQueue(Q), [ship('add() returns a+b', 'merged', 11)], undefined), 60)
+    expect(text.split('\n').filter(l => l.startsWith('┌'))).toHaveLength(6)
+    expect(text).toContain('● 1. add() returns a+b')
+    expect(text).toContain('pending · next')
+    expect(text).toContain('waits: test -f /tmp/done')
+    expect(text).toContain('1/6 merged')
+    for (const line of text.split('\n').filter(l => l.startsWith('│') || l.startsWith('┌'))) expect([...line].length).toBe(60)
+  })
+
+  test('an empty queue says so', () => {
+    expect(graphText([])).toContain('queue is empty')
   })
 })

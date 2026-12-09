@@ -3,6 +3,8 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 import type { AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
+import { buildGraph, graphText } from './graph'
+import { graphPaneOpen, openGraphPane, registerGraphPane, setGraphText } from './pane'
 import { segment } from './segment'
 import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
 import type { LiveFacts } from './live'
@@ -327,6 +329,7 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
     const items = queue === undefined ? [] : parseQueue(queue)
     detail = `M${items.filter(i => i.mark !== ' ').length}/${items.length}`
   }
+  await refreshGraphPane($, r.root).catch(() => undefined)
   const pr = inFlight(r.ships)?.pr
   await segment($, `${bang}auto·${what}·R${r.round}·${detail}${pr !== undefined ? `·PR#${pr}` : ''}`, undefined, REWRITE_MS)
 }
@@ -2616,6 +2619,26 @@ async function approveCommand($: EngineInterface, r: AutoRecord, arg: string | u
   return `Approved PR #${item.pr} at ${sha.slice(0, 8)}: auto-claude merges it at that head on its next tick${r.deploy !== undefined ? ', deploys' : ''} and goes on. A push to the PR before then voids the approval.`
 }
 
+// The run drawn as a graph: /auto-claude graph (1.28.0).
+async function graphCommand($: EngineInterface): Promise<string> {
+  const root = activeRoot ?? (await sessionRoot($)).root
+  const r = root === undefined ? undefined : await readRecord($, root)
+  if (r === undefined) return 'No auto-claude run in this repository.'
+  const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '')
+  const building = (await readLoop($, r.root))?.current?.condition
+  return graphText(buildGraph(items, r.ships, building, readyOf(r)))
+}
+
+// The open graph pane follows the run: refreshed with the status piece.
+async function refreshGraphPane($: EngineInterface, root: string): Promise<void> {
+  if (!(await graphPaneOpen($))) return
+  const r = await readRecord($, root)
+  if (r === undefined) return
+  const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
+  const building = (await readLoop($, root))?.current?.condition
+  await setGraphText($, graphText(buildGraph(items, r.ships, building, readyOf(r))))
+}
+
 async function statusText($: EngineInterface): Promise<string> {
   const root = activeRoot ?? (await sessionRoot($)).root
   const r = root === undefined ? undefined : await readRecord($, root)
@@ -2776,6 +2799,7 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
 }
 
 export const register: Register = (on, options) => {
+  registerGraphPane(on)
   const caps: Caps = {
     maxRounds: Number(options.maxRounds ?? 3),
     maxMerges: Number(options.maxMerges ?? 20),
@@ -2806,7 +2830,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stop | resume' })
+    await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | graph | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stop | resume' })
     await $.tool.register({
       name: READY_TOOL,
       description: 'auto-claude: call once .claude/auto-plan.md (with its Final check and Deploy lines) and .claude/goals.md (milestone lines with checks) are written. It validates them and starts or continues the run.',
@@ -3106,6 +3130,12 @@ export const register: Register = (on, options) => {
       return { text: await startCommand($, rest.filter(w => w !== '--queue' && w !== '--always-on' && w !== '--once').join(' '), ciMode, buildOnly, alwaysOn, once) }
     }
     if (action === 'status') return { text: await statusText($) }
+    if (action === 'graph') {
+      const text = await graphCommand($)
+      await setGraphText($, text)
+      // Asked by the person, so the pane is placed at any width; a narrow terminal gets the text below.
+      return { text: (await openGraphPane($)) ? `${text}\n\n(the graph pane is open beside the chat and follows the run)` : text }
+    }
     if (action === 'stats') {
       const statsRoot = activeRoot ?? (await sessionRoot($)).root
       if (statsRoot === undefined) return { text: 'Not in a repository.' }

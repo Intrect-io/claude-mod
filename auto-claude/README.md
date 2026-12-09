@@ -172,6 +172,14 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
+## The graph view (1.28.0)
+
+`/auto-claude graph` draws the run as a graph: one box per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR. PRs adopted with `:: pr:` are drawn as lines of their own. The first pending line is marked `next`.
+
+The same command opens a pane beside the chat (placed at any width, since you asked for it). The pane follows the run: it is redrawn each time the status piece is. A terminal too narrow for a pane gets the text in the command's answer.
+
+The picture of a run as a graph, and the idea of reading it at a glance, come from oh-my-hermes' `dag-ulw` (MIT, rlaope); the model and code are this repository's own. Nothing runs in parallel here: milestones still start one after another, with the CI stacking of 1.1.0. Dependencies between milestones (`:: needs:`) are not part of this release.
+
 ## Protected paths
 
 Some files decide whether a run's own work is accepted: its detectors, its judges, its CI. A run that may merge changes to them can weaken what judges it. In Anthropic's "Natural emergent misalignment from reward hacking", a model trained to reward-hack, working in a real codebase through Claude Code, tried to sabotage the classifier meant to catch it 12% of the time. So from 1.15.0 a PR that touches a protected path is left for a person.
