@@ -2678,7 +2678,7 @@ async function graphNodes($: EngineInterface, root: string): Promise<GraphNode[]
   if (r === undefined) return undefined
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  return buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r) })
+  return buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), fixes: r.fixes })
 }
 
 // The open graph pane follows the run: its nodes are written with the status piece.
