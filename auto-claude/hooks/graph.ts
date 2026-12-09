@@ -26,7 +26,10 @@ export function finalStateOf(r: { phase: string; round: number; note?: string; f
 const ENDED: readonly string[] = ['stopped', 'done']
 const ended = (phase: string | undefined): phase is 'stopped' | 'done' => phase !== undefined && ENDED.includes(phase)
 
-function finalLabel(final: FinalState, phase: string | undefined): string {
+const FINAL_CI_LABEL = 'failed while CI runs · runs again when CI is done'
+
+function finalLabel(final: FinalState, phase: string | undefined, finalCi = false): string {
+  if (!ended(phase) && finalCi && final === 'failed') return FINAL_CI_LABEL
   if (!ended(phase) || final === 'passed') return FINAL_LABEL[final]
   return `${final === 'failed' ? 'failed' : 'not run'} · run ${phase}`
 }
@@ -78,7 +81,7 @@ export function buildGraph(
   building: string | undefined,
   isReady: (item: QueueItem) => boolean = i => i.after === undefined,
   costs: Readonly<Record<string, NodeCost>> = {},
-  run: { final?: FinalState; fixes?: Readonly<Record<string, string>>; now?: number; waits?: Readonly<Record<string, { since: number; progressOut?: string }>>; phase?: string } = {},
+  run: { final?: FinalState; fixes?: Readonly<Record<string, string>>; now?: number; waits?: Readonly<Record<string, { since: number; progressOut?: string }>>; phase?: string; finalCi?: boolean } = {},
 ): GraphNode[] {
   const nodes: GraphNode[] = []
   const left = ended(run.phase) ? building : undefined
@@ -135,7 +138,7 @@ export function buildGraph(
     const state = SHIP_STATES[ship.state]
     nodes.push({ id: nodes.length + 1, title: ship.goal, state, pr: ship.pr, adopted: true, person: true, ...shipFacts(ship, state) })
   }
-  if (run.final !== undefined && nodes.length > 0) nodes.push({ id: 0, title: 'Final check', state: FINAL_NODE[run.final], final: run.final })
+  if (run.final !== undefined && nodes.length > 0) nodes.push({ id: 0, title: 'Final check', state: FINAL_NODE[run.final], final: run.final, ...(run.final === 'failed' && run.finalCi === true ? { finalCi: true } : {}) })
   return nodes
 }
 
@@ -420,7 +423,7 @@ const ROWS: readonly NodeState[] = ['pending', 'waiting']
 
 export type GraphBlock = { key: string; state?: NodeState; lines: string[] }
 
-export type GraphOptions = { live?: string; phase?: AutoPhase; why?: string }
+export type GraphOptions = { live?: string; phase?: AutoPhase; why?: string; runNo?: number }
 
 const alarm = (live: string | undefined) => (live !== undefined && live.startsWith('!') ? live : undefined)
 
@@ -432,10 +435,31 @@ function endLines(opts: GraphOptions, width: number): string[] {
   return lines.length > END_LINES ? [...lines.slice(0, END_LINES - 1), more(lines[END_LINES - 1]!, width)] : lines
 }
 
+// The words that fit first win: a header of several parts, the later ones dropped as the width shrinks.
+function fitting(parts: readonly string[], width: number): string {
+  for (let kept = parts.length; kept > 1; kept--) {
+    const text = parts.slice(0, kept).join(' · ')
+    if (cells(text) <= width) return text
+  }
+  return clip(parts[0] ?? '', width)
+}
+
+function emptyHead(opts: GraphOptions, width: number): string[] {
+  if (opts.phase === undefined) return []
+  if (ended(opts.phase)) return endLines(opts, width)
+  const run = opts.runNo !== undefined ? ` run ${opts.runNo}` : ''
+  if (opts.phase === 'plan') return [fitting([`planning${run}`, 'no milestones yet'], width)]
+  return [fitting([`${opts.phase}${run}`, 'no milestones'], width)]
+}
+
 export function graphBlocks(nodes: readonly GraphNode[], width = 72, opts: GraphOptions = {}): GraphBlock[] {
   const steps = nodes.filter(n => n.final === undefined)
-  if (steps.length === 0) return []
   const w = Math.max(Math.floor(width), MIN_WIDTH)
+  if (steps.length === 0) {
+    const head = emptyHead(opts, w)
+    const live = alarm(opts.live)
+    return head.length === 0 ? [] : [{ key: 'header', lines: [...head, ...(live !== undefined ? [clip(live, w)] : [])] }]
+  }
   const next = (steps.find(n => n.state === 'pending') ?? steps.find(n => n.state === 'waiting'))?.id
   const live = alarm(opts.live)
   const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ...endLines(opts, w), ...(live !== undefined ? [clip(live, w)] : []), ''] }]
@@ -468,7 +492,7 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72, opts: Graph
     for (const f of fixes) if (OPEN.includes(f.state)) drawNode(f, [`  fix of ${n.id} · ${causeOf(f.title)}`, ...(f.interrupted === true ? [INTERRUPTED] : [])])
   }
   const final = nodes.find(n => n.final !== undefined)
-  if (final?.final !== undefined) out.push({ key: nodeKey(final.id), state: final.state, lines: [clip(`${MARK[final.state]} ${final.title} · ${finalLabel(final.final, opts.phase)}`, w)] })
+  if (final?.final !== undefined) out.push({ key: nodeKey(final.id), state: final.state, lines: [clip(`${MARK[final.state]} ${final.title} · ${finalLabel(final.final, opts.phase, final.finalCi)}`, w)] })
   return out
 }
 
@@ -480,16 +504,19 @@ export function focusNode(nodes: readonly GraphNode[]): GraphNode | undefined {
 
 export function glanceLines(nodes: readonly GraphNode[], width = 72, opts: GraphOptions = {}): string[] {
   const steps = nodes.filter(n => n.final === undefined)
-  if (steps.length === 0) return []
   const w = Math.max(Math.floor(width), MIN_WIDTH)
   const live = alarm(opts.live)
+  if (steps.length === 0) {
+    const head = emptyHead(opts, w)
+    return head.length === 0 ? [] : [head[0]!, ...(live !== undefined ? [clip(live, w)] : [])]
+  }
   const n = focusNode(nodes)
   const end = endLines(opts, w)[0]
   if (n === undefined) return [headerText(steps, w), ...[end, live].filter((s): s is string => s !== undefined).slice(0, 2).map(s => clip(s, w))]
-  const tail = ` · ${n.final !== undefined ? FINAL_LABEL[n.final] : LABEL[n.state]}`
+  const tail = ` · ${n.final !== undefined ? finalLabel(n.final, opts.phase, n.finalCi) : LABEL[n.state]}`
   const head = n.final !== undefined ? `${MARK[n.state]} ${n.title}` : `${MARK[n.state]} ${n.id}. ${shortStamps(n.title).replace(/\s+/g, ' ').trim()}`
   const room = w - cells(tail)
-  const focus = room >= cells(`${MARK[n.state]} ${n.id}. `) + 2 ? `${clip(head, room)}${tail}` : clip(`${MARK[n.state]} ${n.id}.${tail}`, w)
+  const focus = n.final !== undefined ? clip(`${head}${tail}`, w) : room >= cells(`${MARK[n.state]} ${n.id}. `) + 2 ? `${clip(head, room)}${tail}` : clip(`${MARK[n.state]} ${n.id}.${tail}`, w)
   const why = (n.state === 'held' || n.state === 'blocked') && n.note !== undefined && /\((credentials|payment|human-decision|access|spec-ambiguous)\)/.test(n.note) ? noteLine(n.note) : undefined
   const third = [live, end, why].filter((s): s is string => s !== undefined).join(' · ')
   return [headerText(steps, w), focus, ...(third !== '' ? [clip(third, w)] : [])]

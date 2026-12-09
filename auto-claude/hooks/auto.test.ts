@@ -4479,6 +4479,16 @@ describe('graph command (1.28.0)', () => {
     await ui.unmount()
   })
 
+  test('a run planned with no milestones is drawn by /auto-claude graph as a run, not as no run (1.41.0)', async ($, on) => {
+    world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    const text = (await cmd($, 'graph')).text
+    expect(text).not.toContain('No auto-claude run')
+    expect(text).not.toContain('queue is empty')
+    expect(text.split('\n')[0]).toBe('planning run 1 · no milestones yet')
+  })
+
   test('no run: nothing to draw', async ($, on) => {
     world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })

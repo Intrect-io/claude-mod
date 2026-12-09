@@ -336,6 +336,9 @@ export type GraphNode = {
   // The milestone a stopped or done run was building when it ended (1.40.0): drawn pending, not
   // building, so its clock does not run on.
   interrupted?: boolean
+  // Set on a Final check that failed while CI runs on the default branch (1.41.0): it waits for that
+  // CI, not for a round.
+  finalCi?: boolean
   // What it took (1.29.0): wall time, every token kind summed, and the models by label.
   cost?: NodeCost
   // Set on the run's Final check, drawn after the milestones; its id is 0.
@@ -344,7 +347,8 @@ export type GraphNode = {
 
 // live (1.39.0): the status line's live label as of the last write, drawn under the header when it
 // starts with '!'. phase and why (1.40.0): the run's phase and, for a stopped or done run, its note.
-export type GraphView = { nodes: GraphNode[]; live?: string; phase?: AutoPhase; why?: string }
+// runNo (1.41.0): the run's number in its chain, named while it plans with no milestones yet.
+export type GraphView = { nodes: GraphNode[]; live?: string; phase?: AutoPhase; why?: string; runNo?: number }
 
 declare module 'claude-code' {
   interface PluginState {

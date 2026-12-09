@@ -2675,13 +2675,13 @@ async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record
 }
 
 // The run drawn as a graph: /auto-claude graph (1.28.0).
-async function graphNodes($: EngineInterface, root: string): Promise<{ nodes: GraphNode[]; phase: AutoPhase; why?: string } | undefined> {
+async function graphNodes($: EngineInterface, root: string): Promise<{ nodes: GraphNode[]; phase: AutoPhase; why?: string; runNo: number } | undefined> {
   const r = await readRecord($, root)
   if (r === undefined) return undefined
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  const nodes = buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
-  return { nodes, phase: r.phase, ...(!r.on && r.note !== undefined ? { why: r.note } : {}) }
+  const nodes = buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), finalCi: r.finalCiSince !== undefined, fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
+  return { nodes, phase: r.phase, runNo: r.runNo ?? 1, ...(!r.on && r.note !== undefined ? { why: r.note } : {}) }
 }
 
 // The open graph pane follows the run: its nodes are written with the status piece.
