@@ -71,9 +71,10 @@ export function buildGraph(
 ): GraphNode[] {
   const nodes: GraphNode[] = []
   for (const [i, item] of items.entries()) {
-    if (item.pr !== undefined && item.mark === ' ') {
+    if (item.pr !== undefined && item.mark !== '!') {
       const ship = ships.find(s => s.pr === item.pr)
-      nodes.push({ id: i + 1, title: item.condition, state: ship === undefined ? 'pending' : SHIP_STATES[ship.state], pr: item.pr, adopted: true })
+      const state: NodeState = ship !== undefined ? SHIP_STATES[ship.state] : item.mark === 'x' ? 'merged' : 'pending'
+      nodes.push({ id: i + 1, title: item.condition, state, pr: item.pr, adopted: true, ...(ship !== undefined ? shipFacts(ship, state) : {}) })
       continue
     }
     const ship = ships.find(s => s.goal === item.condition && s.adopted === undefined)
@@ -92,11 +93,41 @@ export function buildGraph(
       ...(item.check !== undefined ? { check: item.check } : {}),
       ...(state === 'waiting' && item.after !== undefined ? { waitsOn: item.after } : {}),
       ...(item.note !== undefined && (state === 'blocked' || state === 'held') ? { note: item.note } : {}),
+      ...(ship !== undefined ? shipFacts(ship, state) : {}),
       ...(costs[item.condition] !== undefined ? { cost: costs[item.condition] } : {}),
     })
   }
+  const lined = new Set(items.flatMap(i => (i.pr !== undefined ? [i.pr] : [])))
+  for (const ship of ships) {
+    if (ship.adopted !== 'person' || ship.pr === undefined || lined.has(ship.pr)) continue
+    lined.add(ship.pr)
+    const state = SHIP_STATES[ship.state]
+    nodes.push({ id: nodes.length + 1, title: ship.goal, state, pr: ship.pr, adopted: true, person: true, ...shipFacts(ship, state) })
+  }
   if (run.final !== undefined && nodes.length > 0) nodes.push({ id: 0, title: 'Final check', state: FINAL_NODE[run.final], final: run.final })
   return nodes
+}
+
+function shipFacts(ship: ShipItem, state: NodeState): Partial<GraphNode> {
+  if (state === 'held' && ship.note !== undefined) return { note: ship.note }
+  if (state === 'fixing') return { red: ship.red, ...(ship.note !== undefined ? { note: ship.note } : {}) }
+  if (state === 'awaiting-human') return { protectedFiles: ship.protectedFiles ?? [] }
+  return {}
+}
+
+const COMMAND = 'auto-claude'
+const APPROVE_FILES = 5
+
+function approveText(n: GraphNode): string | undefined {
+  if (n.state !== 'awaiting-human' || n.pr === undefined) return undefined
+  const files = n.protectedFiles ?? []
+  const shown = [...files.slice(0, APPROVE_FILES), ...(files.length > APPROVE_FILES ? ['…'] : [])]
+  return `/${COMMAND} approve ${n.pr}${shown.length > 0 ? ` · protected: ${shown.join(', ')}` : ''}`
+}
+
+function noteText(n: GraphNode): string | undefined {
+  if (n.state === 'fixing' && n.red !== undefined && n.red > 0) return `red ${n.red}${n.note !== undefined ? ` · ${n.note}` : ''}`
+  return n.note
 }
 
 function costParts(c: NodeCost | undefined): string[] {
@@ -218,7 +249,8 @@ const FOLD_KEEP = 3
 const TALLY: readonly NodeState[] = ['awaiting-human', 'held', 'blocked', 'fixing', 'ci', 'push', 'building', 'waiting']
 
 function headerText(steps: readonly GraphNode[], width: number): string {
-  const done = steps.filter(n => n.state === 'merged').length
+  const lines = steps.filter(n => n.person !== true)
+  const done = lines.filter(n => n.state === 'merged').length
   const tally = TALLY.flatMap(state => {
     const count = steps.filter(n => n.state === state).length
     return count > 0 ? [{ text: `${count} ${LABEL[state]}`, count }] : []
@@ -226,7 +258,7 @@ function headerText(steps: readonly GraphNode[], width: number): string {
   const ms = steps.reduce((sum, n) => sum + (n.cost?.ms ?? 0), 0)
   const tokens = steps.reduce((sum, n) => sum + (n.cost?.tokens ?? 0), 0)
   const totals = [...(ms > 0 ? [shortDuration(ms)] : []), ...(tokens > 0 ? [`${shortCount(tokens)} tok`] : [])]
-  const first = `${done}/${steps.length} merged`
+  const first = `${done}/${lines.length} merged`
   const line = (parts: string[]) => parts.join(' · ')
   const all = line([first, ...totals, ...tally.map(t => t.text)])
   if (cells(all) <= width) return all
@@ -248,7 +280,8 @@ function boxOf(n: GraphNode, title: string, width: number, isNext: boolean): str
     ...wrapTitle(`${MARK[n.state]} ${n.id}. `, title, inner).map(row),
     ...(spent !== '' ? [row(`  ${spent}`)] : []),
     ...(n.waitsOn !== undefined ? waitLines(n.waitsOn, inner).map(row) : []),
-    ...(n.note !== undefined ? wrapTitle('  ', shortStamps(n.note), inner).map(row) : []),
+    ...(noteText(n) !== undefined ? wrapTitle('  ', shortStamps(noteText(n)!), inner).map(row) : []),
+    ...(approveText(n) !== undefined ? wrapAll(approveText(n)!, inner).map(row) : []),
     `└${'─'.repeat(width - 2)}┘`,
   ]
 }
@@ -280,7 +313,8 @@ export function detailLines(n: GraphNode, width: number): string[] {
     ...(n.check !== undefined ? [`check: ${n.check}`] : []),
     ...(n.pr !== undefined ? [`PR #${n.pr}`] : []),
     ...(n.waitsOn !== undefined ? [`waits on: ${n.waitsOn}`] : []),
-    ...(n.note !== undefined ? [`note: ${n.note}`] : []),
+    ...(noteText(n) !== undefined ? [`note: ${noteText(n)}`] : []),
+    ...(approveText(n) !== undefined ? [`to merge it: ${approveText(n)}`] : []),
     ...(spent !== '' ? [`took: ${spent}`] : []),
   ].flatMap(field => wrapAll(field, w))
 }
