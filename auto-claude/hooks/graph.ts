@@ -216,7 +216,6 @@ function boxOf(n: GraphNode, width: number, isNext: boolean): string[] {
 
 const MIN_WIDTH = 16
 
-// `text` over as many lines of `width` cells as it takes, each after `indent`.
 function wrapAll(text: string, width: number, indent = '  '): string[] {
   const inner = width - cells(indent)
   const out: string[] = []
