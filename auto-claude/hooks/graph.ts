@@ -212,21 +212,35 @@ function costParts(c: NodeCost | undefined): string[] {
 }
 
 // Terminal cells: Hangul, CJK and fullwidth forms take two, combining marks none.
-function cellsOf(ch: string): number {
-  const c = ch.codePointAt(0) ?? 0
-  if ((c >= 0x300 && c <= 0x36f) || (c >= 0x200b && c <= 0x200d) || c === 0xfe0f) return 0
-  const wide =
-    (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1faff)
-  return wide ? 2 : 1
+// Cell widths as a terminal draws them (Unicode 16 East Asian Width, as Bun.stringWidth measures),
+// one grapheme at a time, so a mark or a joined emoji is never cut from its base.
+const WIDE: readonly [number, number][] = [
+  [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x2630, 0x2637], [0x268a, 0x268f], [0x2e80, 0x303e],
+  [0x3041, 0x3247], [0x3250, 0x4dff], [0x4e00, 0xa4cf], [0xa960, 0xa97f], [0xac00, 0xd7a3], [0xf900, 0xfaff],
+  [0xfe10, 0xfe19], [0xfe30, 0xfe6f], [0xff00, 0xff60], [0xffe0, 0xffe6], [0x16fe0, 0x18cff], [0x1b000, 0x1b2ff],
+  [0x1f200, 0x1f2ff], [0x20000, 0x3fffd],
+]
+const ZERO: readonly [number, number][] = [[0x1160, 0x11ff], [0xd7b0, 0xd7ff], [0x200b, 0x200f], [0xfe00, 0xfe0f], [0xfeff, 0xfeff]]
+const within = (c: number, ranges: readonly [number, number][]) => ranges.some(([from, to]) => c >= from && c <= to)
+const SEGMENTER = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined
+
+const graphemes = (s: string): string[] => (SEGMENTER !== undefined ? Array.from(SEGMENTER.segment(s), g => g.segment) : [...s])
+
+function cellsOf(g: string): number {
+  const c = g.codePointAt(0) ?? 0
+  if (/^[\p{Cc}\p{Cf}\p{M}]+$/u.test(g) || within(c, ZERO)) return 0
+  if (/^\p{Regional_Indicator}$/u.test(g)) return 1
+  if (/\p{Emoji_Presentation}/u.test(g) || (g.includes('\ufe0f') && /\p{Extended_Pictographic}/u.test(g))) return 2
+  return within(c, WIDE) ? 2 : 1
 }
 
-export const cells = (s: string): number => [...s].reduce((n, ch) => n + cellsOf(ch), 0)
+export const cells = (s: string): number => graphemes(s).reduce((n, g) => n + cellsOf(g), 0)
 
 function clip(s: string, n: number): string {
   if (cells(s) <= n) return s
   let out = ''
   let used = 0
-  for (const ch of s) {
+  for (const ch of graphemes(s)) {
     const w = cellsOf(ch)
     if (used + w > Math.max(n - 1, 0)) break
     out += ch
@@ -247,11 +261,22 @@ function more(line: string, inner: number): string {
   return kept.trim() !== '' && !/^\S+ \d+\.$/.test(kept.trim()) ? `${kept} …` : clip(`${line}…`, inner)
 }
 
+// A word wider than its room is cut only between two wide characters (CJK has no spaces to wrap
+// at); the longest such prefix that fits, or nothing.
+function splitWide(word: string, room: number): [string, string] | undefined {
+  const gs = graphemes(word)
+  let used = 0
+  let k = 0
+  while (k < gs.length && used + cellsOf(gs[k]!) <= room) used += cellsOf(gs[k++]!)
+  while (k > 0 && k < gs.length && !(cellsOf(gs[k - 1]!) === 2 && cellsOf(gs[k]!) === 2)) k--
+  return k > 0 && k < gs.length ? [gs.slice(0, k).join(''), gs.slice(k).join('')] : undefined
+}
+
 function wrapTitle(head: string, title: string, inner: number, flush = true): string[] {
   const words = title.replace(/\s+/g, ' ').trim().split(' ')
   const indent = '  '
   const out: string[] = []
-  const headAlone = cells(head) + cells(words[0] ?? '') > inner
+  const headAlone = head.trim() !== '' && cells(head) + cells(words[0] ?? '') > inner && splitWide(words[0] ?? '', inner - cells(head)) === undefined
   if (headAlone) out.push(head.trimEnd())
   const leads = headAlone ? [indent, indent] : [head, indent]
   let at = 0
@@ -269,6 +294,13 @@ function wrapTitle(head: string, title: string, inner: number, flush = true): st
         continue
       }
       if (!empty) break
+      const split = splitWide(word, inner - cells(lead === head || !flush ? lead : ''))
+      if (split !== undefined) {
+        line = `${lead === head || !flush ? lead : ''}${split[0]}`
+        words[at] = split[1]
+        empty = false
+        break
+      }
       line = lead === head || !flush ? clip(`${lead}${word}`, inner) : clip(word, inner)
       empty = false
       at++
@@ -414,7 +446,15 @@ function wrapAll(text: string, width: number, indent = '  '): string[] {
       continue
     }
     if (line !== '') out.push(line)
-    line = cells(word) <= inner ? word : clip(word, inner)
+    line = word
+    while (cells(line) > inner) {
+      const gs = graphemes(line)
+      let used = 0
+      let k = 0
+      while (k < gs.length && used + cellsOf(gs[k]!) <= inner) used += cellsOf(gs[k++]!)
+      out.push(gs.slice(0, Math.max(k, 1)).join(''))
+      line = gs.slice(Math.max(k, 1)).join('')
+    }
   }
   if (line !== '') out.push(line)
   return out.map(l => `${indent}${l}`)
@@ -431,7 +471,7 @@ export function detailLines(n: GraphNode, width: number): string[] {
     ...(n.waitsOn !== undefined ? [`waits on: ${n.waitsOn}`] : []),
     ...(n.waitedMs !== undefined ? [`waited: ${age(n.waitedMs)}`] : []),
     ...(n.progress !== undefined ? [`progress: ${n.progress}`] : []),
-    ...(noteText(n) !== undefined ? [`note: ${noteText(n)}`] : []),
+    ...(noteText(n) !== undefined ? [`note: ${shortStamps(noteText(n)!)}`] : []),
     ...(approveText(n) !== undefined ? [`to merge it: ${approveText(n)}`] : []),
     ...(spent !== '' ? [`took: ${spent}`] : []),
   ].flatMap(field => wrapAll(field, w))

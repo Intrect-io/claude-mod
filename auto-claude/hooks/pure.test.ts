@@ -1923,6 +1923,38 @@ describe('the graph text at any width (1.30.0)', () => {
     expect(detailLines(nodes[1]!, 72)).toContain('  waits on: PR #1')
   })
 
+  test('cells() measures a grapheme as the terminal draws it, as Bun.stringWidth does (1.43.0)', () => {
+    // Measured with Bun.stringWidth (bun 1.4.2); the plugin runtime has no Bun to ask.
+    const measured: [string, number][] = [["✅",2],["❌",2],["⭐",2],["⏳",2],["⚡",2],["☕",2],["⌚",2],["🀄",2],["𠀀",2],["가",2],["中",2],["a",1],["é",1],["é",1],["❤️",2],["👍🏽",2],["👨‍👩‍👧",2],["🇰🇷",2],["\t",0],["a​b",2],["☰",2],["䷀",2],["㉈",1],["ᅡ",0],["Ship ✅ the release ⏳",22],["그래프 보기",11],["在图形视图中",12]]
+    for (const [s, w] of measured) expect(`${JSON.stringify(s)} ${cells(s)}`).toBe(`${JSON.stringify(s)} ${w}`)
+    // A joined emoji is never cut from its parts: clipped, it goes whole or not at all.
+    const clipped = graphText(buildGraph(parseQueue('- [ ] 👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧 family :: check: t\n'), [], undefined), 16)
+    expect(clipped).not.toMatch(/‍…|‍$/m)
+  })
+
+  test('a spaceless CJK title wraps between two wide characters, and no title or note draws a blank head line (1.43.0)', () => {
+    const zh = '在图形视图中显示中文标题并检查宽度计算是否正确以及边框是否对齐不会溢出'
+    const nodes = buildGraph(parseQueue(`- [ ] ${zh} :: check: t\n`), [], zh)
+    const text = graphText(nodes, 40)
+    expect([...text].filter(c => zh.includes(c)).length).toBeGreaterThanOrEqual(30)
+    for (const l of text.split('\n')) expect(cells(l)).toBeLessThanOrEqual(40)
+    // A long first word of a note at 16 columns: clipped on its own line, never under a blank one.
+    const blocked = buildGraph(parseQueue('- [!] x :: check: t <!-- deferred (spec-ambiguous): what is a good dashboard -->\n'), [], undefined)
+    for (const w of [16, 20]) expect(graphText(blocked, w).split('\n').some(l => /^│\s+│$/.test(l))).toBe(false)
+    // A Latin word longer than its line is still clipped, not cut between letters.
+    expect(graphText(buildGraph(parseQueue('- [ ] supercalifragilisticexpialidocious :: check: t\n'), [], 'supercalifragilisticexpialidocious'), 24)).toContain('…')
+  })
+
+  test('a node\'s detail wraps a word longer than its line instead of clipping it, and its note has short stamps (1.43.0)', () => {
+    const node = { id: 3, title: 'Bump', state: 'awaiting-human' as const, pr: 118, protectedFiles: ['auto-claude/.claude-plugin/plugin.json'] }
+    const lines = detailLines(node, 30)
+    expect(lines.some(l => l.endsWith('…'))).toBe(false)
+    expect(lines.map(l => l.trim()).join('')).toContain('auto-claude/.claude-plugin/plugin.json')
+    for (const l of lines) expect(cells(l)).toBeLessThanOrEqual(30)
+    const note = detailLines({ id: 4, title: 'x', state: 'blocked', note: 'blocked 2026-12-10T01:02:03.000Z: the wait command exited 2' }, 60)
+    expect(note).toContain('  note: blocked 12-10 01:02: the wait command exited 2')
+  })
+
   test('where the Final check stands is read from the run: its phase, its round, how it ended', () => {
     const r = { phase: 'run', round: 1 }
     expect(finalStateOf(r)).toBe('pending')
