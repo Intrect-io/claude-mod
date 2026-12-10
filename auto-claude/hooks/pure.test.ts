@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, glanceLines, graphText } from './graph'
+import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -1860,6 +1860,67 @@ describe('the graph text at any width (1.30.0)', () => {
     // finalCi means nothing to a Final check that did not fail, or to a run that ended.
     expect(buildGraph(q, [], undefined, undefined, {}, { final: 'pending', finalCi: true }).at(-1)?.finalCi).toBeUndefined()
     expect(graphText(ci, 100, { phase: 'stopped' }).split('\n').at(-1)).toBe('✕ Final check · failed · run stopped')
+  })
+
+  test('an approved PR leaves the urgent count and the focus of the graph, and says who merges it (1.42.0)', () => {
+    const q = parseQueue('- [x] a works :: check: t\n- [ ] b works :: check: t\n')
+    const ships = [{ goal: 'a works', headRef: 'goal/a', branch: 'goal/a', state: 'awaiting-human' as const, pr: 86, red: 0, since: 0, protectedFiles: ['x/guard.ts'] }]
+    const waiting = buildGraph(q, ships, undefined, undefined, {}, { final: 'pending' })
+    expect(graphText(waiting, 72)).toContain(['/auto-claude', 'appr' + 'ove', '86'].join(' '))
+    const on = buildGraph(q, ships, undefined, undefined, {}, { final: 'pending', approved: [86], phase: 'run' })
+    expect(on[0]).toMatchObject({ state: 'approved', note: 'approved · merges on the next tick' })
+    const text = graphText(on, 72)
+    expect(text).not.toContain('ove 86')
+    expect(text.split('\n')[0]).toBe('0/2 merged · 1 approved')
+    expect(text).toContain('┌─ approved · PR #86 ')
+    expect(focusNode(on)).toBeUndefined()
+    const off = buildGraph(q, ships, undefined, undefined, {}, { final: 'pending', approved: [86], phase: 'stopped' })
+    expect(graphText(off, 72, { phase: 'stopped' })).toContain('approved · /auto-claude resume merges it')
+    // Another PR's approval changes nothing.
+    expect(buildGraph(q, ships, undefined, undefined, {}, { final: 'pending', approved: [87] })[0]!.state).toBe('awaiting-human')
+  })
+
+  test('after a stop, CI nobody watches is tagged unwatched in the graph and counted apart (1.42.0)', () => {
+    const q = parseQueue('- [x] a :: check: t\n- [x] b :: check: t\n- [x] c :: check: t\n')
+    const ship = (goal: string, state: 'push' | 'ci' | 'fixing', pr: number) => ({ goal, headRef: `goal/${goal}`, branch: `goal/${goal}`, state, pr, red: state === 'fixing' ? 1 : 0, since: 0 })
+    const ships = [ship('a', 'push', 1), ship('b', 'ci', 2), ship('c', 'fixing', 3)]
+    const live = graphText(buildGraph(q, ships, undefined, undefined, {}, { final: 'pending', phase: 'run' }), 72)
+    expect(live.split('\n')[0]).toBe('0/3 merged · 1 fixing CI · 1 in CI · 1 pushing')
+    expect(live).not.toContain('unwatched')
+    for (const phase of ['stopped', 'done'] as const) {
+      const text = graphText(buildGraph(q, ships, undefined, undefined, {}, { final: 'pending', phase }), 72, { phase }).split('\n')
+      expect(text[0]).toBe('0/3 merged · 3 unwatched')
+      for (const [label, pr] of [['pushing', 1], ['in CI', 2], ['fixing CI', 3]] as const) expect(text.some(l => l.startsWith(`┌─ ${label} · unwatched · PR #${pr} `))).toBe(true)
+    }
+  })
+
+  test('a --queue run draws its branches built, never merged, and has no Final check (1.42.0)', () => {
+    const q = parseQueue('- [x] a :: check: t\n- [x] b :: check: t\n- [ ] c :: check: t\n')
+    const nodes = buildGraph(q, [], undefined, undefined, {}, { final: 'pending', buildOnly: true })
+    expect(nodes.some(n => n.final !== undefined)).toBe(false)
+    const text = graphText(nodes, 72)
+    expect(text.split('\n')[0]).toBe('2/3 built')
+    expect(text).not.toContain('merged')
+    // Folded, the run of built lines says built too.
+    const many = parseQueue(Array.from({ length: 9 }, (_, i) => `- [x] line ${i + 1} :: check: t`).join('\n') + '\n- [ ] last :: check: t\n')
+    const folded = graphText(buildGraph(many, [], undefined, undefined, {}, { buildOnly: true }), 72)
+    expect(folded).toContain('6 built')
+    expect(folded).not.toContain('merged')
+  })
+
+  test('a stacked milestone waits on the PR ahead of it, not pushing, and is not the next to start (1.42.0)', () => {
+    const q = parseQueue('- [x] a :: check: t\n- [x] b :: check: t\n- [ ] c :: check: t\n')
+    const ships = [
+      { goal: 'a', headRef: 'goal/a', branch: 'goal/a', state: 'ci' as const, pr: 1, red: 0, since: 0 },
+      { goal: 'b', headRef: 'goal/b', branch: 'goal/b', state: 'stacked' as const, red: 0, since: 0 },
+    ]
+    const nodes = buildGraph(q, ships, undefined, undefined, {}, { final: 'pending' })
+    expect(nodes[1]).toMatchObject({ state: 'waiting', stacked: true, waitsOn: 'PR #1' })
+    const text = graphText(nodes, 72)
+    expect(text).not.toContain('pushing')
+    expect(text).toContain('◌ 2. b · waits: PR #1')
+    expect(text).toContain('┌─ pending · next ')
+    expect(detailLines(nodes[1]!, 72)).toContain('  waits on: PR #1')
   })
 
   test('where the Final check stands is read from the run: its phase, its round, how it ended', () => {

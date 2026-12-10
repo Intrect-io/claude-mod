@@ -278,3 +278,15 @@ test('a pane for a run planned with no milestones draws its header and alarm, no
     await ui.unmount()
   }
 })
+
+test('an approved PR in the pane is drawn in the warning colour and leaves the glance to what needs a person (1.42.0)', async ($, on) => {
+  const nodes: GraphNode[] = HELD.map(n => (n.id === 3 ? { ...n, state: 'approved', note: 'approved · merges on the next tick' } : n))
+  seeded(on, { shape: 'graph-2', value: { nodes } })
+  const dock = await mount($, 'terminal', 'dock', 60)
+  expect((await dock.find({ type: 'Text', text: /^┌─ approved · PR #97/ }))?.props).toMatchObject({ color: 'warning' })
+  expect((await dock.find({ type: 'Text', text: /approved · merges on the next tick/ }))?.props).toMatchObject({ color: 'warning' })
+  await dock.unmount()
+  const widget = await mount($, 'terminal', 'widget', 60)
+  expect((await widget.findAll({ type: 'Text' })).map(t => t.text)[1]).toMatch(/^◐ 2\. .*· building$/)
+  await widget.unmount()
+})

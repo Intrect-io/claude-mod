@@ -19,6 +19,7 @@ const STATE_COLOR: Record<NodeState, string | undefined> = {
   ci: 'warning',
   fixing: 'warning',
   merged: 'success',
+  approved: 'warning',
   held: 'error',
   blocked: 'error',
   'awaiting-human': 'permission',

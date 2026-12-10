@@ -37,7 +37,7 @@ function finalLabel(final: FinalState, phase: string | undefined, finalCi = fals
 const INTERRUPTED = '  stopped while building'
 
 const SHIP_STATES: Record<ShipItem['state'], NodeState> = {
-  stacked: 'push',
+  stacked: 'waiting',
   push: 'push',
   ci: 'ci',
   fixing: 'fixing',
@@ -54,6 +54,7 @@ const MARK: Record<NodeState, string> = {
   ci: '◑',
   fixing: '◑',
   merged: '●',
+  approved: '◑',
   held: '✕',
   'awaiting-human': '◈',
   blocked: '✕',
@@ -67,6 +68,7 @@ const LABEL: Record<NodeState, string> = {
   ci: 'in CI',
   fixing: 'fixing CI',
   merged: 'merged',
+  approved: 'approved',
   held: 'held',
   'awaiting-human': 'waits for a person',
   blocked: 'blocked',
@@ -81,19 +83,21 @@ export function buildGraph(
   building: string | undefined,
   isReady: (item: QueueItem) => boolean = i => i.after === undefined,
   costs: Readonly<Record<string, NodeCost>> = {},
-  run: { final?: FinalState; fixes?: Readonly<Record<string, string>>; now?: number; waits?: Readonly<Record<string, { since: number; progressOut?: string }>>; phase?: string; finalCi?: boolean } = {},
+  run: { final?: FinalState; fixes?: Readonly<Record<string, string>>; now?: number; waits?: Readonly<Record<string, { since: number; progressOut?: string }>>; phase?: string; finalCi?: boolean; approved?: readonly number[]; buildOnly?: boolean } = {},
 ): GraphNode[] {
   const nodes: GraphNode[] = []
   const left = ended(run.phase) ? building : undefined
   if (left !== undefined) building = undefined
   const cut = (item: QueueItem, state: NodeState): Partial<GraphNode> => (state === 'pending' && item.condition === left ? { interrupted: true } : {})
+  const shipState = (ship: ShipItem): NodeState => (ship.state === 'awaiting-human' && ship.pr !== undefined && run.approved?.includes(ship.pr) === true ? 'approved' : SHIP_STATES[ship.state])
+  const facts = (ship: ShipItem, state: NodeState) => shipFacts(ship, state, ships, run.phase)
   const fixCosts = new Map<ShipItem, NodeCost[]>()
   for (const [i, item] of items.entries()) {
     const fixRef = run.fixes?.[item.condition]
     const parent = fixRef === undefined ? undefined : ships.find(s => s.headRef === fixRef)
     if (parent !== undefined && item.mark !== '!') {
       const open = item.condition === building ? 'building' : !isReady(item) ? 'waiting' : 'pending'
-      const state: NodeState = item.mark === 'x' ? SHIP_STATES[parent.state] : open
+      const state: NodeState = item.mark === 'x' ? shipState(parent) : open
       nodes.push({ id: i + 1, title: item.condition, state, ...(parent.pr !== undefined ? { pr: parent.pr } : {}), ...(item.check !== undefined ? { check: item.check } : {}), ...cut(item, state) })
       const cost = costs[item.condition]
       const seen = fixCosts.get(parent) ?? []
@@ -102,14 +106,14 @@ export function buildGraph(
     }
     if (item.pr !== undefined && item.mark !== '!') {
       const ship = ships.find(s => s.pr === item.pr)
-      const state: NodeState = ship !== undefined ? SHIP_STATES[ship.state] : item.mark === 'x' ? 'merged' : 'pending'
-      nodes.push({ id: i + 1, title: item.condition, state, pr: item.pr, adopted: true, ...(ship !== undefined ? shipFacts(ship, state) : {}) })
+      const state: NodeState = ship !== undefined ? shipState(ship) : item.mark === 'x' ? 'merged' : 'pending'
+      nodes.push({ id: i + 1, title: item.condition, state, pr: item.pr, adopted: true, ...(ship !== undefined ? facts(ship, state) : {}) })
       continue
     }
     const ship = ships.find(s => s.goal === item.condition && s.adopted === undefined)
     let state: NodeState
     if (item.mark === '!') state = 'blocked'
-    else if (ship !== undefined) state = SHIP_STATES[ship.state]
+    else if (ship !== undefined) state = shipState(ship)
     else if (item.mark === 'x') state = 'merged'
     else if (item.condition === building) state = 'building'
     else if (!isReady(item)) state = 'waiting'
@@ -122,7 +126,8 @@ export function buildGraph(
       ...(item.check !== undefined ? { check: item.check } : {}),
       ...(state === 'waiting' && item.after !== undefined ? { waitsOn: item.after, ...waitFacts(run.waits?.[item.condition], run.now) } : {}),
       ...(item.note !== undefined && (state === 'blocked' || state === 'held') ? { note: item.note } : {}),
-      ...(ship !== undefined ? shipFacts(ship, state) : {}),
+      ...(ship !== undefined ? facts(ship, state) : {}),
+      ...(ship === undefined && state === 'merged' && run.buildOnly === true ? { built: true } : {}),
       ...cut(item, state),
       ...(costs[item.condition] !== undefined ? { cost: costs[item.condition] } : {}),
     })
@@ -135,18 +140,27 @@ export function buildGraph(
   for (const ship of ships) {
     if (ship.adopted !== 'person' || ship.pr === undefined || lined.has(ship.pr)) continue
     lined.add(ship.pr)
-    const state = SHIP_STATES[ship.state]
-    nodes.push({ id: nodes.length + 1, title: ship.goal, state, pr: ship.pr, adopted: true, person: true, ...shipFacts(ship, state) })
+    const state = shipState(ship)
+    nodes.push({ id: nodes.length + 1, title: ship.goal, state, pr: ship.pr, adopted: true, person: true, ...facts(ship, state) })
   }
-  if (run.final !== undefined && nodes.length > 0) nodes.push({ id: 0, title: 'Final check', state: FINAL_NODE[run.final], final: run.final, ...(run.final === 'failed' && run.finalCi === true ? { finalCi: true } : {}) })
+  if (run.final !== undefined && run.buildOnly !== true && nodes.length > 0) nodes.push({ id: 0, title: 'Final check', state: FINAL_NODE[run.final], final: run.final, ...(run.final === 'failed' && run.finalCi === true ? { finalCi: true } : {}) })
   return nodes
 }
 
-function shipFacts(ship: ShipItem, state: NodeState): Partial<GraphNode> {
+const UNWATCHED: readonly NodeState[] = ['push', 'ci', 'fixing']
+
+function shipFacts(ship: ShipItem, state: NodeState, ships: readonly ShipItem[], phase: string | undefined): Partial<GraphNode> {
+  const unwatched = ended(phase) && UNWATCHED.includes(state) ? { unwatched: true } : {}
   if (state === 'held' && ship.note !== undefined) return { note: ship.note }
-  if (state === 'fixing') return { red: ship.red, ...(ship.note !== undefined ? { note: ship.note } : {}) }
+  if (state === 'fixing') return { red: ship.red, ...(ship.note !== undefined ? { note: ship.note } : {}), ...unwatched }
   if (state === 'awaiting-human') return { protectedFiles: ship.protectedFiles ?? [] }
-  return {}
+  if (state === 'approved') return { note: `approved · ${ended(phase) ? `/${COMMAND} resume merges it` : 'merges on the next tick'}` }
+  if (ship.state === 'stacked') {
+    const at = ships.indexOf(ship)
+    const parent = ships.slice(0, at < 0 ? ships.length : at).reverse().find(p => p.adopted === undefined && p.state !== 'merged' && p.state !== 'held')
+    return { stacked: true, waitsOn: parent?.pr !== undefined ? `PR #${parent.pr}` : 'the milestone ahead of it' }
+  }
+  return unwatched
 }
 
 const COMMAND = 'auto-claude'
@@ -313,6 +327,10 @@ const ROW_MIN = 32
 function rowOf(n: GraphNode, title: string, width: number): string[] {
   const head = `${MARK[n.state]} ${n.id}. `
   const flat = `${head}${title.replace(/\s+/g, ' ').trim()}`
+  if (n.stacked === true && n.waitsOn !== undefined) {
+    const tail = ` · waits: ${n.waitsOn}`
+    if (width - cells(tail) >= cells(head) + 8) return [`${clip(flat, width - cells(tail))}${tail}`]
+  }
   const lines = cells(flat) <= width || width - 1 - cells(head) >= ROW_MIN ? [clip(flat, width)] : wrapTitle(head, title, width, false)
   if (n.waitsOn === undefined) return lines
   const waited = waitedText(n)
@@ -331,21 +349,23 @@ function waitTail(waitsOn: string, width: number): string[] {
 const FOLD_OVER = 6
 const FOLD_KEEP = 3
 
-const TALLY: readonly NodeState[] = ['awaiting-human', 'held', 'blocked', 'fixing', 'ci', 'push', 'building', 'waiting']
+const TALLY: readonly (NodeState | 'unwatched')[] = ['awaiting-human', 'held', 'blocked', 'fixing', 'ci', 'push', 'unwatched', 'approved', 'building', 'waiting']
+
+const doneWord = (steps: readonly GraphNode[]) => (steps.some(n => n.built === true) ? 'built' : 'merged')
 
 function headerText(steps: readonly GraphNode[], width: number): string {
   const lines = steps.filter(n => n.person !== true && !isFixTitle(n.title))
   const done = lines.filter(n => n.state === 'merged').length
   const counted = steps.filter(n => !isFixTitle(n.title) || OPEN.includes(n.state))
-  const tally = TALLY.flatMap(state => {
-    const count = counted.filter(n => n.state === state).length
-    return count > 0 ? [{ text: `${count} ${LABEL[state]}`, count }] : []
+  const tally = TALLY.flatMap(key => {
+    const count = counted.filter(n => (key === 'unwatched' ? n.unwatched === true : n.state === key && n.unwatched !== true)).length
+    return count > 0 ? [{ text: `${count} ${key === 'unwatched' ? 'unwatched' : LABEL[key]}`, count }] : []
   })
   const ms = steps.reduce((sum, n) => sum + (n.cost?.ms ?? 0), 0)
   const tokens = steps.reduce((sum, n) => sum + (n.cost?.tokens ?? 0), 0)
   const totals = [...(ms > 0 ? [shortDuration(ms)] : []), ...(tokens > 0 ? [`${shortCount(tokens)} tok`] : [])]
   const count = `${done}/${lines.length}`
-  const firsts = [`${count} merged`, count]
+  const firsts = [`${count} ${doneWord(steps)}`, count]
   const line = (parts: string[]) => parts.join(' · ')
   const all = line([firsts[0]!, ...totals, ...tally.map(t => t.text)])
   if (cells(all) <= width) return all
@@ -367,7 +387,7 @@ function headerText(steps: readonly GraphNode[], width: number): string {
 function boxOf(n: GraphNode, title: string, width: number, isNext: boolean, extra: readonly string[] = []): string[] {
   const inner = width - 4
   const row = (text: string) => `│ ${pad(clip(text, inner), inner)} │`
-  const tag = clip([LABEL[n.state], ...(n.pr !== undefined ? [`PR #${n.pr}`] : []), ...(n.adopted === true ? ['adopted'] : []), ...(isNext ? ['next'] : [])].join(' · '), width - 6)
+  const tag = clip([LABEL[n.state], ...(n.unwatched === true ? ['unwatched'] : []), ...(n.pr !== undefined ? [`PR #${n.pr}`] : []), ...(n.adopted === true ? ['adopted'] : []), ...(isNext ? ['next'] : [])].join(' · '), width - 6)
   const spent = costParts(n.cost).join(' · ')
   return [
     `┌─ ${tag} ${'─'.repeat(width - 5 - cells(tag))}┐`,
@@ -459,7 +479,7 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72, opts: Graph
     const live = alarm(opts.live)
     return head.length === 0 ? [] : [{ key: 'header', lines: [...head, ...(live !== undefined ? [clip(live, w)] : [])] }]
   }
-  const next = (steps.find(n => n.state === 'pending') ?? steps.find(n => n.state === 'waiting'))?.id
+  const next = (steps.find(n => n.state === 'pending') ?? steps.find(n => n.state === 'waiting' && n.stacked !== true))?.id
   const live = alarm(opts.live)
   const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ...endLines(opts, w), ...(live !== undefined ? [clip(live, w)] : []), ''] }]
   const parentOf = (n: GraphNode) => (isFixTitle(n.title) && n.pr !== undefined ? steps.find(p => p.pr === n.pr && !isFixTitle(p.title)) : undefined)
@@ -467,7 +487,7 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72, opts: Graph
   const lead = main.findIndex(n => n.state !== 'merged')
   const leading = lead < 0 ? main.length : lead
   const folded = leading > FOLD_OVER ? leading - FOLD_KEEP : 0
-  if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${main[0]!.id}-${main[folded - 1]!.id} · ${folded} merged`, w)] })
+  if (folded > 0) out.push({ key: 'fold', state: 'merged', lines: [clip(`${MARK.merged} ${main[0]!.id}-${main[folded - 1]!.id} · ${folded} ${doneWord(steps)}`, w)] })
   let above: GraphNode | undefined
   const drawNode = (n: GraphNode, extra: string[] = []) => {
     const isRow = ROWS.includes(n.state) && n.id !== next

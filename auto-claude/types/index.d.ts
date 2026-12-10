@@ -306,7 +306,7 @@ export type LoopRecord = {
   wakes?: number
 }
 
-export type NodeState = 'pending' | 'waiting' | 'building' | 'push' | 'ci' | 'fixing' | 'merged' | 'held' | 'awaiting-human' | 'blocked'
+export type NodeState = 'pending' | 'waiting' | 'building' | 'push' | 'ci' | 'fixing' | 'merged' | 'approved' | 'held' | 'awaiting-human' | 'blocked'
 
 export type FinalState = 'pending' | 'running' | 'passed' | 'failed'
 
@@ -339,6 +339,12 @@ export type GraphNode = {
   // Set on a Final check that failed while CI runs on the default branch (1.41.0): it waits for that
   // CI, not for a round.
   finalCi?: boolean
+  // After a stop (1.42.0): a PR in push, CI or fixing that nobody watches any more.
+  unwatched?: boolean
+  // A [x] line of a --queue run: its branch is built, never merged by the run.
+  built?: boolean
+  // A milestone stacked on the one ahead of it: it waits on that PR (waitsOn), started by nobody.
+  stacked?: boolean
   // What it took (1.29.0): wall time, every token kind summed, and the models by label.
   cost?: NodeCost
   // Set on the run's Final check, drawn after the milestones; its id is 0.

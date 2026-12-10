@@ -2680,7 +2680,7 @@ async function graphNodes($: EngineInterface, root: string): Promise<{ nodes: Gr
   if (r === undefined) return undefined
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  const nodes = buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), finalCi: r.finalCiSince !== undefined, fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
+  const nodes = buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), finalCi: r.finalCiSince !== undefined, approved: Object.keys(await readApprovals($, root)).map(Number), ...(r.buildOnly === true ? { buildOnly: true } : {}), fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
   return { nodes, phase: r.phase, runNo: r.runNo ?? 1, ...(!r.on && r.note !== undefined ? { why: r.note } : {}) }
 }
 
