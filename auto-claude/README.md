@@ -172,7 +172,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0 to 1.43.0)
+## The graph view (1.28.0 to 1.44.0)
 
 `/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The milestone that starts next (the first pending one, or the first waiting one when none is pending) is marked `next`.
 
@@ -220,6 +220,7 @@ The same command opens a pane beside the chat (placed at any width, since you as
   - A PR that waits for a person names up to five protected files it changes and the command that merges it (`/auto-claude approve <pr>`). Its detail repeats them in full.
   - A PR the person handed to the run with no queue line (merge_pr) is drawn after the milestones and before the Final check. It is not counted in the first line's N/M, which counts the lines of `goals.md`.
 - **Wide characters are measured as the terminal draws them** (1.43.0). Widths are counted per grapheme, as `Bun.stringWidth` counts them: emoji such as ✅ ⏳ ⭐ and CJK take two cells, marks and joiners none, so boxes keep one width with Hangul, Chinese or emoji in a title. A spaceless CJK title wraps between two wide characters and fills its two lines. A note whose first word is longer than the line no longer leaves a blank line above it. A node's detail wraps a long path instead of clipping it, so the protected file it names is whole, and its note has short stamps.
+- **The pane points at what moves** (1.44.0). With nothing waiting on the person and nothing being built, the glance names the PR that moves: one fixing CI, else one in CI, else one being pushed, as `◑ 2. <title> · fixing CI · #97`. The pane scrolls to the whole box of that node (`block:node:N`, the Final check included). A PR in CI or being pushed moves the scroll only in a pane not scrolled yet, so a milestone that left building for CI keeps the pane where it was. In the widget a `!` alarm line is drawn in the error colour and a `■` end line inactive. Each node button has a label naming its id, title, state, PR and whether its details are open, for screen readers and the desktop app.
 - **The graph follows the record past the queue** (1.42.0).
   - A PR the person approved with `/auto-claude approve` is drawn `approved` with `approved · merges on the next tick` (or `approved · /auto-claude resume merges it` when the run is off). It no longer shows the command to type, and it leaves the `waits for a person` count and the focus.
   - When a run stops or ends, a PR left pushing, in CI or fixing CI is tagged `unwatched` on its box and counted `N unwatched` in the first line, since nothing watches that CI any more.
@@ -745,6 +746,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.41.0**: a run planning with no milestones, or ended with nothing to build, is drawn as a run (`planning run N · no milestones yet`, `■ done: <why>`); the glance names the Final check; a Final check failed while CI runs waits for CI, not a round
 - **1.42.0**: an approved PR reads `approved` and leaves the urgent count; after a stop, CI nobody watches is `unwatched`; a --queue run's lines are `built`; a stacked milestone waits on the PR ahead of it instead of reading `pushing`
 - **1.43.0**: widths per grapheme as the terminal draws them (emoji and CJK two cells); spaceless CJK wraps between wide characters; no blank framed line at 16 or 20 columns; details wrap long words instead of clipping them
+- **1.44.0**: the glance and the scroll fall back to the PR fixing CI, in CI or being pushed; the scroll names the whole box; `!` alarms in the error colour and `■` end lines inactive in the widget; node buttons have labels
 
 ## The loop
 

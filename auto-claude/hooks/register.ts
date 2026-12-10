@@ -3,9 +3,9 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 import type { AutoPhase, AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
-import { buildGraph, commandWidth, finalStateOf, graphText, nodeKey } from './graph'
+import { buildGraph, commandWidth, finalStateOf, graphText } from './graph'
 import type { GraphNode, NodeCost } from './graph'
-import { GRAPH_PANE, NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollTarget, setGraphNodes } from './pane'
+import { NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollArgs, scrollTarget, setGraphNodes } from './pane'
 import { segment } from './segment'
 import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
 import type { LiveFacts } from './live'
@@ -337,7 +337,7 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
   const to = nodes === undefined ? undefined : scrollTarget(nodes, paneScrolledToNode)
   if (to !== undefined) {
     paneScrolledToNode = to
-    await $.ui.scroll({ in: GRAPH_PANE, to: { key: nodeKey(to) } }).catch(() => undefined)
+    await $.ui.scroll(scrollArgs(to)).catch(() => undefined)
   }
   const pr = inFlight(r.ships)?.pr
   await segment($, `${bang}auto·${what}·R${r.round}·${detail}${pr !== undefined ? `·PR#${pr}` : ''}`, undefined, REWRITE_MS)

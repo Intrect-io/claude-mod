@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import type { GraphNode } from '../types'
 import { cells, graphText } from './graph'
 import { scrollTarget } from './pane'
+import { buttonLabel, scrollArgs } from './pane'
 
 type Placement = 'dock' | 'inline' | 'widget' | 'full'
 
@@ -289,4 +290,53 @@ test('an approved PR in the pane is drawn in the warning colour and leaves the g
   const widget = await mount($, 'terminal', 'widget', 60)
   expect((await widget.findAll({ type: 'Text' })).map(t => t.text)[1]).toMatch(/^◐ 2\. .*· building$/)
   await widget.unmount()
+})
+
+// NODES with nothing building or held: PR 97 fixes CI and PR 98 is in CI (1.44.0).
+const SHIPPING: GraphNode[] = NODES.map(n => (n.id === 2 ? { ...n, state: 'merged' } : n.id === 3 ? { ...n, state: 'fixing', red: 1, note: 'typecheck failed' } : n.id === 4 ? { ...n, state: 'ci', pr: 98, note: undefined } : n))
+
+test('the scroll names the whole box block:node:N, the Final check included, and falls back to the PR fixing CI (1.44.0)', async ($, on) => {
+  expect(scrollArgs(2)).toEqual({ in: 'auto-claude-graph', to: { key: 'block:node:2' } })
+  expect(scrollArgs(0)).toEqual({ in: 'auto-claude-graph', to: { key: 'block:node:0' } })
+  seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
+  const ui = await mount($, 'terminal', 'dock', 60)
+  const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.key)
+  for (const id of [1, 2, 3, 4, 5, 0]) expect(boxes).toContain(scrollArgs(id).to.key)
+  await ui.unmount()
+  expect(scrollTarget(SHIPPING, undefined)).toBe(3)
+  expect(scrollTarget(SHIPPING, 2)).toBe(3)
+  const inCi = SHIPPING.map(n => (n.id === 3 ? { ...n, state: 'merged' as const, note: undefined } : n))
+  expect(scrollTarget(inCi, undefined)).toBe(4)
+  expect(scrollTarget(inCi, 3)).toBeUndefined()
+})
+
+test('the widget draws a ! alarm in the error colour, a ■ end line inactive, and names the PR fixing CI when nothing is built (1.44.0)', async ($, on) => {
+  let view: Record<string, unknown> = { nodes: HELD, live: '!stalled: CI stuck #97 45m' }
+  on('state.get', () => ({ value: { value: { shape: 'graph-2', value: view }, version: 1 } }) as never)
+  let ui = await mount($, 'terminal', 'widget', 60)
+  expect((await ui.find({ type: 'Text', text: /^!stalled/ }))?.props).toMatchObject({ color: 'error' })
+  expect((await ui.find({ type: 'Text', text: /^✕ 3\./ }))?.props).toMatchObject({ color: 'error' })
+  await ui.unmount()
+  view = { nodes: STOPPED, phase: 'stopped', why: STOP_WHY }
+  ui = await mount($, 'terminal', 'widget', 60)
+  expect((await ui.find({ type: 'Text', text: /^■ stopped/ }))?.props).toMatchObject({ color: 'inactive' })
+  await ui.unmount()
+  view = { nodes: SHIPPING }
+  for (const surface of ['terminal', 'desktop'] as const) {
+    ui = await mount($, surface, 'widget', 60)
+    const glance = await ui.findAll({ type: 'Text' })
+    expect(glance[1]?.text).toBe('◑ 3. sub() returns a-b · fixing CI · #97')
+    expect(glance[1]?.props).toMatchObject({ color: 'warning' })
+    await ui.unmount()
+  }
+})
+
+test('each node button carries a label with its id, title, state word, PR and whether its details are open (1.44.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: SHIPPING } })
+  const ui = await mount($, 'desktop', 'dock', 60)
+  expect((await ui.find({ type: 'Button', key: 'node:3' }))?.props).toMatchObject({ label: '3. sub() returns a-b · fixing CI · PR #97 · details closed' })
+  expect((await ui.find({ type: 'Button', key: 'node:5' }))?.props).toMatchObject({ label: `5. ${NODES[4]!.title} · pending · details closed` })
+  for (const button of await ui.findAll({ type: 'Button' })) expect(button.props.label).toMatch(/^\d+\. .+ · details closed$/)
+  await ui.unmount()
+  expect(buttonLabel(SHIPPING[3]!, true)).toBe('4. mul() returns a*b · in CI · PR #98 · details open')
 })

@@ -60,7 +60,7 @@ const MARK: Record<NodeState, string> = {
   blocked: '✕',
 }
 
-const LABEL: Record<NodeState, string> = {
+export const LABEL: Record<NodeState, string> = {
   pending: 'pending',
   waiting: 'waiting',
   building: 'building',
@@ -558,6 +558,12 @@ export function focusNode(nodes: readonly GraphNode[]): GraphNode | undefined {
   return nodes.find(n => n.state === 'awaiting-human') ?? nodes.find(n => n.state === 'held' || n.state === 'blocked') ?? nodes.find(n => n.state === 'building')
 }
 
+const MOVING: readonly NodeState[] = ['fixing', 'ci', 'push']
+
+export function movingNode(nodes: readonly GraphNode[]): GraphNode | undefined {
+  return focusNode(nodes) ?? MOVING.map(s => nodes.find(n => n.state === s)).find(n => n !== undefined)
+}
+
 export function glanceLines(nodes: readonly GraphNode[], width = 72, opts: GraphOptions = {}): string[] {
   const steps = nodes.filter(n => n.final === undefined)
   const w = Math.max(Math.floor(width), MIN_WIDTH)
@@ -566,13 +572,16 @@ export function glanceLines(nodes: readonly GraphNode[], width = 72, opts: Graph
     const head = emptyHead(opts, w)
     return head.length === 0 ? [] : [head[0]!, ...(live !== undefined ? [clip(live, w)] : [])]
   }
-  const n = focusNode(nodes)
+  const n = movingNode(nodes)
   const end = endLines(opts, w)[0]
   if (n === undefined) return [headerText(steps, w), ...[end, live].filter((s): s is string => s !== undefined).slice(0, 2).map(s => clip(s, w))]
-  const tail = ` · ${n.final !== undefined ? finalLabel(n.final, opts.phase, n.finalCi) : LABEL[n.state]}`
+  const word = ` · ${n.final !== undefined ? finalLabel(n.final, opts.phase, n.finalCi) : LABEL[n.state]}`
   const head = n.final !== undefined ? `${MARK[n.state]} ${n.title}` : `${MARK[n.state]} ${n.id}. ${shortStamps(n.title).replace(/\s+/g, ' ').trim()}`
+  const least = cells(`${MARK[n.state]} ${n.id}. `) + 2
+  const withPr = MOVING.includes(n.state) && n.pr !== undefined ? `${word} · #${n.pr}` : word
+  const tail = w - cells(withPr) >= least ? withPr : word
   const room = w - cells(tail)
-  const focus = n.final !== undefined ? clip(`${head}${tail}`, w) : room >= cells(`${MARK[n.state]} ${n.id}. `) + 2 ? `${clip(head, room)}${tail}` : clip(`${MARK[n.state]} ${n.id}.${tail}`, w)
+  const focus = n.final !== undefined ? clip(`${head}${tail}`, w) : room >= least ? `${clip(head, room)}${tail}` : clip(`${MARK[n.state]} ${n.id}.${tail}`, w)
   const why = (n.state === 'held' || n.state === 'blocked') && n.note !== undefined && /\((credentials|payment|human-decision|access|spec-ambiguous)\)/.test(n.note) ? noteLine(n.note) : undefined
   const third = [live, end, why].filter((s): s is string => s !== undefined).join(' · ')
   return [headerText(steps, w), focus, ...(third !== '' ? [clip(third, w)] : [])]
