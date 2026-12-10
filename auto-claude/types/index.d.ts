@@ -357,8 +357,6 @@ export type GraphNode = {
 // live (1.39.0): the status line's live label as of the last write, drawn under the header when it
 // starts with '!'. phase and why (1.40.0): the run's phase and, for a stopped or done run, its note.
 // runNo (1.41.0): the run's number in its chain, named while it plans with no milestones yet.
-// drawn (1.46.0): when and by which session the view was drawn, which session drives the run, when
-// this session last looked at it and how often the driving session redraws it.
 export type GraphView = { nodes: GraphNode[]; live?: string; phase?: AutoPhase; why?: string; runNo?: number; drawn?: GraphDrawn }
 
 // at: when the nodes were read from the run; seen: when this session last looked (the driving
