@@ -340,3 +340,43 @@ test('each node button carries a label with its id, title, state word, PR and wh
   await ui.unmount()
   expect(buttonLabel(SHIPPING[3]!, true)).toBe('4. mul() returns a*b · in CI · PR #98 · details open')
 })
+
+const drawnAt = (seenMs: number) => ({ at: 0, seen: seenMs, by: 'here', owner: 'there', pulseMs: 30_000 })
+
+test('a snapshot pane draws drawn Nm ago under the header past two pulses, in the error colour past the stale limit (1.46.0)', async ($, on) => {
+  let view: Record<string, unknown> = { nodes: NODES, drawn: drawnAt(60_000) }
+  on('state.get', () => ({ value: { value: { shape: 'graph-2', value: view }, version: 1 } }) as never)
+  let ui = await mount($, 'terminal', 'dock', 60)
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')).toBe(graphText(NODES, 60))
+  await ui.unmount()
+  view = { nodes: NODES, drawn: drawnAt(5 * 60_000) }
+  ui = await mount($, 'terminal', 'dock', 60)
+  let texts = await ui.findAll({ type: 'Text' })
+  expect(texts[1]?.text).toBe('drawn 5m ago')
+  expect(texts[1]?.props).toMatchObject({ color: 'inactive' })
+  await ui.unmount()
+  view = { nodes: NODES, drawn: drawnAt(12 * 60_000), live: '!stalled: orphaned 12m' }
+  ui = await mount($, 'terminal', 'dock', 60)
+  texts = await ui.findAll({ type: 'Text' })
+  expect(texts.slice(1, 3).map(t => t.text)).toEqual(['drawn 12m ago', '!stalled: orphaned 12m'])
+  expect(texts[1]?.props).toMatchObject({ color: 'error' })
+  await ui.unmount()
+})
+
+test('the widget of a session that does not own the run names how old its snapshot is, in at most 3 lines (1.46.0)', async ($, on) => {
+  let view: Record<string, unknown> = { nodes: NODES, drawn: drawnAt(12 * 60_000) }
+  on('state.get', () => ({ value: { value: { shape: 'graph-2', value: view }, version: 1 } }) as never)
+  for (const bodyColumns of [30, 60]) {
+    const ui = await mount($, 'desktop', 'widget', bodyColumns)
+    const glance = await ui.findAll({ type: 'Text' })
+    expect(glance.length).toBeLessThanOrEqual(3)
+    const line = glance.find(t => t.text.startsWith('drawn 12m ago'))
+    expect(line?.props).toMatchObject({ color: 'error' })
+    for (const t of glance) expect(cells(t.text)).toBeLessThanOrEqual(bodyColumns)
+    await ui.unmount()
+  }
+  view = { nodes: NODES, drawn: drawnAt(0) }
+  const ui = await mount($, 'desktop', 'widget', 60)
+  expect((await ui.findAll({ type: 'Text' })).some(t => t.text.includes('drawn '))).toBe(false)
+  await ui.unmount()
+})

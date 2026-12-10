@@ -3,7 +3,7 @@
 // PRs the run adopted beside them. Pure: the queue, the ship items and the milestone being
 // built go in, nodes and their text come out. The idea of a drawn run is oh-my-hermes' dag-ulw (MIT); the
 // model is this repository's own.
-import type { AutoPhase, FinalState, GraphNode, NodeCost, NodeState, ShipItem } from '../types'
+import type { AutoPhase, FinalState, GraphDrawn, GraphNode, NodeCost, NodeState, ShipItem } from '../types'
 import type { QueueItem } from './queue'
 import { age } from './live'
 import { shortCount, shortDuration } from './tokens'
@@ -494,7 +494,15 @@ const ROWS: readonly NodeState[] = ['pending', 'waiting']
 
 export type GraphBlock = { key: string; state?: NodeState; lines: string[] }
 
-export type GraphOptions = { live?: string; phase?: AutoPhase; why?: string; runNo?: number }
+export type GraphOptions = { live?: string; phase?: AutoPhase; why?: string; runNo?: number; drawn?: GraphDrawn }
+
+export const DRAWN_STALE_MS = 10 * 60_000
+
+export function drawnLine(drawn: GraphDrawn | undefined): { text: string; stale: boolean } | undefined {
+  if (drawn === undefined) return undefined
+  const old = drawn.seen - drawn.at
+  return old > 2 * drawn.pulseMs ? { text: `drawn ${age(old)} ago`, stale: old > DRAWN_STALE_MS } : undefined
+}
 
 const alarm = (live: string | undefined) => (live !== undefined && live.startsWith('!') ? live : undefined)
 
@@ -527,12 +535,13 @@ export function graphBlocks(nodes: readonly GraphNode[], width = 72, opts: Graph
   const w = Math.max(Math.floor(width), MIN_WIDTH)
   if (steps.length === 0) {
     const head = emptyHead(opts, w)
-    const live = alarm(opts.live)
-    return head.length === 0 ? [] : [{ key: 'header', lines: [...head, ...(live !== undefined ? [clip(live, w)] : [])] }]
+    const under = [drawnLine(opts.drawn)?.text, alarm(opts.live)].filter((s): s is string => s !== undefined).map(s => clip(s, w))
+    return head.length === 0 ? [] : [{ key: 'header', lines: [...head, ...under] }]
   }
+  const drawn = drawnLine(opts.drawn)?.text
   const next = (steps.find(n => n.state === 'pending') ?? steps.find(n => n.state === 'waiting' && n.stacked !== true))?.id
   const live = alarm(opts.live)
-  const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ...endLines(opts, w), ...(live !== undefined ? [clip(live, w)] : []), ''] }]
+  const out: GraphBlock[] = [{ key: 'header', lines: [headerText(steps, w), ...(drawn !== undefined ? [clip(drawn, w)] : []), ...endLines(opts, w), ...(live !== undefined ? [clip(live, w)] : []), ''] }]
   const parentOf = (n: GraphNode) => (isFixTitle(n.title) && n.pr !== undefined ? steps.find(p => p.pr === n.pr && !isFixTitle(p.title)) : undefined)
   const main = steps.filter(n => parentOf(n) === undefined)
   const lead = main.findIndex(n => n.state !== 'merged')
@@ -582,13 +591,15 @@ export function glanceLines(nodes: readonly GraphNode[], width = 72, opts: Graph
   const steps = nodes.filter(n => n.final === undefined)
   const w = Math.max(Math.floor(width), MIN_WIDTH)
   const live = alarm(opts.live)
+  const drawn = drawnLine(opts.drawn)?.text
   if (steps.length === 0) {
     const head = emptyHead(opts, w)
-    return head.length === 0 ? [] : [head[0]!, ...(live !== undefined ? [clip(live, w)] : [])]
+    const under = [drawn, live].filter((s): s is string => s !== undefined).join(' · ')
+    return head.length === 0 ? [] : [head[0]!, ...(under !== '' ? [clip(under, w)] : [])]
   }
   const n = movingNode(nodes)
   const end = endLines(opts, w)[0]
-  if (n === undefined) return [headerText(steps, w), ...[end, live].filter((s): s is string => s !== undefined).slice(0, 2).map(s => clip(s, w))]
+  if (n === undefined) return [headerText(steps, w), ...[drawn, end, live].filter((s): s is string => s !== undefined).slice(0, 2).map(s => clip(s, w))]
   const word = ` · ${n.final !== undefined ? finalLabel(n.final, opts.phase, n.finalCi) : LABEL[n.state]}`
   const head = n.final !== undefined ? `${MARK[n.state]} ${n.title}` : `${MARK[n.state]} ${n.id}. ${shortStamps(n.title).replace(/\s+/g, ' ').trim()}`
   const least = cells(`${MARK[n.state]} ${n.id}. `) + 2
@@ -597,7 +608,7 @@ export function glanceLines(nodes: readonly GraphNode[], width = 72, opts: Graph
   const room = w - cells(tail)
   const focus = n.final !== undefined ? clip(`${head}${tail}`, w) : room >= least ? `${clip(head, room)}${tail}` : clip(`${MARK[n.state]} ${n.id}.${tail}`, w)
   const why = (n.state === 'held' || n.state === 'blocked') && n.note !== undefined && /\((credentials|payment|human-decision|access|spec-ambiguous)\)/.test(n.note) ? noteLine(n.note) : undefined
-  const third = [live, end, why].filter((s): s is string => s !== undefined).join(' · ')
+  const third = [drawn, live, end, why].filter((s): s is string => s !== undefined).join(' · ')
   return [headerText(steps, w), focus, ...(third !== '' ? [clip(third, w)] : [])]
 }
 
