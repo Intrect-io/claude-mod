@@ -212,8 +212,7 @@ function costParts(c: NodeCost | undefined): string[] {
 }
 
 // Terminal cells: Hangul, CJK and fullwidth forms take two, combining marks none.
-// Cell widths as a terminal draws them (Unicode 16 East Asian Width, as Bun.stringWidth measures),
-// one grapheme at a time, so a mark or a joined emoji is never cut from its base.
+// Unicode 16 East Asian Width ranges, as terminals and Bun.stringWidth measure them.
 const WIDE: readonly [number, number][] = [
   [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x2630, 0x2637], [0x268a, 0x268f], [0x2e80, 0x303e],
   [0x3041, 0x3247], [0x3250, 0x4dff], [0x4e00, 0xa4cf], [0xa960, 0xa97f], [0xac00, 0xd7a3], [0xf900, 0xfaff],
@@ -261,8 +260,6 @@ function more(line: string, inner: number): string {
   return kept.trim() !== '' && !/^\S+ \d+\.$/.test(kept.trim()) ? `${kept} …` : clip(`${line}…`, inner)
 }
 
-// A word wider than its room is cut only between two wide characters (CJK has no spaces to wrap
-// at); the longest such prefix that fits, or nothing.
 function splitWide(word: string, room: number): [string, string] | undefined {
   const gs = graphemes(word)
   let used = 0
