@@ -61,6 +61,7 @@ export const viewOptions = (view: Partial<GraphView> | null | undefined): GraphO
   ...(view?.live !== undefined ? { live: view.live } : {}),
   ...(view?.phase !== undefined ? { phase: view.phase } : {}),
   ...(view?.why !== undefined ? { why: view.why } : {}),
+  ...(view?.runNo !== undefined ? { runNo: view.runNo } : {}),
 })
 
 export async function setGraphNodes($: EngineInterface, nodes: GraphNode[], opts: Omit<GraphView, 'nodes'> = {}): Promise<void> {
@@ -103,7 +104,7 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
         </Box>
       )
     }
-    const blocks = nodes.length === 0 ? [] : paneBlocks(nodes, e.props.bodyColumns, viewOptions(view))
+    const blocks = paneBlocks(nodes, e.props.bodyColumns, viewOptions(view))
     if (blocks.length === 0) return (
         <Text key="no-run" color="inactive">
           {NO_RUN}

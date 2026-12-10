@@ -268,3 +268,13 @@ test('a standby run keeps the header an active run draws: no end line, the Final
     await ui.unmount()
   }
 })
+
+test('a pane for a run planned with no milestones draws its header and alarm, not the text for no run (1.41.0)', async ($, on) => {
+  seeded(on, { shape: 'graph-2', value: { nodes: [], phase: 'plan', runNo: 3, live: '!stalled: idle 12m' } })
+  for (const placement of ['dock', 'widget']) {
+    const ui = await mount($, 'terminal', placement, 60)
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    expect(texts).toEqual(['planning run 3 · no milestones yet', '!stalled: idle 12m'])
+    await ui.unmount()
+  }
+})

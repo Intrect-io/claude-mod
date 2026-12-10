@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { buildGraph, cells, commandWidth, detailLines, finalStateOf, glanceLines, graphText } from './graph'
+import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -1821,6 +1821,45 @@ describe('the graph text at any width (1.30.0)', () => {
     expect(graphText(buildGraph(parseQueue('- [x] one :: check: t'), [], undefined, undefined, {}, { final: 'passed', phase: 'done' }), 60, { phase: 'done' }).split('\n').at(-1)).toBe('● Final check · passed')
     // An active run's header has no end line, whatever note it carries.
     expect(graphText(live, 60, { phase: 'run', why: 'x' })).toBe(graphText(live, 60))
+  })
+
+  test('a run planned with no milestones draws a header naming its run, and the live alarm under it (1.41.0)', () => {
+    expect(graphText([], 72, { phase: 'plan', runNo: 4 })).toBe('planning run 4 · no milestones yet')
+    expect(graphText([], 20, { phase: 'plan', runNo: 4 })).toBe('planning run 4')
+    expect(graphText([], 72, { phase: 'plan', runNo: 4, live: '!stalled: idle 12m' })).toBe('planning run 4 · no milestones yet\n!stalled: idle 12m')
+    // A live label that is no alarm is not drawn, as under a run with milestones.
+    expect(graphText([], 72, { phase: 'plan', live: 'planning 3m' })).toBe('planning · no milestones yet')
+    expect(glanceLines([], 30, { phase: 'plan', runNo: 2, live: '!stalled: idle 12m' })).toEqual(['planning run 2', '!stalled: idle 12m'])
+    // With no record there is no phase: the text for no run stays.
+    expect(graphText([], 72)).toBe(EMPTY_GRAPH)
+    expect(glanceLines([], 72)).toEqual([])
+  })
+
+  test('a run that ended with nothing to build draws how it ended, not an empty queue (1.41.0)', () => {
+    const why = 'nothing worth a run is left without the person: the CLAUDE.md candidate waits for a decision'
+    for (const phase of ['done', 'stopped'] as const) {
+      for (const w of [30, 40, 72]) {
+        const lines = graphText([], w, { phase, why }).split('\n')
+        expect(lines[0]!.startsWith(`■ ${phase}: nothing`)).toBe(true)
+        expect(lines.length).toBeLessThanOrEqual(2)
+        for (const l of lines) expect(cells(l)).toBeLessThanOrEqual(w)
+        expect(glanceLines([], w, { phase, why })[0]).toBe(lines[0])
+      }
+    }
+  })
+
+  test('the glance names a failed or running Final check, and one that failed while CI runs waits for CI, not a round (1.41.0)', () => {
+    const q = parseQueue('- [x] one :: check: t')
+    for (const w of [30, 40, 60]) {
+      expect(glanceLines(buildGraph(q, [], undefined, undefined, {}, { final: 'failed' }), w)[1]).toMatch(/^✕ Final check · /)
+      expect(glanceLines(buildGraph(q, [], undefined, undefined, {}, { final: 'running' }), w)[1]).toMatch(/^◐ Final check · /)
+    }
+    const ci = buildGraph(q, [], undefined, undefined, {}, { final: 'failed', finalCi: true })
+    expect(graphText(ci, 100).split('\n').at(-1)).toBe('✕ Final check · failed while CI runs · runs again when CI is done')
+    expect(graphText(ci, 100)).not.toContain('next round')
+    // finalCi means nothing to a Final check that did not fail, or to a run that ended.
+    expect(buildGraph(q, [], undefined, undefined, {}, { final: 'pending', finalCi: true }).at(-1)?.finalCi).toBeUndefined()
+    expect(graphText(ci, 100, { phase: 'stopped' }).split('\n').at(-1)).toBe('✕ Final check · failed · run stopped')
   })
 
   test('where the Final check stands is read from the run: its phase, its round, how it ended', () => {
