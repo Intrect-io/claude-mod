@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { GraphNode, GraphView, NodeState } from '../types'
-import { detailLines, focusNode, glanceLines, graphBlocks } from './graph'
+import { LABEL, detailLines, focusNode, glanceLines, graphBlocks, movingNode, nodeKey } from './graph'
 import type { GraphOptions } from './graph'
 
 export const GRAPH_PANE = 'auto-claude-graph'
@@ -25,10 +25,21 @@ const STATE_COLOR: Record<NodeState, string | undefined> = {
   'awaiting-human': 'permission',
 }
 
+// A PR in CI or being pushed draws the scroll only into a pane not scrolled yet: once the pane
+// follows the build, a milestone that left building for CI keeps it where it was.
 export function scrollTarget(nodes: readonly GraphNode[], last: number | undefined): number | undefined {
-  const target = focusNode(nodes)?.id
-  return target !== undefined && target !== last ? target : undefined
+  const target = movingNode(nodes)
+  if (target === undefined || target.id === last) return undefined
+  return focusNode(nodes) === target || target.state === 'fixing' || last === undefined ? target.id : undefined
 }
+
+export const scrollArgs = (id: number) => ({ in: GRAPH_PANE, to: { key: `block:${nodeKey(id)}` } })
+
+export const glanceColor = (line: string, i: number, focus: string | undefined): string | undefined =>
+  i === 0 ? undefined : line.startsWith('!') ? 'error' : line.startsWith('■') ? 'inactive' : focus
+
+export const buttonLabel = (node: GraphNode, open: boolean): string =>
+  [`${node.id}. ${node.title}`, LABEL[node.state], ...(node.pr !== undefined ? [`PR #${node.pr}`] : []), open ? 'details open' : 'details closed'].join(' · ')
 
 export type PaneLine = { text: string; color?: string; bold?: boolean }
 
@@ -93,12 +104,12 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
           {NO_RUN}
         </Text>
       )
-      const focus = focusNode(nodes)
+      const focus = movingNode(nodes)
       const color = focus === undefined ? undefined : STATE_COLOR[focus.state]
       return (
         <Box key="glance" flexDirection="column">
           {glance.map((line, i) => (
-            <Text key={`glance:${i}`} bold={i === 0 ? true : undefined} color={i === 0 ? undefined : color}>
+            <Text key={`glance:${i}`} bold={i === 0 ? true : undefined} color={glanceColor(line, i, color)}>
               {line}
             </Text>
           ))}
@@ -135,7 +146,7 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
             <Box key={`block:${b.key}`} flexDirection="column">
               {b.lines.map((line, i) =>
                 i === head ? (
-                  <Button key={b.key} plain onPress={() => update($, openNodes, o => toggled(o ?? [], node.id))}>
+                  <Button key={b.key} label={buttonLabel(node, open.includes(node.id))} plain onPress={() => update($, openNodes, o => toggled(o ?? [], node.id))}>
                     {text(line, `${b.key}:head`)}
                   </Button>
                 ) : (
