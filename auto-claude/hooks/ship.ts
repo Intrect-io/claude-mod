@@ -160,10 +160,10 @@ export function adoptedOpen(ships: readonly ShipItem[]): ShipItem[] {
 }
 
 // What a stop of the run (a cap, the kill switch) or its end reports.
-export function summary(merges: number, held: number, ships: readonly ShipItem[]): string {
-  const prs = ships.filter(s => s.pr !== undefined).map(s => `#${s.pr}`)
-
-  return `${merges} merged, ${held} held${prs.length > 0 ? ` (PRs ${prs.join(' ')})` : ''}`
+export function summary(r: Pick<AutoRecord, 'merges' | 'held' | 'blocked' | 'ships'>): string {
+  const prs = r.ships.filter(s => s.pr !== undefined).map(s => `#${s.pr}`)
+  const blocked = r.blocked ?? 0
+  return `${r.merges} merged, ${r.held} held${blocked > 0 ? `, ${blocked} blocked` : ''}${prs.length > 0 ? ` (PRs ${prs.join(' ')})` : ''}`
 }
 
 export type Caps = { maxRounds: number; maxMerges: number; maxHours: number; maxWaitHours?: number }
@@ -288,8 +288,8 @@ export const MAX_IDLE_NUDGES = 3
 
 // What the run has done, so far: it changes when a goal starts or ends, a PR
 // moves on or a milestone is merged or held. A repeating error note is not progress.
-export function progressSig(r: Pick<AutoRecord, 'started' | 'finished' | 'merges' | 'held' | 'ships'>): string {
-  return [r.started, r.finished, r.merges, r.held, ...r.ships.map(s => `${s.headRef}:${s.state}:${s.pr ?? ''}`)].join('|')
+export function progressSig(r: Pick<AutoRecord, 'started' | 'finished' | 'merges' | 'held' | 'blocked' | 'ships'>): string {
+  return [r.started, r.finished, r.merges, r.held, r.blocked ?? 0, ...r.ships.map(s => `${s.headRef}:${s.state}:${s.pr ?? ''}`)].join('|')
 }
 
 // A PR waits this long for its CI to finish (or for GitHub to decide whether it

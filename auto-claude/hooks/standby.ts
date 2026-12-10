@@ -171,10 +171,11 @@ export function nextRunBlock(r: { merges: number; startedAt: number; runTimes?: 
 }
 
 // The line each cycle adds under ## Cycles in auto-plan.md: what woke it and what it did.
-export function cycleLine(r: Pick<AutoRecord, 'cycle' | 'wokeFor' | 'merges' | 'held' | 'deploys' | 'cycleBase'>, at: string): string {
+export function cycleLine(r: Pick<AutoRecord, 'cycle' | 'wokeFor' | 'merges' | 'held' | 'blocked' | 'deploys' | 'cycleBase'>, at: string): string {
   const base = r.cycleBase ?? { merges: 0, held: 0, deploys: 0 }
   const why = (r.wokeFor ?? []).length > 0 ? `woke for ${r.wokeFor!.join(', ')}` : 'woke'
-  return `- cycle ${r.cycle ?? 0}, ${at}: ${why}; merged ${r.merges - base.merges}, held ${r.held - base.held}, deployed ${(r.deploys ?? 0) - base.deploys}`
+  const blocked = (r.blocked ?? 0) - (base.blocked ?? 0)
+  return `- cycle ${r.cycle ?? 0}, ${at}: ${why}; merged ${r.merges - base.merges}, held ${r.held - base.held}${blocked > 0 ? `, blocked ${blocked}` : ''}, deployed ${(r.deploys ?? 0) - base.deploys}`
 }
 
 // Appends a line under the plan's ## Cycles section (made at the end when missing).
