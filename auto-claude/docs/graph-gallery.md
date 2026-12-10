@@ -483,6 +483,63 @@ not what the current renderer draws. Each queue is drawn at 40, 72 and 110 colum
 ○ Final check · pending
 ```
 
+## synthetic-wide
+
+### 40 columns
+
+```text
+1/5 merged · 1 in CI · 1 building
+
+● 1. 상태 표시줄이 진행 중인 마일스톤과…
+┌─ in CI · PR #61 ─────────────────────┐
+│ ◑ 2. Ship ✅ the release notes ⏳    │
+│   after CI ⭐ and the changelog      │
+┌─ building ───────────────────────────┐
+│ ◐ 3. UI 그래프 패널은 좁아도 한글    │
+│   제목을 두 줄로 감싸고 테두리를 …   │
+│   25m · 310.0k tok                   │
+┌─ pending · next ─────────────────────┐
+│ ○ 4. Fix ❌ the red CI ☕ before ⌚  │
+│   the nightly job ⚡ starts          │
+○ 5. 위젯 요약은 세 줄 안에서 사람이 해…
+○ Final check · pending
+```
+
+### 72 columns
+
+```text
+1/5 merged · 25m · 310.0k tok · 1 in CI · 1 building
+
+● 1. 상태 표시줄이 진행 중인 마일스톤과 경과 시간을 보여준다
+┌─ in CI · PR #61 ─────────────────────────────────────────────────────┐
+│ ◑ 2. Ship ✅ the release notes ⏳ after CI ⭐ and the changelog      │
+┌─ building ───────────────────────────────────────────────────────────┐
+│ ◐ 3. UI 그래프 패널은 좁아도 한글 제목을 두 줄로 감싸고 테두리를     │
+│   맞춘다                                                             │
+│   25m · 310.0k tok                                                   │
+┌─ pending · next ─────────────────────────────────────────────────────┐
+│ ○ 4. Fix ❌ the red CI ☕ before ⌚ the nightly job ⚡ starts        │
+○ 5. 위젯 요약은 세 줄 안에서 사람이 해야 할 일을 먼저 보여준다 🀄
+○ Final check · pending
+```
+
+### 110 columns
+
+```text
+1/5 merged · 25m · 310.0k tok · 1 in CI · 1 building
+
+● 1. 상태 표시줄이 진행 중인 마일스톤과 경과 시간을 보여준다
+┌─ in CI · PR #61 ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ ◑ 2. Ship ✅ the release notes ⏳ after CI ⭐ and the changelog                                            │
+┌─ building ─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ◐ 3. UI 그래프 패널은 좁아도 한글 제목을 두 줄로 감싸고 테두리를 맞춘다                                    │
+│   25m · 310.0k tok                                                                                         │
+┌─ pending · next ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ ○ 4. Fix ❌ the red CI ☕ before ⌚ the nightly job ⚡ starts                                              │
+○ 5. 위젯 요약은 세 줄 안에서 사람이 해야 할 일을 먼저 보여준다 🀄
+○ Final check · pending
+```
+
 ## synthetic
 
 ### 40 columns
