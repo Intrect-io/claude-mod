@@ -572,6 +572,10 @@ A run never asks the person to look at `status` or to run a command. When someth
 
 `/auto-claude status` ends with a `stalled:` line naming the cause whenever the run is not moving. Only the owning session receives the unattended rules. Progress shows in the status line piece and in notifications.
 
+### Folded prompts (1.47.0)
+
+The prompts auto-claude submits (a milestone's kickoff, a retry, a plan nudge) run to a dozen lines or more and pushed the conversation off the screen. Their transcript row now shows the first line alone, cut at 120 characters, with how many lines it hides: `[auto-claude loop] Milestone #83: ... (+7 more lines, ctrl+o for all)`. ctrl+o (or `--verbose`) draws the row in full. Only the row changes: the model reads every word as before. A re-prompt whose first line carries auto-claude's `[auto-claude` marker is folded the same way when it is not the person's own typing; the person's prompts and other plugins' are drawn as sent.
+
 ### The status line piece (1.19.0)
 
 The piece says what the run is doing now and since when, ahead of its round, milestones and PR: `auto·working 42m·R1·M3/7·PR#12`. `M3/7` counts merged milestones as the graph's first line does (since 1.45.0). A milestone can take hours (an ArtifactNet training wait ran 6 h), and `auto·R1·M3/7` alone did not say whether those hours were work or a stall. A leading `!` draws the piece in red: something needs a look. The most urgent state wins:
@@ -751,6 +755,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.44.0**: the glance and the scroll fall back to the PR fixing CI, in CI or being pushed; the scroll names the whole box; `!` alarms in the error colour and `■` end lines inactive in the widget; node buttons have labels
 - **1.45.0**: the status piece and `/auto-claude status` count milestones as the graph header; a `[!]` wait reads `blocked`, and the summary counts blocked apart from held; status names PR states with the graph's words
 - **1.46.0**: a pane outside the session that drives the run says `drawn Nm ago` and `/auto-claude graph` names it a snapshot; the driving session renews the stamp each pulse; an orphaned run's pane carries `!stalled: orphaned <age>` and the piece `!auto·orphaned <age>`
+- **1.47.0**: auto-claude's own prompts are drawn folded to their first line in the transcript, with ctrl+o for the full text
 
 ## The loop
 

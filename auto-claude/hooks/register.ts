@@ -5,6 +5,7 @@ import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudg
 import type { ReviewCfg } from './plan'
 import { buildGraph, commandWidth, doneWord, finalStateOf, graphText, progressOf, shipWord } from './graph'
 import type { GraphNode, NodeCost } from './graph'
+import { registerPromptFold } from './fold'
 import { NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollArgs, scrollTarget, seeGraphView, setGraphNodes } from './pane'
 import { segment } from './segment'
 import { age, liveLabel, PROGRESS_STALL_REPORTS } from './live'
@@ -2876,6 +2877,7 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
 
 export const register: Register = (on, options) => {
   registerGraphPane(on)
+  registerPromptFold(on)
   const caps: Caps = {
     maxRounds: Number(options.maxRounds ?? 3),
     maxMerges: Number(options.maxMerges ?? 20),
