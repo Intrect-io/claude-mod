@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { GraphNode, GraphView, NodeState } from '../types'
-import { LABEL, detailLines, focusNode, glanceLines, graphBlocks, movingNode, nodeKey } from './graph'
+import { LABEL, detailLines, drawnLine, focusNode, glanceLines, graphBlocks, movingNode, nodeKey } from './graph'
 import type { GraphOptions } from './graph'
 
 export const GRAPH_PANE = 'auto-claude-graph'
@@ -33,8 +33,10 @@ export function scrollTarget(nodes: readonly GraphNode[], last: number | undefin
 
 export const scrollArgs = (id: number) => ({ in: GRAPH_PANE, to: { key: `block:${nodeKey(id)}` } })
 
-export const glanceColor = (line: string, i: number, focus: string | undefined): string | undefined =>
-  i === 0 ? undefined : line.startsWith('!') ? 'error' : line.startsWith('■') ? 'inactive' : focus
+const drawnColor = (opts: GraphOptions): string => (drawnLine(opts.drawn)?.stale === true ? 'error' : 'inactive')
+
+export const glanceColor = (line: string, i: number, focus: string | undefined, opts: GraphOptions = {}): string | undefined =>
+  i === 0 ? undefined : line.startsWith('!') ? 'error' : line.startsWith('■') ? 'inactive' : line.startsWith('drawn ') ? drawnColor(opts) : focus
 
 export const buttonLabel = (node: GraphNode, open: boolean): string =>
   [`${node.id}. ${node.title}`, LABEL[node.state], ...(node.pr !== undefined ? [`PR #${node.pr}`] : []), open ? 'details open' : 'details closed'].join(' · ')
@@ -47,7 +49,7 @@ export function paneBlocks(nodes: readonly GraphNode[], columns: number, opts: G
   return graphBlocks(nodes, columns, opts).map(b => {
     if (b.key === 'header') {
       const end = b.lines.findIndex(t => t.startsWith('■'))
-      const lines = b.lines.map((text, i): PaneLine => (i === 0 ? { text, bold: true } : text.startsWith('!') ? { text, color: 'error' } : end > 0 && i >= end && text !== '' ? { text, color: 'inactive' } : { text }))
+      const lines = b.lines.map((text, i): PaneLine => (i === 0 ? { text, bold: true } : text.startsWith('!') ? { text, color: 'error' } : text.startsWith('drawn ') ? { text, color: drawnColor(opts) } : end > 0 && i >= end && text !== '' ? { text, color: 'inactive' } : { text }))
       return { key: b.key, lines }
     }
     const color = b.state === undefined ? undefined : STATE_COLOR[b.state]
@@ -72,11 +74,18 @@ export const viewOptions = (view: Partial<GraphView> | null | undefined): GraphO
   ...(view?.phase !== undefined ? { phase: view.phase } : {}),
   ...(view?.why !== undefined ? { why: view.why } : {}),
   ...(view?.runNo !== undefined ? { runNo: view.runNo } : {}),
+  ...(view?.drawn !== undefined ? { drawn: view.drawn } : {}),
 })
 
 export async function setGraphNodes($: EngineInterface, nodes: GraphNode[], opts: Omit<GraphView, 'nodes'> = {}): Promise<void> {
   const view: GraphView = { nodes, ...viewOptions(opts) }
   if (JSON.stringify(await read($, graphView)) !== JSON.stringify(view)) await update($, graphView, () => view)
+}
+
+export async function seeGraphView($: EngineInterface, now: number): Promise<void> {
+  const view = await read($, graphView)
+  if (view?.drawn === undefined || view.drawn.seen === now) return
+  await update($, graphView, v => (v?.drawn === undefined ? v : { ...v, drawn: { ...v.drawn, seen: now } }))
 }
 
 export async function openGraphPane($: EngineInterface): Promise<boolean> {
@@ -107,7 +116,7 @@ export const registerGraphPane = (on: Parameters<Register>[0]): void => {
       return (
         <Box key="glance" flexDirection="column">
           {glance.map((line, i) => (
-            <Text key={`glance:${i}`} bold={i === 0 ? true : undefined} color={glanceColor(line, i, color)}>
+            <Text key={`glance:${i}`} bold={i === 0 ? true : undefined} color={glanceColor(line, i, color, viewOptions(view))}>
               {line}
             </Text>
           ))}

@@ -172,7 +172,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0 to 1.45.0)
+## The graph view (1.28.0 to 1.46.0)
 
 `/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The milestone that starts next (the first pending one, or the first waiting one when none is pending) is marked `next`.
 
@@ -211,7 +211,7 @@ The text is drawn for the width it is shown at, down to 16 columns, and no line 
 
 ### The pane
 
-The same command opens a pane beside the chat (placed at any width, since you asked for it); a terminal too narrow for a pane gets the text in the command's answer. The pane follows the run: its nodes are written each time the status piece is.
+The same command opens a pane beside the chat (placed at any width, since you asked for it); a terminal too narrow for a pane gets the text in the command's answer. The pane follows the run in the session that drives it: its nodes are written each time the status piece is. In any other session it is a snapshot of when it was drawn (1.46.0, below).
 
 - **It draws what the run record says** (1.35.0), not only the mark in `goals.md`:
   - A line adopted with `:: pr:` is drawn in its PR's state (in CI, waiting for a person) even after the line is marked `[x]`.
@@ -222,6 +222,7 @@ The same command opens a pane beside the chat (placed at any width, since you as
 - **Wide characters are measured as the terminal draws them** (1.43.0). Widths are counted per grapheme, as `Bun.stringWidth` counts them: emoji such as ✅ ⏳ ⭐ and CJK take two cells, marks and joiners none, so boxes keep one width with Hangul, Chinese or emoji in a title. A spaceless CJK title wraps between two wide characters and fills its two lines. A note whose first word is longer than the line no longer leaves a blank line above it. A node's detail wraps a long path instead of clipping it, so the protected file it names is whole, and its note has short stamps.
 - **The pane points at what moves** (1.44.0). With nothing waiting on the person and nothing being built, the glance names the PR that moves: one fixing CI, else one in CI, else one being pushed, as `◑ 2. <title> · fixing CI · #97`. The pane scrolls to the whole box of that node (`block:node:N`, the Final check included). A PR in CI or being pushed moves the scroll only in a pane not scrolled yet, so a milestone that left building for CI keeps the pane where it was. In the widget a `!` alarm line is drawn in the error colour and a `■` end line inactive. Each node button has a label naming its id, title, state, PR and whether its details are open, for screen readers and the desktop app.
 - **One count and one word per state on every surface** (1.45.0). The status line piece's `M3/7` and the `queue:` line of `/auto-claude status` count milestones as the graph's first line does: merged lines out of the queue's own, without CI fix lines or PRs the person asked to merge, so a milestone met and still in CI is not counted done. A `[!]` line is `blocked` everywhere: a wait past twice its `within` or held on Slack is noted `blocked` in `goals.md` and told as `blocked:`, and the run's summary counts blocked lines apart from held PRs (`2 merged, 1 held, 1 blocked`). `/auto-claude status` names each PR with the graph's words (`in CI`, `fixing CI`, `waits for a person`, `approved`, `unwatched`, `waiting on PR #7` for a stacked one), not the record's raw state names.
+- **A pane in a session that does not drive the run says it is a snapshot** (1.46.0). Only the session that drives the run redraws the pane; it renews the view's drawn stamp on every pulse, so its own pane never reads old. In another session the pane shows the run as it was when `/auto-claude graph` drew it, and once that is older than two pulses it says `drawn 4m ago` under the header (grey, red past 10 min), in the glance too. `/auto-claude graph` in such a session says the pane is a snapshot and which session drives the run. When that session went quiet, the pane is redrawn from the run's files with `!stalled: orphaned <age>`.
 - **The graph follows the record past the queue** (1.42.0).
   - A PR the person approved with `/auto-claude approve` is drawn `approved` with `approved · merges on the next tick` (or `approved · /auto-claude resume merges it` when the run is off). It no longer shows the command to type, and it leaves the `waits for a person` count and the focus.
   - When a run stops or ends, a PR left pushing, in CI or fixing CI is tagged `unwatched` on its box and counted `N unwatched` in the first line, since nothing watches that CI any more.
@@ -567,7 +568,7 @@ A run never asks the person to look at `status` or to run a command. When someth
 | The same cause holds two milestones in a row (no runner, gh not logged in) | The run stops and names the cause, instead of holding every later milestone. |
 | A tick that fails 3 times in a row | Reported once with its error. `stalled: every tick fails` stays in `status` until a tick gets through. |
 | Nothing started, shipped or merged for 15 min | The person is told the cause and that the watchdog is on it: at 15 min, 30 min later, and once more. |
-| The owning session goes quiet for 10 min (exited, replaced after a reboot, or the person moved to another session) | Any session of the same repository takes the run over by itself, with the milestone being built, once it has been free for 2 min (no turn running), and says so. A busy session only reports the run as orphaned, until it is free. A `.claude/auto-claude.stop` left in place keeps it reported, not taken. Two sessions claiming at once: the claim still in the store after 3 s goes on. `/auto-claude resume` takes it over at once. |
+| The owning session goes quiet for 10 min (exited, replaced after a reboot, or the person moved to another session) | Any session of the same repository takes the run over by itself, with the milestone being built, once it has been free for 2 min (no turn running), and says so. A busy session only reports the run as orphaned, until it is free: its status piece reads `!auto·orphaned 22m` and its open graph pane is redrawn with `!stalled: orphaned 22m` under the header (1.46.0). A `.claude/auto-claude.stop` left in place keeps it reported, not taken. Two sessions claiming at once: the claim still in the store after 3 s goes on. `/auto-claude resume` takes it over at once. |
 
 `/auto-claude status` ends with a `stalled:` line naming the cause whenever the run is not moving. Only the owning session receives the unattended rules. Progress shows in the status line piece and in notifications.
 
@@ -749,6 +750,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.43.0**: widths per grapheme as the terminal draws them (emoji and CJK two cells); spaceless CJK wraps between wide characters; no blank framed line at 16 or 20 columns; details wrap long words instead of clipping them
 - **1.44.0**: the glance and the scroll fall back to the PR fixing CI, in CI or being pushed; the scroll names the whole box; `!` alarms in the error colour and `■` end lines inactive in the widget; node buttons have labels
 - **1.45.0**: the status piece and `/auto-claude status` count milestones as the graph header; a `[!]` wait reads `blocked`, and the summary counts blocked apart from held; status names PR states with the graph's words
+- **1.46.0**: a pane outside the session that drives the run says `drawn Nm ago` and `/auto-claude graph` names it a snapshot; the driving session renews the stamp each pulse; an orphaned run's pane carries `!stalled: orphaned <age>` and the piece `!auto·orphaned <age>`
 
 ## The loop
 

@@ -1,13 +1,13 @@
 import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
-import type { AutoPhase, AutoRecord, LoopView, ShipItem, WaitState } from '../types'
+import type { AutoPhase, AutoRecord, GraphDrawn, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
 import { buildGraph, commandWidth, doneWord, finalStateOf, graphText, progressOf, shipWord } from './graph'
 import type { GraphNode, NodeCost } from './graph'
-import { NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollArgs, scrollTarget, setGraphNodes } from './pane'
+import { NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollArgs, scrollTarget, seeGraphView, setGraphNodes } from './pane'
 import { segment } from './segment'
-import { liveLabel, PROGRESS_STALL_REPORTS } from './live'
+import { age, liveLabel, PROGRESS_STALL_REPORTS } from './live'
 import type { LiveFacts } from './live'
 import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
@@ -538,11 +538,13 @@ async function adoptOrphan($: EngineInterface, r: AutoRecord, prevTickAt: number
 // Another session owns the run. Once its ticks stop, the run is stuck there:
 // say so here, once, instead of staying silent.
 async function reportOrphan($: EngineInterface, r: AutoRecord): Promise<void> {
-  if (!r.on || r.sessionId === undefined || orphanTold === r.sessionId) return
+  if (!r.on || r.sessionId === undefined) return
   const quiet = (await $.clock.now()) - (await lastBeat($, r))
   if (quiet < STALE_MS) return
+  await segment($, `!auto·orphaned ${age(quiet)}`)
+  await refreshGraphPane($, r.root, `!stalled: orphaned ${age(quiet)}`).catch(() => undefined)
+  if (orphanTold === r.sessionId) return
   orphanTold = r.sessionId
-  await segment($, 'auto·orphaned')
   await tell($, r, `the session running it went quiet ${Math.round(quiet / 60_000)} min ago, so nothing moves; /${COMMAND} resume in this session takes it over, or /${COMMAND} stop`, 'attention')
 }
 
@@ -2132,6 +2134,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
     if (got.sessionId !== (await $.session.id())) {
       // Another session took the run: this one stops judging or guarding its milestone.
       if ((await loopView($)) !== null) await stopLoop($, got.root)
+      await seeGraphView($, tickStartedAt).catch(() => undefined)
       if (!(await adoptOrphan($, got, prevTickAt, pollMs))) await reportOrphan($, got)
       return
     }
@@ -2676,7 +2679,7 @@ async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record
 }
 
 // The run drawn as a graph: /auto-claude graph (1.28.0).
-type GraphRun = { nodes: GraphNode[]; phase: AutoPhase; why?: string; runNo: number }
+type GraphRun = { nodes: GraphNode[]; phase: AutoPhase; why?: string; runNo: number; owner?: string }
 
 async function graphNodes($: EngineInterface, root: string, costs = true): Promise<GraphRun | undefined> {
   const r = await readRecord($, root)
@@ -2684,7 +2687,7 @@ async function graphNodes($: EngineInterface, root: string, costs = true): Promi
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
   const nodes = buildGraph(items, r.ships, building, readyOf(r), costs ? await milestoneCosts($, r) : {}, { final: finalStateOf(r), finalCi: r.finalCiSince !== undefined, approved: Object.keys(await readApprovals($, root)).map(Number), ...(r.buildOnly === true ? { buildOnly: true } : {}), fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
-  return { nodes, phase: r.phase, runNo: r.runNo ?? 1, ...(!r.on && r.note !== undefined ? { why: r.note } : {}) }
+  return { nodes, phase: r.phase, runNo: r.runNo ?? 1, ...(!r.on && r.note !== undefined ? { why: r.note } : {}), ...(r.on && r.sessionId !== undefined ? { owner: r.sessionId } : {}) }
 }
 
 // The open graph pane follows the run: its nodes are written with the status piece.
@@ -2695,10 +2698,19 @@ async function refreshGraphPane($: EngineInterface, root: string, live?: string)
 }
 
 async function paintGraph($: EngineInterface, got: GraphRun, live?: string): Promise<GraphNode[]> {
-  const { nodes, ...view } = got
-  await setGraphNodes($, nodes, { ...view, ...(live !== undefined ? { live } : {}) })
+  const { nodes, owner, ...view } = got
+  const now = await $.clock.now()
+  const drawn: GraphDrawn = { at: now, seen: now, by: await $.session.id(), ...(owner !== undefined ? { owner } : {}), pulseMs: pollEvery }
+  await setGraphNodes($, nodes, { ...view, drawn, ...(live !== undefined ? { live } : {}) })
   return nodes
 }
+
+const paneNote = (owner: string | undefined, me: string): string =>
+  owner === undefined
+    ? 'the graph pane is open beside the chat; the run is off, so it stays as drawn'
+    : owner === me
+      ? 'the graph pane is open beside the chat; this session drives the run, so the pane follows it'
+      : `the graph pane is open beside the chat as a snapshot: session ${owner.slice(0, 8)} drives the run, and the pane follows the run only in that session`
 
 async function statusText($: EngineInterface): Promise<string> {
   const root = activeRoot ?? (await sessionRoot($)).root
@@ -3199,11 +3211,11 @@ export const register: Register = (on, options) => {
       const root = activeRoot ?? (await sessionRoot($)).root
       const got = root === undefined ? undefined : await graphNodes($, root)
       if (got === undefined) return { text: NO_RUN }
-      const { nodes, ...view } = got
-      await setGraphNodes($, nodes, view)
+      await paintGraph($, got)
+      const { nodes, owner, ...view } = got
       const text = graphText(nodes, commandWidth(e.presentation), view)
       // Asked by the person, so the pane is placed at any width; a narrow terminal gets the text below.
-      return { text: (await openGraphPane($)) ? `${text}\n\n(the graph pane is open beside the chat and follows the run)` : text }
+      return { text: (await openGraphPane($)) ? `${text}\n\n(${paneNote(owner, await $.session.id())})` : text }
     }
     if (action === 'stats') {
       const statsRoot = activeRoot ?? (await sessionRoot($)).root

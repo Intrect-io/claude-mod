@@ -4583,3 +4583,52 @@ describe('one count and one word per state (1.45.0)', () => {
     expect(status).not.toMatch(/^- (ci|push|fixing|stacked|awaiting-human|held)\b/m)
   })
 })
+
+describe('a pane in a session that does not drive the run (1.46.0)', () => {
+  const PANE = { plugin: 'auto-claude', component: 'Pane', requestId: 'auto-claude-graph', surface: 'terminal', props: { title: 'auto-claude', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
+  const texts = async ($: Engine) => {
+    const ui = await $.ui.mount(PANE)
+    const out = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    await ui.unmount()
+    return out
+  }
+  const other = (beatAt: number) => ({ on: true, phase: 'run', root: '/repo', sessionId: 'driver-session', hint: '', round: 1, startedAt: 0, beatAt, remote: 'origin', defaultBranch: 'main', ciMode: 'local', logOffset: 0, started: 0, finished: 0, worktrees: {}, ships: [], fixes: {}, merges: 0, held: 0, queueEmpty: false })
+
+  test('the driving session renews its drawn stamp each pulse, so its own pane never reads drawn Nm ago', async ($, on) => {
+    const w = world(on)
+    on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)
+    on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+    await planned($, w)
+    expect((await cmd($, 'graph')).text).toContain('this session drives the run, so the pane follows it')
+    for (let i = 0; i < 20; i++) await w.clock.advance(TICK)
+    expect((await texts($)).some(t => t.startsWith('drawn '))).toBe(false)
+  })
+
+  test('in a session that does not own the run the graph is a snapshot: the reply names the driving session, and the pane says how old it is', async ($, on) => {
+    const w = world(on, { 'auto:/repo': other(0) })
+    w.files.set(GOALS, QUEUE)
+    on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)
+    on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    const reply = (await cmd($, 'graph')).text
+    expect(reply).toContain('as a snapshot: session driver-s drives the run, and the pane follows the run only in that session')
+    expect(reply).not.toContain('follows the run)')
+    expect((await texts($)).some(t => t.startsWith('drawn '))).toBe(false)
+    for (let i = 0; i < 8; i++) await w.clock.advance(TICK)
+    expect((await texts($))[1]).toMatch(/^drawn [34]m ago$/)
+  })
+
+  test('an orphaned run is drawn in the pane of a session that does not own it with its alarm, and the piece reads orphaned with its age', async ($, on) => {
+    const w = world(on, { 'auto:/repo': other(-20 * MIN) })
+    w.files.set(GOALS, QUEUE)
+    w.files.set('/repo/.claude/auto-claude.stop', '')
+    on('ui.panes', () => ({ value: [{ id: 'auto-claude-graph' }] }) as never)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.files.get(PIECE)).toMatch(/^!auto·orphaned 2[0-2]m$/)
+    const pane = await texts($)
+    expect(pane[1]).toMatch(/^!stalled: orphaned 2[0-2]m$/)
+    expect(pane.some(t => t.startsWith('drawn '))).toBe(false)
+    expect(w.notifies.filter(n => n.includes('went quiet'))).toHaveLength(1)
+  })
+})
