@@ -140,6 +140,9 @@ export type AutoRecord = {
   onto?: Record<string, string>
   merges: number
   held: number
+  // Queue lines the run marked [!] (a wait held past its within or by the person, a milestone
+  // blocked or deferred), counted apart from held PRs; absent before 1.45.0.
+  blocked?: number
   queueEmpty: boolean
   // What the run deploys, fixed when it started (.claude/auto-deploy.json) or
   // when auto_plan_ready accepted the plan's Deploy line; unset: no deploys.
@@ -198,7 +201,7 @@ export type AutoRecord = {
   standbyAt?: number
   cycle?: number
   // The counts when the cycle woke, for its line under ## Cycles; what woke it.
-  cycleBase?: { merges: number; held: number; deploys: number }
+  cycleBase?: { merges: number; held: number; blocked?: number; deploys: number }
   wokeFor?: string[]
   // When each standby source is next polled.
   timers?: { health?: number; github?: number }

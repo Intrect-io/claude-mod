@@ -908,7 +908,7 @@ describe('a run, github CI', () => {
     await meet($, w)
     await w.clock.advance(TICK)
     expect(w.pushes.some(p => p.includes(BR2))).toBe(false)
-    expect((await cmd($, 'status')).text).toContain('- stacked: sub() returns a-b')
+    expect((await cmd($, 'status')).text).toContain('- waiting on PR #7: sub() returns a-b')
     // Milestone 1 lands; milestone 2 drops its commits, then is pushed and landed the same way.
     w.checks = '[{"bucket":"pass"}]'
     await w.clock.advance(10_000)
@@ -954,7 +954,7 @@ describe('a run, github CI', () => {
     // Milestone 1 landed, its deploy failed: milestone 2 stays stacked, the repair is built from main.
     expect(w.merged).toHaveLength(1)
     expect(deployRuns(w).filter(r => r.includes('deploy.sh'))).toHaveLength(1)
-    expect((await cmd($, 'status')).text).toContain('- stacked: sub() returns a-b')
+    expect((await cmd($, 'status')).text).toContain('- waiting on the milestone ahead of it: sub() returns a-b')
     expect(w.adds.at(-1)).toMatch(/origin\/main$/)
     expect(w.prompts.at(-1)).toMatch(/deploy/i)
     // The repair lands first and deploys; only then does milestone 2 go.
@@ -2250,7 +2250,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.files.get(GOALS)).toMatch(/- \[!\] record the cache .*twice its within/)
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
     expect(finals(w)).toBe(1)
-    expect((await cmd($, 'status')).text).toContain('1 merged, 1 held')
+    expect((await cmd($, 'status')).text).toContain('1 merged, 0 held, 1 blocked')
   })
 
   test('a wait that reads a removed milestone worktree is put to the model at once, not hours later; plan and wait_until refuse such paths (kyte-portal 2026-11-17)', { timeoutMs: 60_000 }, async ($, on) => {
@@ -4002,7 +4002,7 @@ describe('Slack decisions on a wait (1.24.0)', () => {
     await offered($, w)
     w.agent.decisions[tokenOf(w)] = { choice: 'hold', user: 'U1', at: 1 }
     await w.clock.advance(4 * MIN)
-    expect(w.notifies.some(n => n.includes('held: train M31 held on Slack by U1 (anomalous)'))).toBe(true)
+    expect(w.notifies.some(n => n.includes('blocked: train M31 blocked on Slack by U1 (anomalous)'))).toBe(true)
     expect(decided(w)).toEqual([expect.objectContaining({ choice: 'hold', by: 'U1' })])
     const polls = w.runs.filter(r => r === `bash -lc ${AFTER}`).length
     await w.clock.advance(2 * U)
@@ -4530,5 +4530,56 @@ describe('what a milestone took, in the graph (1.29.0)', () => {
     expect(done).toContain('4.5k tok · opus·high +1')
     const ev = (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"event":"tokens"')).map(l => JSON.parse(l) as Record<string, any>)
     expect(ev.find(e => e.goal === 'add() returns a+b')!.models).toEqual({ 'opus·high': 2, 'sonnet·medium': 1 })
+  })
+})
+
+describe('one count and one word per state (1.45.0)', () => {
+  const AFTER = 'grep -q "CACHE DONE" /data/cache.log'
+
+  test('the status line counts milestones as the graph header: a merged line, not one met and still in CI', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    const header = (await cmd($, 'graph')).text.split('\n')[0]!
+    expect(header).toMatch(/^0\/2 merged/)
+    expect(w.files.get(PIECE)).toMatch(/·M0\/2·PR#7$/)
+    expect((await cmd($, 'status')).text).toContain('queue: 0/2 merged, 0 blocked')
+  })
+
+  test('a held wait reads blocked in its queue note, what the person is told and the summary', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.cmdExit.set(AFTER, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] record the cache :: check: true :: after: ${AFTER} :: within: 30m\n`)
+    await ready($)
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await w.clock.advance(66 * MIN)
+    expect(w.files.get(GOALS)).toMatch(/- \[!\] record the cache .*<!-- blocked \S+: waited/)
+    expect(w.notifies.some(n => n.includes('blocked: record the cache'))).toBe(true)
+    expect(w.notifies.some(n => /\bheld: record the cache/.test(n))).toBe(false)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    const status = (await cmd($, 'status')).text
+    expect(status).toContain('1 merged, 0 held, 1 blocked')
+    expect(status).toContain('queue: 1/2 merged, 1 blocked')
+  })
+
+  test('status names states as the graph does, never by their raw names', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await planned($, w)
+    await meet($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    const status = (await cmd($, 'status')).text
+    expect(status).toContain('- in CI PR #7: add() returns a+b')
+    expect(status).toContain('- waiting on PR #7: sub() returns a-b')
+    expect(status).not.toMatch(/^- (ci|push|fixing|stacked|awaiting-human|held)\b/m)
   })
 })

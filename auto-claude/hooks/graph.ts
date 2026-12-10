@@ -89,7 +89,7 @@ export function buildGraph(
   const left = ended(run.phase) ? building : undefined
   if (left !== undefined) building = undefined
   const cut = (item: QueueItem, state: NodeState): Partial<GraphNode> => (state === 'pending' && item.condition === left ? { interrupted: true } : {})
-  const shipState = (ship: ShipItem): NodeState => (ship.state === 'awaiting-human' && ship.pr !== undefined && run.approved?.includes(ship.pr) === true ? 'approved' : SHIP_STATES[ship.state])
+  const shipState = (ship: ShipItem): NodeState => shipNodeState(ship, run.approved)
   const facts = (ship: ShipItem, state: NodeState) => shipFacts(ship, state, ships, run.phase)
   const fixCosts = new Map<ShipItem, NodeCost[]>()
   for (const [i, item] of items.entries()) {
@@ -161,6 +161,13 @@ function shipFacts(ship: ShipItem, state: NodeState, ships: readonly ShipItem[],
     return { stacked: true, waitsOn: parent?.pr !== undefined ? `PR #${parent.pr}` : 'the milestone ahead of it' }
   }
   return unwatched
+}
+
+// A ship item in the graph's word: unwatched after the run ended, a stacked one with the PR it waits on.
+export function shipWord(ship: ShipItem, ships: readonly ShipItem[], approved: readonly number[] = [], phase?: string): string {
+  const state = shipNodeState(ship, approved)
+  const facts = shipFacts(ship, state, ships, phase)
+  return facts.unwatched === true ? 'unwatched' : facts.waitsOn !== undefined ? `${LABEL[state]} on ${facts.waitsOn}` : LABEL[state]
 }
 
 const COMMAND = 'auto-claude'
@@ -380,11 +387,20 @@ const FOLD_KEEP = 3
 
 const TALLY: readonly (NodeState | 'unwatched')[] = ['awaiting-human', 'held', 'blocked', 'fixing', 'ci', 'push', 'unwatched', 'approved', 'building', 'waiting']
 
-const doneWord = (steps: readonly GraphNode[]) => (steps.some(n => n.built === true) ? 'built' : 'merged')
+export const doneWord = (steps: readonly GraphNode[]) => (steps.some(n => n.built === true) ? 'built' : 'merged')
+
+function shipNodeState(ship: ShipItem, approved: readonly number[] = []): NodeState {
+  return ship.state === 'awaiting-human' && ship.pr !== undefined && approved.includes(ship.pr) ? 'approved' : SHIP_STATES[ship.state]
+}
+
+// The queue's own lines, without CI fix lines or PRs the person asked to merge.
+export function progressOf(nodes: readonly GraphNode[]): { done: number; total: number } {
+  const lines = nodes.filter(n => n.final === undefined && n.person !== true && !isFixTitle(n.title))
+  return { done: lines.filter(n => n.state === 'merged').length, total: lines.length }
+}
 
 function headerText(steps: readonly GraphNode[], width: number): string {
-  const lines = steps.filter(n => n.person !== true && !isFixTitle(n.title))
-  const done = lines.filter(n => n.state === 'merged').length
+  const { done, total } = progressOf(steps)
   const counted = steps.filter(n => !isFixTitle(n.title) || OPEN.includes(n.state))
   const tally = TALLY.flatMap(key => {
     const count = counted.filter(n => (key === 'unwatched' ? n.unwatched === true : n.state === key && n.unwatched !== true)).length
@@ -393,7 +409,7 @@ function headerText(steps: readonly GraphNode[], width: number): string {
   const ms = steps.reduce((sum, n) => sum + (n.cost?.ms ?? 0), 0)
   const tokens = steps.reduce((sum, n) => sum + (n.cost?.tokens ?? 0), 0)
   const totals = [...(ms > 0 ? [shortDuration(ms)] : []), ...(tokens > 0 ? [`${shortCount(tokens)} tok`] : [])]
-  const count = `${done}/${lines.length}`
+  const count = `${done}/${total}`
   const firsts = [`${count} ${doneWord(steps)}`, count]
   const line = (parts: string[]) => parts.join(' · ')
   const all = line([firsts[0]!, ...totals, ...tally.map(t => t.text)])

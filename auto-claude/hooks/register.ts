@@ -3,7 +3,7 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 import type { AutoPhase, AutoRecord, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
-import { buildGraph, commandWidth, finalStateOf, graphText } from './graph'
+import { buildGraph, commandWidth, doneWord, finalStateOf, graphText, progressOf, shipWord } from './graph'
 import type { GraphNode, NodeCost } from './graph'
 import { NO_RUN, graphPaneOpen, openGraphPane, registerGraphPane, scrollArgs, scrollTarget, setGraphNodes } from './pane'
 import { segment } from './segment'
@@ -327,13 +327,14 @@ async function show($: EngineInterface, r: AutoRecord | undefined, tickHungMs?: 
     await segment($, `${bang}auto·${what}·c${r.cycle ?? 0}`, undefined, REWRITE_MS)
     return
   }
+  const open = await graphPaneOpen($)
+  const got = await graphNodes($, r.root, open).catch(() => undefined)
   let detail = 'plan'
   if (r.phase !== 'plan') {
-    const queue = await readText($, FILES(r.root).queue)
-    const items = queue === undefined ? [] : parseQueue(queue)
-    detail = `M${items.filter(i => i.mark !== ' ').length}/${items.length}`
+    const { done, total } = progressOf(got?.nodes ?? [])
+    detail = `M${done}/${total}`
   }
-  const nodes = await refreshGraphPane($, r.root, label).catch(() => undefined)
+  const nodes = open && got !== undefined ? await paintGraph($, got, label).catch(() => undefined) : undefined
   const to = nodes === undefined ? undefined : scrollTarget(nodes, paneScrolledToNode)
   if (to !== undefined) {
     paneScrolledToNode = to
@@ -659,7 +660,7 @@ async function stopRun($: EngineInterface, r: AutoRecord, why: string, phase: 's
   // The log is where a run's history is read back; its end was missing there.
   await logTokens($, r, undefined)
   await appendLog($, r.root, { event: `run-${phase}`, reason: why })
-  await tell($, next, `${phase === 'done' ? 'finished' : 'stopped'}: ${why}. ${summary(next.merges, next.held, next.ships)}`, 'attention')
+  await tell($, next, `${phase === 'done' ? 'finished' : 'stopped'}: ${why}. ${summary(next)}`, 'attention')
   return next
 }
 
@@ -1227,7 +1228,7 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
     }
     const plan2 = (await readText($, FILES(r.root).plan)) ?? ''
     const live = r.deploy !== undefined ? ` Deployed ${r.deploys ?? 0} time(s) with \`${r.deploy.command}\`.` : r.deployNone !== undefined ? ` Nothing deployed: ${r.deployNone}.` : ''
-    const result = `Finished ${new Date().toISOString()}: round ${r.round}, ${summary(r.merges, r.held, r.ships)}. Final check passed: \`${check}\`.${live}`
+    const result = `Finished ${new Date().toISOString()}: round ${r.round}, ${summary(r)}. Final check passed: \`${check}\`.${live}`
     // A cycle an always-on run woke for logs one line under ## Cycles; the planned run its Result.
     if ((r.cycle ?? 0) === 0) await $.fs.write(FILES(r.root).plan, `${plan2.trimEnd()}\n\n## Result\n\n${result}\n`)
     if (r.alwaysOn === true && (r.cycle ?? 0) > 0) await $.fs.write(FILES(r.root).plan, withCycle(plan2, cycleLine(r, new Date().toISOString())))
@@ -1577,7 +1578,7 @@ function readyOf(r: Pick<AutoRecord, 'waits'>): (item: QueueItem) => boolean {
 // `:: alive:`: the driver, not the model, watches a training run or a cache
 // build, so a run never ends, or sits stopped, while compute it waits for is
 // still running. A wait that looks dead (alive failing) or late (past its
-// `within`) goes to the model once; past twice its `within` it is held.
+// `within`) goes to the model once; past twice its `within` it is blocked.
 async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
   if (r.phase !== 'run') return r
   const now = await $.clock.now()
@@ -1585,7 +1586,7 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '').filter(i => i.mark === ' ' && i.after !== undefined && i.condition !== building)
   const old = r.waits ?? {}
   const waits: Record<string, WaitState> = {}
-  let held = 0
+  let blocked = 0
   let fetched = false
   // Decisions tapped on Slack for the offers whose line is polled now (one Worker call).
   const due = (item: QueueItem) => now - (old[item.condition]?.checkedAt ?? 0) >= WAIT_POLL_MS
@@ -1617,8 +1618,8 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         // Settled before the hold below, so a tap read on the poll that crosses twice the within still counts.
         if (w.pending !== undefined) {
           const settled = await settleOffer($, r, item, w, decisions[w.pending.token], now)
-          if (settled === 'held') {
-            held++
+          if (settled === 'blocked') {
+            blocked++
             continue
           }
           w = settled
@@ -1626,7 +1627,7 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         const waited = now - w.since
         if (item.withinMs !== undefined && waited > 2 * item.withinMs) {
           await holdWait($, r, item, `waited ${hours(waited)}, twice its within; ${w.out ?? ''}`, now)
-          held++
+          blocked++
           continue
         }
         if (item.progress !== undefined && (w.progressAt === undefined || now - w.progressAt >= (item.everyMs ?? PROGRESS_EVERY_MS))) w = await reportProgress($, r, item, w, now)
@@ -1638,7 +1639,7 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         const gone = w.askedBroken === true ? [] : await missingPaths($, r.root, worktreeRefs(`${after} ${item.alive ?? ''}`))
         // Offered on Slack first when its buttons can be taken (decide.ts), else the model is asked.
         // Not while a milestone builds (asked at a later poll, as askWait does), and only when
-        // the whole decision window fits before the line is held at twice its within.
+        // the whole decision window fits before the line is blocked at twice its within.
         const ask = async (why: WaitWhy, asked: Partial<WaitState>): Promise<WaitState> => {
           if (building !== undefined) return w
           const fits = item.withinMs === undefined || now + DECIDE_MS + WAIT_POLL_MS < w.since + 2 * item.withinMs
@@ -1663,7 +1664,7 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
     waits[item.condition] = w
   }
   const waitCount = Object.values(waits).filter(w => w.ok !== true).length
-  let next: AutoRecord = { ...r, waits, waitCount, held: r.held + held }
+  let next: AutoRecord = { ...r, waits, waitCount, blocked: (r.blocked ?? 0) + blocked }
   // Time with nothing to do but wait is left out of the time cap.
   if (onlyWaiting(next)) {
     const tick = r.waitTickAt !== undefined ? now - r.waitTickAt : 0
@@ -1760,11 +1761,11 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
   return true
 }
 
-// Marks a waiting line held ('!') with why, and tells the person; the run goes on without it.
+// Marks a waiting line blocked ('!') with why, and tells the person; the run goes on without it.
 async function holdWait($: EngineInterface, r: AutoRecord, item: QueueItem, why: string, now: number): Promise<void> {
   const text = (await readText($, FILES(r.root).queue)) ?? ''
-  await $.fs.write(FILES(r.root).queue, markItem(text, item.condition, '!', `held ${new Date(now).toISOString()}: ${why}`))
-  await tell($, r, `held: ${item.condition.slice(0, 80)} ${why.slice(0, 200)}; going on`, 'attention')
+  await $.fs.write(FILES(r.root).queue, markItem(text, item.condition, '!', `blocked ${new Date(now).toISOString()}: ${why}`))
+  await tell($, r, `blocked: ${item.condition.slice(0, 80)} ${why.slice(0, 200)}; going on`, 'attention')
 }
 
 const WHY_TOLD: Record<WaitWhy, string> = { dead: 'a waited-on job looks dead', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }
@@ -1778,7 +1779,7 @@ async function offerWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: 
     : why === 'stalled' || why === 'anomalous'
       ? `progress: ${(w.progressOut ?? '').slice(0, 200)}`
       : item.withinMs !== undefined
-        ? `past its within (${hours(item.withinMs)}); keep waiting lets it run until twice that (${hours(2 * item.withinMs)}), when it is held`
+        ? `past its within (${hours(item.withinMs)}); keep waiting lets it run until twice that (${hours(2 * item.withinMs)}), when it is blocked`
         : `no within of its own; waited past ${hours(WAIT_ASK_MS)}`
   const text = `${WHY_TOLD[why]} (${hours(now - w.since)}): ${item.condition.slice(0, 120)}; ${detail}. Decide below within ${Math.round(TAP_MS / 60_000)} min, or the model is asked to look.`
   const token = offerToken(r.root, item.condition, why, now)
@@ -1799,15 +1800,15 @@ function stillHolds(w: WaitState, why: WaitWhy): boolean {
 }
 
 // Applies a Slack decision on an offered ask, or asks the model once the offer
-// went unanswered for DECIDE_MS. 'held' when the line was held.
-async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, d: Decision | undefined, now: number): Promise<WaitState | 'held'> {
+// went unanswered for DECIDE_MS. 'blocked' when the line was blocked.
+async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, d: Decision | undefined, now: number): Promise<WaitState | 'blocked'> {
   const p = w.pending!
   if (d === undefined && now - p.at < DECIDE_MS) return w
   const by = d !== undefined ? `on Slack by ${d.user}` : `nobody answered on Slack in ${Math.round(DECIDE_MS / 60_000)} min`
   if (d?.choice === 'hold') {
     await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'hold', by: d.user })
-    await holdWait($, r, item, `held ${by} (${p.why})`, now)
-    return 'held'
+    await holdWait($, r, item, `blocked ${by} (${p.why})`, now)
+    return 'blocked'
   }
   if (d?.choice === 'keep') {
     await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'keep', by: d.user })
@@ -1853,7 +1854,7 @@ async function enterStandby($: EngineInterface, r: AutoRecord, why: string): Pro
     timers: { health: now + standbyCfg.healthMs, github: now },
   }
   await writeRecord($, next)
-  await tell($, next, `${why}; standing by (${summary(next.merges, next.held, next.ships)}). Wakes on ${sourceNames(next)}`)
+  await tell($, next, `${why}; standing by (${summary(next)}). Wakes on ${sourceNames(next)}`)
   return next
 }
 
@@ -1952,7 +1953,7 @@ async function continueRun($: EngineInterface, r: AutoRecord, why: string, resul
   await writeRecord($, next)
   clearSessionGoal($)
   await appendLog($, r.root, { event: 'next-run', run: next.runNo, after: why })
-  await tell($, next, `finished: ${why}. ${summary(r.merges, r.held, r.ships)}. Run ${next.runNo} plans itself ${free ? 'now' : 'once the session is free'} toward the same aim (${runs.length + 1}/${runCfg.maxRunsPerDay} runs in 24 h); /${COMMAND} stop ends it`)
+  await tell($, next, `finished: ${why}. ${summary(r)}. Run ${next.runNo} plans itself ${free ? 'now' : 'once the session is free'} toward the same aim (${runs.length + 1}/${runCfg.maxRunsPerDay} runs in 24 h); /${COMMAND} stop ends it`)
   if (free) {
     $.clock.after(100, async () => {
       await ensureUltracode($, next)
@@ -2061,7 +2062,7 @@ async function standbyTick($: EngineInterface, r: AutoRecord): Promise<void> {
         ...r,
         phase: 'run',
         cycle: (r.cycle ?? 0) + 1,
-        cycleBase: { merges: r.merges, held: r.held, deploys: r.deploys ?? 0 },
+        cycleBase: { merges: r.merges, held: r.held, blocked: r.blocked ?? 0, deploys: r.deploys ?? 0 },
         wokeFor: ids.slice(0, 10),
         round: 1,
         startedAt: now,
@@ -2245,7 +2246,7 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
         await tell($, r, `met but not shipped: ${e.goal.slice(0, 80)} was stopped in its Linear session`)
       } else if (r.buildOnly !== true) r = await metToShip($, r, e.goal, e.branch)
     } else if (e.event === 'blocked' || e.event === 'deferred') {
-      r = { ...r, held: r.held + 1, finished: r.finished + ends }
+      r = { ...r, blocked: (r.blocked ?? 0) + 1, finished: r.finished + ends }
       await logTokens($, r, e.goal)
       // A repair that could not be built: the stacked milestones go on, and their deploys count toward the stop.
       if (e.goal !== undefined && e.goal === r.repair) r = { ...r, repair: undefined }
@@ -2394,7 +2395,7 @@ async function replaceRun($: EngineInterface, seen: AutoRecord): Promise<string>
   const mine = old.sessionId === (await $.session.id())
   const open = old.ships.filter(s => s.pr !== undefined && s.state !== 'merged' && s.state !== 'held').map(s => `#${s.pr} (${s.state})`)
   return [
-    `Replaced the run that was on (phase ${old.phase}${mine ? '' : `, owned by session ${(old.sessionId ?? '?').slice(0, 8)}`}; ${summary(old.merges, old.held, old.ships)}).`,
+    `Replaced the run that was on (phase ${old.phase}${mine ? '' : `, owned by session ${(old.sessionId ?? '?').slice(0, 8)}`}; ${summary(old)}).`,
     open.length > 0 ? ` Its open PRs are no longer followed: ${open.join(', ')}.` : '',
     '\n',
   ].join('')
@@ -2675,12 +2676,14 @@ async function milestoneCosts($: EngineInterface, r: AutoRecord): Promise<Record
 }
 
 // The run drawn as a graph: /auto-claude graph (1.28.0).
-async function graphNodes($: EngineInterface, root: string): Promise<{ nodes: GraphNode[]; phase: AutoPhase; why?: string; runNo: number } | undefined> {
+type GraphRun = { nodes: GraphNode[]; phase: AutoPhase; why?: string; runNo: number }
+
+async function graphNodes($: EngineInterface, root: string, costs = true): Promise<GraphRun | undefined> {
   const r = await readRecord($, root)
   if (r === undefined) return undefined
   const items = parseQueue((await readText($, FILES(root).queue)) ?? '')
   const building = (await readLoop($, root))?.current?.condition
-  const nodes = buildGraph(items, r.ships, building, readyOf(r), await milestoneCosts($, r), { final: finalStateOf(r), finalCi: r.finalCiSince !== undefined, approved: Object.keys(await readApprovals($, root)).map(Number), ...(r.buildOnly === true ? { buildOnly: true } : {}), fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
+  const nodes = buildGraph(items, r.ships, building, readyOf(r), costs ? await milestoneCosts($, r) : {}, { final: finalStateOf(r), finalCi: r.finalCiSince !== undefined, approved: Object.keys(await readApprovals($, root)).map(Number), ...(r.buildOnly === true ? { buildOnly: true } : {}), fixes: r.fixes, now: await $.clock.now(), phase: r.phase, ...(r.waits !== undefined ? { waits: r.waits } : {}) })
   return { nodes, phase: r.phase, runNo: r.runNo ?? 1, ...(!r.on && r.note !== undefined ? { why: r.note } : {}) }
 }
 
@@ -2688,7 +2691,10 @@ async function graphNodes($: EngineInterface, root: string): Promise<{ nodes: Gr
 async function refreshGraphPane($: EngineInterface, root: string, live?: string): Promise<GraphNode[] | undefined> {
   if (!(await graphPaneOpen($))) return undefined
   const got = await graphNodes($, root)
-  if (got === undefined) return undefined
+  return got === undefined ? undefined : paintGraph($, got, live)
+}
+
+async function paintGraph($: EngineInterface, got: GraphRun, live?: string): Promise<GraphNode[]> {
   const { nodes, ...view } = got
   await setGraphNodes($, nodes, { ...view, ...(live !== undefined ? { live } : {}) })
   return nodes
@@ -2700,6 +2706,9 @@ async function statusText($: EngineInterface): Promise<string> {
   if (r === undefined) return 'No auto-claude run in this repository.'
   const queue = parseQueue((await readText($, FILES(r.root).queue)) ?? '')
   const current = (await readLoop($, r.root))?.current
+  const nodes = (await graphNodes($, r.root, false))?.nodes ?? []
+  const progress = progressOf(nodes)
+  const approved = Object.keys(await readApprovals($, r.root)).map(Number)
   const deploys =
     r.deploy !== undefined
       ? `deploys after each merge: \`${r.deploy.command}\`${r.deploy.scan !== undefined ? ` (scan \`${r.deploy.scan}\` first)` : ''}${r.deploy.smoke !== undefined ? `, smoke \`${r.deploy.smoke}\`` : ''} · ${r.deploys ?? 0} so far${r.deployDue === true ? ' · a deploy is due' : ''}`
@@ -2709,10 +2718,10 @@ async function statusText($: EngineInterface): Promise<string> {
   const lines = [
     `auto-claude ${r.on ? 'on' : 'off'} · phase ${r.phase} · round ${r.round} · ${r.buildOnly === true ? 'build only' : `${r.ciMode} CI into ${r.defaultBranch}`}`,
     deploys,
-    `queue: ${queue.filter(i => i.mark === 'x').length} done, ${queue.filter(i => i.mark === '!').length} blocked, ${queue.filter(i => i.mark === ' ').length} pending · ${summary(r.merges, r.held, r.ships)}`,
+    `queue: ${progress.done}/${progress.total} ${doneWord(nodes)}, ${queue.filter(i => i.mark === '!').length} blocked, ${queue.filter(i => i.mark === ' ').length} open · ${summary(r)}`,
     current !== undefined ? `building: ${current.condition.slice(0, 80)} (${current.branch})` : undefined,
     ...(await waitLines($, r, queue)),
-    ...r.ships.filter(s => s.state !== 'merged').map(s => `- ${s.state}${s.pr !== undefined ? ` PR #${s.pr}` : ''}: ${s.goal.slice(0, 70)}${s.note ? ` (${s.note.slice(0, 80)})` : ''}`),
+    ...r.ships.filter(s => s.state !== 'merged').map(s => `- ${shipWord(s, r.ships, approved, r.phase)}${s.pr !== undefined ? ` PR #${s.pr}` : ''}: ${s.goal.slice(0, 70)}${s.note ? ` (${s.note.slice(0, 80)})` : ''}`),
     ...awaitingLines(r),
     r.linear !== undefined
       ? `linear: project ${r.linear.project} · ${Object.keys(r.linear.seen).length} issue(s) covered · last sync ${r.linear.syncedAt !== undefined ? `${Math.round(((await $.clock.now()) - r.linear.syncedAt) / 60_000)} min ago` : 'never'}${r.linear.error !== undefined ? ` · error: ${r.linear.error}` : ''}`
@@ -3209,7 +3218,7 @@ export const register: Register = (on, options) => {
     if (action === 'stop') {
       if (!r.on) return { text: 'The run is not on.' }
       await stopRun($, r, 'stopped by the person')
-      return { text: `Stopped. ${summary(r.merges, r.held, r.ships)}` }
+      return { text: `Stopped. ${summary(r)}` }
     }
     if (action === 'standby') {
       // A run going on stands by once its final check passes; one that

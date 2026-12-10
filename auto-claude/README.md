@@ -172,7 +172,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
-## The graph view (1.28.0 to 1.44.0)
+## The graph view (1.28.0 to 1.45.0)
 
 `/auto-claude graph` draws the run as a graph: one node per line of `goals.md`, in the order they start, with where each stands (pending, waiting on its `:: after:`, building, pushing, in CI, merged, held, blocked, waiting for a person) and its PR, and the run's Final check last. PRs adopted with `:: pr:` are nodes of their own. The milestone that starts next (the first pending one, or the first waiting one when none is pending) is marked `next`.
 
@@ -221,6 +221,7 @@ The same command opens a pane beside the chat (placed at any width, since you as
   - A PR the person handed to the run with no queue line (merge_pr) is drawn after the milestones and before the Final check. It is not counted in the first line's N/M, which counts the lines of `goals.md`.
 - **Wide characters are measured as the terminal draws them** (1.43.0). Widths are counted per grapheme, as `Bun.stringWidth` counts them: emoji such as ✅ ⏳ ⭐ and CJK take two cells, marks and joiners none, so boxes keep one width with Hangul, Chinese or emoji in a title. A spaceless CJK title wraps between two wide characters and fills its two lines. A note whose first word is longer than the line no longer leaves a blank line above it. A node's detail wraps a long path instead of clipping it, so the protected file it names is whole, and its note has short stamps.
 - **The pane points at what moves** (1.44.0). With nothing waiting on the person and nothing being built, the glance names the PR that moves: one fixing CI, else one in CI, else one being pushed, as `◑ 2. <title> · fixing CI · #97`. The pane scrolls to the whole box of that node (`block:node:N`, the Final check included). A PR in CI or being pushed moves the scroll only in a pane not scrolled yet, so a milestone that left building for CI keeps the pane where it was. In the widget a `!` alarm line is drawn in the error colour and a `■` end line inactive. Each node button has a label naming its id, title, state, PR and whether its details are open, for screen readers and the desktop app.
+- **One count and one word per state on every surface** (1.45.0). The status line piece's `M3/7` and the `queue:` line of `/auto-claude status` count milestones as the graph's first line does: merged lines out of the queue's own, without CI fix lines or PRs the person asked to merge, so a milestone met and still in CI is not counted done. A `[!]` line is `blocked` everywhere: a wait past twice its `within` or held on Slack is noted `blocked` in `goals.md` and told as `blocked:`, and the run's summary counts blocked lines apart from held PRs (`2 merged, 1 held, 1 blocked`). `/auto-claude status` names each PR with the graph's words (`in CI`, `fixing CI`, `waits for a person`, `approved`, `unwatched`, `waiting on PR #7` for a stacked one), not the record's raw state names.
 - **The graph follows the record past the queue** (1.42.0).
   - A PR the person approved with `/auto-claude approve` is drawn `approved` with `approved · merges on the next tick` (or `approved · /auto-claude resume merges it` when the run is off). It no longer shows the command to type, and it leaves the `waits for a person` count and the focus.
   - When a run stops or ends, a PR left pushing, in CI or fixing CI is tagged `unwatched` on its box and counted `N unwatched` in the first line, since nothing watches that CI any more.
@@ -556,7 +557,7 @@ A run never asks the person to look at `status` or to run a command. When someth
 | A long job runs for hours and nobody hears how far it is | Its `:: progress:` runs when the wait starts and every `:: every:` (1h), and its last line goes to the session's notice, the desktop, the event feed and `.claude/auto-progress.md` (Slack only at `slackLevel: all`). No model turn is spent (1.23.0). |
 | A waited-on job is alive but stuck, or reports something wrong | The same progress line twice in a row (or a failing progress command) asks the model once to look; exit 2 from it asks at once, once per distinct line (1.23.0). |
 | A wait needs a decision while the person is away from the terminal | With Slack decisions set up (below), the ask (dead, stalled, anomalous, late) goes to Slack first as three buttons: keep waiting, hand to the model, hold the line. A tap is applied at the next wait poll (3 min); unanswered for 30 min, or with the Worker unreachable, the model is asked as before (1.24.0). |
-| A waited-on job died, or its wait runs past its `within` | `:: alive:` failing 2 polls in a row, or the wait passing its `within`, sends the model one prompt with the last poll's output to look at the job and relaunch it or fix the line. Past twice its `within`, the line is held. |
+| A waited-on job died, or its wait runs past its `within` | `:: alive:` failing 2 polls in a row, or the wait passing its `within`, sends the model one prompt with the last poll's output to look at the job and relaunch it or fix the line. Past twice its `within`, the line is marked `[!]` and reads `blocked`. |
 | A shipping error to diagnose while the session builds another milestone | The diagnosis prompt waits until that milestone is done, so the stop judge never judges the wrong work. Nothing is held before the model was asked and had 10 min to act (after an hour unasked, the hold goes ahead). |
 | Planning ends without `auto_plan_ready` | A reminder 1 min after that turn ended, listing what the plan files lack (15 min at most otherwise). After 3, the run stops. |
 | An SSH remote refuses the push (`Permission denied (publickey)`) | The push goes to the https URL of the same repository. |
@@ -572,7 +573,7 @@ A run never asks the person to look at `status` or to run a command. When someth
 
 ### The status line piece (1.19.0)
 
-The piece says what the run is doing now and since when, ahead of its round, milestones and PR: `auto·working 42m·R1·M3/7·PR#12`. A milestone can take hours (an ArtifactNet training wait ran 6 h), and `auto·R1·M3/7` alone did not say whether those hours were work or a stall. A leading `!` draws the piece in red: something needs a look. The most urgent state wins:
+The piece says what the run is doing now and since when, ahead of its round, milestones and PR: `auto·working 42m·R1·M3/7·PR#12`. `M3/7` counts merged milestones as the graph's first line does (since 1.45.0). A milestone can take hours (an ArtifactNet training wait ran 6 h), and `auto·R1·M3/7` alone did not say whether those hours were work or a stall. A leading `!` draws the piece in red: something needs a look. The most urgent state wins:
 
 | Label | Means |
 |---|---|
@@ -601,7 +602,7 @@ A milestone may need something with its own clock first: a training run, a cache
 
 - **`:: after: <command>`** must exit 0 before the line starts. auto-claude runs it from the repository root every 3 min (30 s timeout), fetching first when it names `origin/`. Lines that wait are skipped; the others are built meanwhile.
 - **`:: alive: <command>`** (optional) exits 0 while the awaited job runs. Failing 2 polls in a row asks the model, once, to look at the job.
-- **`:: within: <90m | 12h | 2d>`** (optional): past it the model is asked to look; past twice it the line is held. A line without one is still asked about, once, after 2 h (it was 12 h until 1.8.0), and never held.
+- **`:: within: <90m | 12h | 2d>`** (optional): past it the model is asked to look; past twice it the line is marked `[!]` and reads `blocked` (it read `held` until 1.45.0). A line without one is still asked about, once, after 2 h (it was 12 h until 1.8.0), and never blocked.
 - **`:: progress: <command>`** (optional, and expected for a training run; 1.23.0) prints how far the job is. It runs when the wait starts and then every **`:: every: <30m | 1h | 2h>`** (1h by default), from the repository root with the 30 s timeout of `after`. Its last non-empty line (stderr's when stdout has none) is reported as `progress: <line> · waited 3.2 h · <its line>` to the session's notice and desktop, to the event feed (below; Slack only at `slackLevel: all`), and to `.claude/auto-progress.md` (the last 2000 reports, kept out of git). No model turn is spent on it: this is how a long run reports, not a cron or a scheduled wake-up, which are refused.
   - **Stall.** The same line 2 reports in a row, or a progress command that fails (any exit but 0 and 2) 2 reports in a row, asks the model once to look: the job may be alive but stuck (a deadlock, a hung data loader, a full disk), which `alive` cannot see. A line that moves again clears it, and a new stall is asked again. The status line reads `!wait …, progress stalled`.
   - **Exit 2** means "look now", by the person's own script: a NaN loss, a diverging validation. The model is asked at once, once per distinct line, to let the job go on or stop and relaunch it with a fix, and the report is flagged `! progress: … [look]`.
@@ -747,6 +748,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.42.0**: an approved PR reads `approved` and leaves the urgent count; after a stop, CI nobody watches is `unwatched`; a --queue run's lines are `built`; a stacked milestone waits on the PR ahead of it instead of reading `pushing`
 - **1.43.0**: widths per grapheme as the terminal draws them (emoji and CJK two cells); spaceless CJK wraps between wide characters; no blank framed line at 16 or 20 columns; details wrap long words instead of clipping them
 - **1.44.0**: the glance and the scroll fall back to the PR fixing CI, in CI or being pushed; the scroll names the whole box; `!` alarms in the error colour and `■` end lines inactive in the widget; node buttons have labels
+- **1.45.0**: the status piece and `/auto-claude status` count milestones as the graph header; a `[!]` wait reads `blocked`, and the summary counts blocked apart from held; status names PR states with the graph's words
 
 ## The loop
 
