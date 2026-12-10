@@ -351,7 +351,6 @@ const FOLD_KEEP = 3
 
 const TALLY: readonly (NodeState | 'unwatched')[] = ['awaiting-human', 'held', 'blocked', 'fixing', 'ci', 'push', 'unwatched', 'approved', 'building', 'waiting']
 
-// `merged`, or `built` for a --queue run, whose branches nobody merges.
 const doneWord = (steps: readonly GraphNode[]) => (steps.some(n => n.built === true) ? 'built' : 'merged')
 
 function headerText(steps: readonly GraphNode[], width: number): string {
