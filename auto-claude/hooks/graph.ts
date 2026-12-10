@@ -163,7 +163,6 @@ function shipFacts(ship: ShipItem, state: NodeState, ships: readonly ShipItem[],
   return unwatched
 }
 
-// A ship item in the graph's word: unwatched after the run ended, a stacked one with the PR it waits on.
 export function shipWord(ship: ShipItem, ships: readonly ShipItem[], approved: readonly number[] = [], phase?: string): string {
   const state = shipNodeState(ship, approved)
   const facts = shipFacts(ship, state, ships, phase)
@@ -393,7 +392,6 @@ function shipNodeState(ship: ShipItem, approved: readonly number[] = []): NodeSt
   return ship.state === 'awaiting-human' && ship.pr !== undefined && approved.includes(ship.pr) ? 'approved' : SHIP_STATES[ship.state]
 }
 
-// The queue's own lines, without CI fix lines or PRs the person asked to merge.
 export function progressOf(nodes: readonly GraphNode[]): { done: number; total: number } {
   const lines = nodes.filter(n => n.final === undefined && n.person !== true && !isFixTitle(n.title))
   return { done: lines.filter(n => n.state === 'merged').length, total: lines.length }
