@@ -560,8 +560,6 @@ export function focusNode(nodes: readonly GraphNode[]): GraphNode | undefined {
 
 const MOVING: readonly NodeState[] = ['fixing', 'ci', 'push']
 
-// What the glance and the pane's scroll point at: what needs the person or is being built, else
-// the PR that moves (fixing CI before one in CI before one being pushed).
 export function movingNode(nodes: readonly GraphNode[]): GraphNode | undefined {
   return focusNode(nodes) ?? MOVING.map(s => nodes.find(n => n.state === s)).find(n => n !== undefined)
 }

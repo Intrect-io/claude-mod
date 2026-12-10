@@ -25,8 +25,6 @@ const STATE_COLOR: Record<NodeState, string | undefined> = {
   'awaiting-human': 'permission',
 }
 
-// A PR in CI or being pushed draws the scroll only into a pane not scrolled yet: once the pane
-// follows the build, a milestone that left building for CI keeps it where it was.
 export function scrollTarget(nodes: readonly GraphNode[], last: number | undefined): number | undefined {
   const target = movingNode(nodes)
   if (target === undefined || target.id === last) return undefined
