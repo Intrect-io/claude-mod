@@ -12,7 +12,7 @@ import type { ShipState } from '../types'
 import { ciEvent, cycleLine, DAY_MS, dayCapHit, dueSources, eventLines, failedRuns, issueEvent, lineGhIssues, MAX_EVENT_LINES, nextRunBlock, nextTimers, openIssues, recentMerges, sourcesOf, withCycle } from './standby'
 import { hostLoadWait } from './plan'
 import { addedLines, classifyDiff, commentsAdded, suppressionsAdded } from './verify'
-import { commentFindings, commentPassText, kickoffText as milestoneKickoff, loopPolicy } from './loop'
+import { commentFindings, commentPassText, DEFER_CATEGORIES, deferRule, kickoffText as milestoneKickoff, loopPolicy, paceLine, problemInput, WORKFLOW_RULE } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
@@ -736,6 +736,13 @@ describe('stats', () => {
     expect(statsText([plain], 7)).not.toContain('tokens:')
   })
 
+  test('stats counts the problems a run reported (1.51.0)', () => {
+    const log = [act(0, 'building'), line(10, { event: 'problem', kind: 'tool', detail: 'x' }), line(20, { event: 'problem', kind: 'environment', detail: 'y' }), act(30, 'idle-quiet')]
+    const [r] = summarizeStats(log, T0 + 40 * MIN)
+    expect(r.problems).toBe(2)
+    expect(statsText([r], 7)).toContain('2 problem(s) reported')
+  })
+
   test('stats: wall time is split by state, with merges, holds and deferrals counted in the run', () => {
     const log = [
       act(0, 'building'),
@@ -1343,6 +1350,25 @@ describe('suppressions and added comments (1.26.0)', () => {
     const k = milestoneKickoff({ condition: 'add() returns a+b', check: 'pytest -q', worktree: '/r/worktrees/goal-1', branch: 'goal/1' } as Parameters<typeof milestoneKickoff>[0], 1)
     expect(k).toContain('Passing is the floor')
     expect(k).toContain('name that next rung in your last commit message')
+  })
+})
+
+describe('the builder can pace itself and report (1.51.0)', () => {
+  test('the pace line gives the run and milestone time against the cap, and caps are backstops without one (1.51.0)', () => {
+    expect(paceLine({ runMs: 2.5 * 3_600_000, maxHours: 24, milestoneMs: 0.25 * 3_600_000 })).toBe('Time: the run has used 2.5 h of its 24 h cap; this milestone has run 0.3 h. Caps are backstops, not a budget: take the time and tokens the milestone needs, and do not stop early to save them.')
+    expect(paceLine(undefined)).toBe('Caps are backstops, not a budget: take the time and tokens the milestone needs, and do not stop early to save them.')
+  })
+  test('report_problem input needs a known kind and a detail, and defer gains environment (1.51.0)', () => {
+    expect(problemInput('tool', '  check exits 0 without tests ')).toEqual({ kind: 'tool', detail: 'check exits 0 without tests' })
+    expect(problemInput('weather', 'x')).toHaveProperty('deny')
+    expect(problemInput('harness', '')).toHaveProperty('deny')
+    expect(DEFER_CATEGORIES).toContain('environment')
+    expect(deferRule()).toContain('call mcp__auto-claude__report_problem and go on; defer only when it blocks the milestone')
+  })
+  test('the workflow rule says when delegation is worth it (1.51.0)', () => {
+    expect(WORKFLOW_RULE).toStartWith('Workflows and subagents: use them when the milestone splits into parts that each need their own context')
+    expect(WORKFLOW_RULE).toContain('otherwise work directly')
+    expect(loopPolicy()).toContain('otherwise work directly')
   })
 })
 

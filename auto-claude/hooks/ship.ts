@@ -175,11 +175,20 @@ export type Caps = { maxRounds: number; maxMerges: number; maxHours: number; max
 // with no limit: a 20-day run of 7 h trainings is not cut off at 72 h.
 // An always-on run counts both caps per cycle: a wake restarts startedAt and
 // records the merges so far in cycleBase.
-export function capReached(r: { merges: number; startedAt: number; waitedMs?: number; movingWaitedMs?: number; cycleBase?: { merges: number } }, caps: Caps, now: number): string | undefined {
-  if (r.merges - (r.cycleBase?.merges ?? 0) >= caps.maxMerges) return `the merge cap (${caps.maxMerges}) was reached`
+type Clocked = { startedAt: number; waitedMs?: number; movingWaitedMs?: number }
+
+function waitedOf(r: Clocked, caps: Pick<Caps, 'maxWaitHours'>): number {
   const moving = Math.min(r.movingWaitedMs ?? 0, r.waitedMs ?? 0)
-  const waited = moving + Math.min((r.waitedMs ?? 0) - moving, (caps.maxWaitHours ?? 0) * 3600_000)
-  if (now - r.startedAt - waited >= caps.maxHours * 3600_000) {
+  return moving + Math.min((r.waitedMs ?? 0) - moving, (caps.maxWaitHours ?? 0) * 3600_000)
+}
+
+// The working time the time cap counts (1.51.0: the builder is told it too).
+export const workedMs = (r: Clocked, caps: Pick<Caps, 'maxWaitHours'>, now: number): number => Math.max(0, now - r.startedAt - waitedOf(r, caps))
+
+export function capReached(r: Clocked & { merges: number; cycleBase?: { merges: number } }, caps: Caps, now: number): string | undefined {
+  if (r.merges - (r.cycleBase?.merges ?? 0) >= caps.maxMerges) return `the merge cap (${caps.maxMerges}) was reached`
+  const waited = waitedOf(r, caps)
+  if (workedMs(r, caps, now) >= caps.maxHours * 3600_000) {
     return `the time cap (${caps.maxHours} h${waited > 0 ? `, not counting ${Math.round(waited / 3600_000)} h of waiting` : ''}) was reached`
   }
   return undefined
