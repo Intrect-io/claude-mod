@@ -12,13 +12,13 @@ import type { ShipState } from '../types'
 import { ciEvent, cycleLine, DAY_MS, dayCapHit, dueSources, eventLines, failedRuns, issueEvent, lineGhIssues, MAX_EVENT_LINES, nextRunBlock, nextTimers, openIssues, recentMerges, sourcesOf, withCycle } from './standby'
 import { hostLoadWait } from './plan'
 import { addedLines, classifyDiff, commentsAdded, suppressionsAdded } from './verify'
-import { commentFindings, commentPassText, loopPolicy } from './loop'
+import { commentFindings, commentPassText, kickoffText as milestoneKickoff, loopPolicy } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
 import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
-import { deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
+import { AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
 import { age, liveLabel } from './live'
@@ -97,6 +97,25 @@ describe('plan', () => {
     const fixed = kickoffText('', 'origin/main', false, 'make ship')
     expect(fixed).toContain('auto-deploy.json is committed')
     expect(fixed).not.toContain('Deploy: <one shell command>')
+  })
+
+  test('every plan climbs above the aim instead of settling at it (1.48.0)', () => {
+    const k = kickoffText('finish the CLI', 'origin/main')
+    expect(k).toContain(AMBITION_LADDER)
+    expect(k).toContain('above the aim, not at it')
+    expect(AMBITION_LADDER).toContain('first rung, not the answer')
+    expect(AMBITION_LADDER).toContain('ask the same question of it. Repeat.')
+    expect(AMBITION_LADDER).toContain('Stop climbing only where the next rung needs the person')
+    expect(AMBITION_LADDER).toContain('those are drift, not ambition')
+    expect(AMBITION_LADDER).toContain('write the rungs you climbed')
+    const next = kickoffText('finish the CLI', 'origin/main', false, undefined, undefined, { runNo: 3, plan: 'p.md', queue: 'q.md', result: 'met' })
+    expect(next).toContain(AMBITION_LADDER)
+    expect(next).toContain("Run 2's Result is the floor of this run, not its target")
+    expect(next).toContain('name the rungs you tried in the reason')
+    expect(next).not.toContain('next most valuable step')
+    const replan = replanText(2, 'pytest -q', 'FAILED')
+    expect(replan).toContain('clear its gap with margin')
+    expect(replan).toContain("top rung")
   })
 
   test('the policy keeps the model from handing the run back to the person (P4, P5)', () => {
@@ -1314,6 +1333,17 @@ describe('suppressions and added comments (1.26.0)', () => {
     const p = loopPolicy()
     for (const s of ['Prove it works', 'Fix the root cause', 'Subtract before you add', 'Write no comment']) expect(p).toContain(s)
   })
+
+  test('the builder treats the check as the floor and names the next rung (1.48.0)', () => {
+    const p = loopPolicy()
+    expect(p).toContain('The check is the floor, not the target')
+    expect(p).toContain('then ask again of the improved result')
+    expect(p).toContain('Next rung: ...')
+    expect(p).not.toContain('smallest change')
+    const k = milestoneKickoff({ condition: 'add() returns a+b', check: 'pytest -q', worktree: '/r/worktrees/goal-1', branch: 'goal/1' } as Parameters<typeof milestoneKickoff>[0], 1)
+    expect(k).toContain('Passing is the floor')
+    expect(k).toContain('name that next rung in your last commit message')
+  })
 })
 
 describe('plan review (1.27.0)', () => {
@@ -1347,6 +1377,9 @@ describe('plan review (1.27.0)', () => {
     expect(text).toContain('Merged since the last plan: add() returns a+b')
     expect(text).toContain('git log --oneline -20 origin/main')
     expect(text).toContain('auto_plan_ready refuses a review that changes them')
+    expect(text).toContain('Then climb: is a pending line aimed lower than the Goal')
+    expect(text).toContain('"next rung" notes in the commit messages')
+    expect(text).toContain('never features it did not ask for: those you remove as drift')
   })
 })
 
