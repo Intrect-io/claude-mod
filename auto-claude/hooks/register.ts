@@ -19,7 +19,7 @@ import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS
 import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
-import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
+import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -2778,13 +2778,17 @@ async function recoverLoop($: EngineInterface, r: AutoRecord): Promise<void> {
 // Set at session start: a tick from a timer (a goal just finished, a build-only start).
 let tickNow: (() => Promise<void>) | undefined
 
+// The folder the session started in (1.53.0): a relative AUTO_CLAUDE_DRILL is read
+// against it, since the session's cwd follows the builder's `cd`.
+let startCwd: string | undefined
+
 // The drill view: the milestone guards for the folder AUTO_CLAUDE_DRILL names,
 // with AUTO_CLAUDE_DRILL_LINE standing for the milestone's line.
 async function drillView($: EngineInterface): Promise<(LoopView & { line: string }) | null> {
   const value = await $.env.get('AUTO_CLAUDE_DRILL').catch(() => undefined)
   if (value === undefined || value === null || value.trim() === '') return null
   const line = (await $.env.get('AUTO_CLAUDE_DRILL_LINE').catch(() => undefined)) ?? ''
-  const view = drillViewFor(value, await $.session.cwd(), line)
+  const view = drillViewFor(value, startCwd ?? (await $.session.cwd()), line)
   // A run session's .claude/goal-loop.deny holds these (ensureLines at start): the drill has them too (1.25.0).
   return view === null ? null : { ...view, extraDeny: [...DENY] }
 }
@@ -2910,6 +2914,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    startCwd = started.cwd
     await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | graph | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stop | resume' })
     await $.tool.register({
       name: READY_TOOL,
@@ -3044,7 +3049,7 @@ export const register: Register = (on, options) => {
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
     // A drill session reads as a run's (1.25.0): an eval measures the policy the run's model gets.
     if (r === undefined && (await drillView($)) !== null) {
-      const loop = (await drillLoop($)) ? [{ id: 'auto-claude:loop', text: loopPolicy(), scope: 'session' as const }] : []
+      const loop = (await drillLoop($)) ? [{ id: 'auto-claude:loop', text: `${loopPolicy()}\n${FLOOR_LINE}`, scope: 'session' as const }] : []
       return { ...composed, sections: [...composed.sections, { id: 'auto-claude:policy', text: POLICY, scope: 'session' as const }, ...loop] }
     }
     // Only the session running it is unattended; another one has a person in it.
