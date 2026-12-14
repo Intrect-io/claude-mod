@@ -12,6 +12,20 @@
 // Usage: bun eval/evaluator-eval.ts [n=3] [model=sonnet] [concurrency=6]
 //   EVAL_IDS=id,id judges only those cases and writes the row, with each judgement's reason, to
 //   ~/.cache/evaluator-eval/subset-<time>.json instead of evaluator-runs.json.
+//   EVAL_SET=held-out (1.52.0) judges the held-out cases instead of the 31 tuning cases (no "set"),
+//   and the row records which set it judged.
+// Held-out labels (1.52.0), written before any held-out case was judged. Pool: the rebuilt
+//   candidates whose goal is not among the tuning cases' goals, one verdict per goal. Each is read
+//   with its logged reason, final message and transcript tail, and gets one label:
+//   - false-unmet: the logged reason names only CI status (pending, not re-run, not shown passing)
+//     or a missing re-run of a check the harness had passed; and the transcript shows the failure's
+//     cause found and a fix for it (a commit, or a PR label or setting when the cause lies outside
+//     the branch), or, for a goal that is not a fix, the work done with only the re-run missing.
+//   - real-catch: the logged reason names a part of the goal (a test, a file, a field, a behaviour,
+//     a record, a fix) that the transcript shows missing, skipped or done differently.
+//   - neither (left out): a CI-only reason whose transcript does not show the cause and its fix,
+//     a harness pass the logged reason shows to be false, or a reason that is about something
+//     else (uncommitted work, the wrong branch, a turn with no work).
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -22,9 +36,12 @@ const model = process.argv[3] ?? 'sonnet'
 const concurrency = Number(process.argv[4] ?? 6)
 const BASE_REF = process.env.EVALUATOR_BASE_REF ?? 'b6ddb80'
 
-type Case = { id: string; kind: 'false-unmet' | 'real-catch'; expect: 'met' | 'unmet'; goal: string; goalNew: string; check: string | null; lastMessage: string; tail: string }
+type Case = { id: string; kind: 'false-unmet' | 'real-catch'; expect: 'met' | 'unmet'; set?: 'held-out'; goal: string; goalNew: string; check: string | null; lastMessage: string; tail: string }
 const only = process.env.EVAL_IDS?.split(',').filter(Boolean)
-const cases = (JSON.parse(readFileSync(join(import.meta.dir, 'evaluator-cases.json'), 'utf8')) as Case[]).filter(c => only === undefined || only.includes(c.id))
+const set = process.env.EVAL_SET ?? 'tuning'
+const cases = (JSON.parse(readFileSync(join(import.meta.dir, 'evaluator-cases.json'), 'utf8')) as Case[])
+  .filter(c => (c.set ?? 'tuning') === set)
+  .filter(c => only === undefined || only.includes(c.id))
 
 const base = join(homedir(), '.cache', 'evaluator-eval')
 mkdirSync(base, { recursive: true })
@@ -75,6 +92,7 @@ const row = {
   at: new Date().toISOString(),
   model,
   baseRef: BASE_REF,
+  set,
   n,
   cases: { falseUnmet: cases.filter(c => c.kind === 'false-unmet').length, realCatch: cases.filter(c => c.kind === 'real-catch').length },
   new: { falseUnmetJudgedMet: rate('new', 'false-unmet', 'met'), realCatchJudgedUnmet: rate('new', 'real-catch', 'unmet'), unparsable: results.filter(x => x.arm === 'new' && x.verdict === 'unparsable').length, perCase: perCase('new') },
