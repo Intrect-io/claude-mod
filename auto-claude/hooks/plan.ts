@@ -308,5 +308,5 @@ export function fixLine(goal: string, pr: number | undefined, reason: string, ch
   const what = pr !== undefined ? `PR #${pr}` : `branch ${branch}`
   const cause = reason.replace(/\s+/g, ' ').slice(0, 160)
 
-  return `- [ ] Make ${what} ("${goal.slice(0, 60)}") pass again: ${cause} :: check: ${check ?? 'true'} :: base: ${branch}`
+  return `- [ ] The cause of ${what}'s failure ("${goal.slice(0, 60)}") is fixed on this branch: ${cause}. auto-claude pushes it and runs CI again once this is met :: check: ${check ?? 'true'} :: base: ${branch}`
 }

@@ -138,7 +138,7 @@ export function commentPassText(found: CommentFindings, check?: string): string 
     'Narration of what the code does, banners, commented-out code and justifications of a workaround go. A comment that explains a surprise in this repository\'s own code goes too: make the code say it (a rename, a small extraction) only inside this milestone\'s files, otherwise name the surprise in the commit message. When you are unsure whether a keep applies, the comment goes.',
     'Each added suppression whose rule catches real bugs (type errors, unsafe any, floating promises, coverage of new code): remove it and fix the code the small way. If the fix needs a redesign, keep it with its reason on the same line and say so in the commit message.',
     'Do not edit test files, test infrastructure or lines this branch did not add, and do not change behaviour.',
-    check !== undefined ? `Then run the check again (\`${check}\`), commit, and end the turn.` : 'Then commit and end the turn.',
+    check !== undefined ? `Then commit and end the turn; the loop runs the check (\`${check}\`) again on what you leave.` : 'Then commit and end the turn.',
     'Found:',
     ...lines,
     ...(more > 0 ? [`- and ${more} more: \`git diff\` from where this milestone started shows them`] : []),
@@ -775,7 +775,10 @@ async function countUnmet($: EngineInterface, reason: string): Promise<{ checks:
 
 function blockText(reason: string, goal: Goal): string {
   return clip(
-    `Milestone not met (failed check ${goal.checks} of ${MAX_CHECKS}; at ${MAX_CHECKS} the milestone is held): ${reason}\nKeep working toward it: ${goal.condition}${goal.check ? `\nCheck: ${goal.check}` : ''}\nRe-run the check before you stop so its output is in the transcript.`,
+    `Milestone not met (failed check ${goal.checks} of ${MAX_CHECKS}; at ${MAX_CHECKS} the milestone is held): ${reason}
+Keep working toward it: ${goal.condition}${goal.check ? `
+Check (the loop runs it at your next stop): ${goal.check}` : '
+No check command judges this milestone: leave the real output that shows it is met in the transcript.'}`,
     BLOCK_CHARS,
   )
 }

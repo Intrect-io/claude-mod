@@ -12,7 +12,8 @@
 //     focus   in the 20-line case (lines 1-14 done, 15 building) drawn at 60 columns, node 15 is
 //             the only building node and its head is drawn once, among the first 20 lines
 //     header  the first drawn line carries N/M: N the lines marked [x], M every line of the queue,
-//             where a CI fix line (plan.ts fixLine: `Make PR #N ("...") pass again: ...` or
+//             where a CI fix line (plan.ts fixLine: `The cause of PR #N's failure ("...") is fixed on this branch: ...`,
+//             before 1.50.0 `Make PR #N ("...") pass again: ...`, or
 //             `Make branch B (...`) is part of its parent milestone and counts in neither
 //     final   the last node head drawn (a glyph, then a name) is exactly "Final check"
 //     distinct  two lines not marked [x] whose conditions differ never draw the same node text
@@ -295,7 +296,7 @@ const collapse = (s: string) => s.replace(/\s+/g, ' ').trim()
 type Result = { pass: boolean; failures: string[] }
 
 // A CI fix line, as plan.ts fixLine writes it: part of its parent milestone, not one of its own.
-const FIX_LINE = /^Make (?:PR #\d+|branch \S+) \(/
+const FIX_LINE = /^(?:Make (?:PR #\d+|branch \S+) \(|The cause of (?:PR #\d+|branch \S+)'s failure \()/
 const milestonesOf = (s: Scenario) => s.items.filter(i => !FIX_LINE.test(i.condition))
 // What the header must count: the milestone lines done ([x]) out of every milestone line.
 const doneOf = (s: Scenario) => milestonesOf(s).filter(i => i.mark === 'x').length

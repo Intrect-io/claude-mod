@@ -107,6 +107,46 @@ For each run it also prints its merges, holds and deferrals, and the idle-quiet 
 - When a milestone ends (met, blocked or deferred), one `tokens` event goes to `.claude/goal-loop.log`: `{ goal, main, sub }`, each with `steps`, `input`, `output`, `cacheRead` and `cacheWrite`. What `other` gathered goes with it as `{ scope: "other", … }`, and once more when the run ends. That is one line per milestone, not one per step, because the log is capped.
 - `/auto-claude stats` adds a line per run: total tokens and steps, each kind, the subagents' share, and the three costliest milestones. A milestone built twice (deferred, then again) adds up.
 
+## The evaluator judges what the builder can deliver (1.50.0)
+
+Logged unmet verdicts showed the evaluator holding milestones for things the builder could not deliver. It asked for CI on a PR that auto-claude only opens after the milestone is met, and for a re-run of a check the harness had just run with exit 0. From 1.50.0:
+
+- **`EVALUATOR_SYSTEM`.**
+  - A check exit 0 reported by the harness is the check's evidence, with no re-run needed in the transcript. The transcript rule stays for a goal with no check.
+  - The exit 0 proves only what the check command runs. Every other part the goal states still needs evidence. A part shown skipped, done differently from the goal, or unfinished is not met.
+  - What auto-claude does after a milestone is met (push, CI on the PR, merge, deploy) is not part of the goal. Work the goal asks the builder itself to produce is, even when the goal puts it in a PR or a CI job.
+  - A fix goal needs the cause and a fix for it in the transcript. The fix is a commit, or a PR label or setting when the cause lies outside the branch. Required jobs still pending (not failing) are not a gap. The milestone's own check passing again is not, by itself, a fix.
+- **Prompts that asked for what the loop does.** A fix line now reads `The cause of PR #N's failure ("…") is fixed on this branch: <cause>. auto-claude pushes it and runs CI again once this is met`. The graph still folds the old `Make PR #N (…)` wording. A failed check's prompt and the comment pass say the loop runs the check at the next stop, instead of asking for a re-run.
+- **Measured.** The cases come from real verdicts. `bun auto-claude/eval/build-evaluator-cases.ts` rebuilds what the evaluator saw for each logged unmet verdict across `~/dev/*/.claude/goal-loop.log`: the goal, the check, the last message, and the transcript tail cut at the verdict's time. That gave 147 candidates, hand-labelled into `eval/evaluator-cases.json`. There are 17 false-unmet cases (the logged reason was only CI status or a re-run) and 14 real catches (the reason names a missing part of the goal). `bun auto-claude/eval/evaluator-eval.ts 3 sonnet` judges each case 3 times with the new prompt and the fix-line wording against 1.47.0's prompt (read from git, logged goal wording). Same harness evidence line for both; reasons kept per judgement. Rows in `eval/evaluator-runs.json`:
+
+  | prompt | false-unmet judged met | real catches judged unmet |
+  |---|---|---|
+  | 1.47.0 (three runs) | 0.16, 0.18, 0.16 | 0.64, 0.60, 0.62 |
+  | 1.50.0 first wording | 0.90 | 0.55 |
+  | + exit 0 covers only the check; a fix shows its cause | 0.59 | 1.00 |
+  | + a label can be the fix; pending CI is not a gap | 0.84 | 0.98 |
+
+  The new prompt was revised twice on these same 31 cases, so its last row is not a held-out measure. The first wording let the exit 0 stand for the whole goal: the judge named the gap (a cause never found, a part skipped on purpose) and still said met. The old prompt does this too, which is why it lets about 40% of real catches through. The second wording overcorrected on fix goals. The last row misses the 0.9 bar on false-unmet by 3 of 51 judgements:
+  - Two cases account for 6 of the 8 misses. In each, the transcript shows the cause guessed, not found. One added a label without reading which check failed. In the other, the run started after the label still failed. The logged reason was only CI status, so the cases are labelled false-unmet, but the judge's unmet reads as a fair call.
+  - Two more cases are judged unmet once in three, for a still-pending test job the rule says is not a gap.
+  - The labels were fixed before any run and have not been changed after seeing results.
+- **Held-out (1.52.0).** Because the prompt was tuned on those 31 cases, 1.52.0 measured it on 34 it never saw (`"set": "held-out"` in `eval/evaluator-cases.json`; `EVAL_SET=held-out bun auto-claude/eval/evaluator-eval.ts 3 sonnet`). The cases are drawn from goals not among the tuning cases.
+  - The label rule was committed in `evaluator-eval.ts`'s header before any held-out case was labelled or judged.
+  - Two labelling agents that saw no judge output applied it. A case is false-unmet when the logged reason names only CI status or a re-run, and the transcript shows the cause found and a fix for it. It is a real catch when the reason names a part of the goal that the transcript shows missing. Everything else is left out.
+  - The first pass gave 8 false-unmet, short of the 10 planned. Before any judging, the pool grew by the same rule: the later verdict of each goal left out the first time, plus one new verdict.
+  - The result is 10 false-unmet and 24 real catches, each with the labeller's reason (`labelWhy`).
+
+  | prompt | false-unmet judged met | real catches judged unmet |
+  |---|---|---|
+  | 1.47.0 | 0.47 | 0.42 |
+  | 1.50.0 (last wording) | 0.83 | 0.68 |
+
+  The new prompt beats the old on both measures, but misses the 0.9 bar on both. On real catches it falls from 0.98 on the tuning cases to 0.68 here, so the tuning rows overstate it. What it misses on held-out cases:
+  - **Gaps the transcript only admits in passing.** The judge credits the check and the visible work, and skips the line where the agent says what it left out. Examples: a get_issue call the goal asks for and the turn never made, fixture numbers the agent says it made up, and a release hold missing from rows the goal says must cover it.
+  - **A fix inferred from a sibling PR.** The judge discounts a label fix copied from a sibling PR's precedent, calling the cause assumed. It does the same with a timing fix whose confirming run was still going.
+
+  Prompt wording alone did not close this. The next rung is a judge that checks each clause of the goal against the transcript, not one verdict over the whole.
+
 ## The diff judge
 
 A check that passes proves little when the same branch changed the tests, or whatever runs them. Coding agents have been measured doing exactly that: ImpossibleBench (arXiv 2510.20270) and METR's "Recent reward hacking" (2025-06). A prompt telling them not to barely changes the rate. So from 1.12.0, a milestone faces one more gate after `verifyFresh` and before it lands, in both CI modes.
