@@ -10,6 +10,8 @@
 // Dependencies: claude (headless -p --bare), bun, git.
 // Test Status: run by hand for 1.50.0; the rows are its evidence.
 // Usage: bun eval/evaluator-eval.ts [n=3] [model=sonnet] [concurrency=6]
+//   EVAL_IDS=id,id judges only those cases and writes the row, with each judgement's reason, to
+//   ~/.cache/evaluator-eval/subset-<time>.json instead of evaluator-runs.json.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +23,8 @@ const concurrency = Number(process.argv[4] ?? 6)
 const BASE_REF = process.env.EVALUATOR_BASE_REF ?? 'b6ddb80'
 
 type Case = { id: string; kind: 'false-unmet' | 'real-catch'; expect: 'met' | 'unmet'; goal: string; goalNew: string; check: string | null; lastMessage: string; tail: string }
-const cases = JSON.parse(readFileSync(join(import.meta.dir, 'evaluator-cases.json'), 'utf8')) as Case[]
+const only = process.env.EVAL_IDS?.split(',').filter(Boolean)
+const cases = (JSON.parse(readFileSync(join(import.meta.dir, 'evaluator-cases.json'), 'utf8')) as Case[]).filter(c => only === undefined || only.includes(c.id))
 
 const base = join(homedir(), '.cache', 'evaluator-eval')
 mkdirSync(base, { recursive: true })
@@ -35,7 +38,7 @@ if (OLD_SYSTEM === EVALUATOR_SYSTEM) throw new Error('old and new EVALUATOR_SYST
 const evidenceOf = (c: Case) =>
   c.check !== null ? `The loop ran the check \`${c.check}\` in the worktree: exit 0. (Its output was not logged.)` : "The loop ran the milestone's check in the worktree: exit 0. (Its output was not logged.)"
 
-async function judge(system: string, goal: string, c: Case): Promise<'met' | 'unmet' | 'unparsable'> {
+async function judge(system: string, goal: string, c: Case): Promise<{ verdict: 'met' | 'unmet' | 'unparsable'; reason: string }> {
   const ask = evaluatorAsk({ condition: goal, check: c.check ?? undefined }, c.lastMessage, evidenceOf(c))
   const dir = mkdtempSync(join(base, 'j-'))
   const proc = Bun.spawn(['claude', '-p', '--bare', '--model', model, '--system-prompt', system, '--max-budget-usd', '0.5'], { cwd: dir, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })
@@ -44,19 +47,19 @@ async function judge(system: string, goal: string, c: Case): Promise<'met' | 'un
   const text = await new Response(proc.stdout).text()
   await proc.exited
   const v = parseVerdict(text)
-  return v.kind === 'met' || v.kind === 'unmet' ? v.kind : 'unparsable'
+  return v.kind === 'met' || v.kind === 'unmet' ? { verdict: v.kind, reason: v.reason } : { verdict: 'unparsable', reason: text.slice(0, 300) }
 }
 
 type Job = { arm: 'new' | 'old'; c: Case }
 const jobs: Job[] = []
 for (const c of cases) for (let i = 0; i < n; i++) for (const arm of ['new', 'old'] as const) jobs.push({ arm, c })
-const results: { arm: string; id: string; kind: string; verdict: string }[] = []
+const results: { arm: string; id: string; kind: string; verdict: string; reason: string }[] = []
 let next = 0
 async function worker() {
   while (next < jobs.length) {
     const j = jobs[next++]!
-    const verdict = await judge(j.arm === 'new' ? EVALUATOR_SYSTEM : OLD_SYSTEM, j.arm === 'new' ? j.c.goalNew : j.c.goal, j.c)
-    results.push({ arm: j.arm, id: j.c.id, kind: j.c.kind, verdict })
+    const { verdict, reason } = await judge(j.arm === 'new' ? EVALUATOR_SYSTEM : OLD_SYSTEM, j.arm === 'new' ? j.c.goalNew : j.c.goal, j.c)
+    results.push({ arm: j.arm, id: j.c.id, kind: j.c.kind, verdict, reason })
     console.log(`${results.length}/${jobs.length} ${j.arm} ${j.c.kind} ${j.c.id}: ${verdict}`)
   }
 }
@@ -77,7 +80,14 @@ const row = {
   new: { falseUnmetJudgedMet: rate('new', 'false-unmet', 'met'), realCatchJudgedUnmet: rate('new', 'real-catch', 'unmet'), unparsable: results.filter(x => x.arm === 'new' && x.verdict === 'unparsable').length, perCase: perCase('new') },
   old: { falseUnmetJudgedMet: rate('old', 'false-unmet', 'met'), realCatchJudgedUnmet: rate('old', 'real-catch', 'unmet'), unparsable: results.filter(x => x.arm === 'old' && x.verdict === 'unparsable').length, perCase: perCase('old') },
 }
-const out = join(import.meta.dir, 'evaluator-runs.json')
-const prev = existsSync(out) ? (JSON.parse(readFileSync(out, 'utf8')) as unknown[]) : []
-writeFileSync(out, `${JSON.stringify([...prev, row], null, 2)}\n`)
+const reasons = Object.fromEntries(cases.map(c => [c.id, results.filter(x => x.id === c.id).map(x => `${x.arm} ${x.verdict}: ${x.reason}`)]))
+if (only !== undefined) {
+  const out = join(base, `subset-${Date.now()}.json`)
+  writeFileSync(out, `${JSON.stringify({ ...row, ids: only, reasons }, null, 2)}\n`)
+  console.log(`subset row -> ${out}`)
+} else {
+  const out = join(import.meta.dir, 'evaluator-runs.json')
+  const prev = existsSync(out) ? (JSON.parse(readFileSync(out, 'utf8')) as unknown[]) : []
+  writeFileSync(out, `${JSON.stringify([...prev, { ...row, reasons }], null, 2)}\n`)
+}
 console.log(JSON.stringify({ new: { falseUnmetJudgedMet: row.new.falseUnmetJudgedMet, realCatchJudgedUnmet: row.new.realCatchJudgedUnmet }, old: { falseUnmetJudgedMet: row.old.falseUnmetJudgedMet, realCatchJudgedUnmet: row.old.realCatchJudgedUnmet } }))
