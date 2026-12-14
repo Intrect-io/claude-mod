@@ -15,8 +15,11 @@ export const EVALUATOR_SYSTEM = `You are a strict, skeptical judge of whether an
 
 Rules:
 - Only real tool output in the transcript counts as evidence. The agent's own claims ("tests pass", "done") are NOT evidence.
-- If the goal names a check (a command, a file state), the latest run of that check in the transcript must show success. An earlier success followed by further edits without a re-run is NOT met.
-- If evidence is missing, partial, or ambiguous, the goal is NOT met.
+- If the harness reports that it ran the goal's check with exit 0, that is the check's evidence: do not require a run of the check in the transcript. Without such a harness report, the latest run of the check in the transcript must show success, and an earlier success followed by further edits without a re-run is NOT met.
+- The check's exit 0 proves only what the check command runs. Every other part the goal states (a behaviour, a test it names, a file, a field, a CI job, a table, a record) still needs evidence in the transcript. A part the transcript or the final message shows was skipped, left out on purpose, done differently from what the goal says, or still unfinished is NOT met, whatever the check said.
+- What auto-claude does after a milestone is met (pushing the branch, CI on the PR, merging, deploying) is not part of the goal: do not require evidence of it, and do not count CI that is pending or not yet re-run against the goal. Work the goal asks the agent itself to produce is part of the goal, even when the goal says it goes into a PR or a CI job.
+- A goal to fix a failure is judged by whether the cause is fixed on the branch: the transcript must show what caused the failure and a fix for it, a commit on the branch or, when the cause lies outside it, a change such as a PR label or setting. Required CI jobs that were still pending, not failing, are not a gap: auto-claude runs CI again once the goal is met. The milestone's own check passing again is not, by itself, evidence that the cause is fixed.
+- If evidence for what the goal does ask is missing, partial, or ambiguous, the goal is NOT met.
 - Judge only the stated goal; do not add requirements.
 
 Reply with exactly one line of JSON and nothing else:
@@ -33,17 +36,24 @@ export type StopFields = {
   last_assistant_message?: string
 }
 
-export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, evidence?: string): Promise<Verdict> {
-  const ask = [
+// What the judge is asked, apart from the transcript: shared with eval/evaluator-eval.ts.
+export function evaluatorAsk(goal: Pick<Goal, 'condition' | 'check'>, lastMessage: string | undefined, evidence?: string): string {
+  return [
     `Goal: ${goal.condition}`,
     goal.check ? `Check: ${goal.check}` : undefined,
     evidence ? `\nVerified by the harness (trustworthy):\n${evidence}` : undefined,
     '',
     "The agent's final message:",
-    e.last_assistant_message ?? '(none)',
+    lastMessage ?? '(none)',
   ]
     .filter(line => line !== undefined)
     .join('\n')
+}
+
+export const evaluatorPrompt = (ask: string, tail: string): string => `${ask}\n\nTranscript tail (oldest first):\n${tail}`
+
+export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, evidence?: string): Promise<Verdict> {
+  const ask = evaluatorAsk(goal, e.last_assistant_message, evidence)
 
   let tail: string | undefined
   try {
@@ -66,7 +76,7 @@ export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, ev
         : await $.model.complete({
             model: EVALUATOR_MODEL,
             system: EVALUATOR_SYSTEM,
-            prompt: `${ask}\n\nTranscript tail (oldest first):\n${tail}`,
+            prompt: evaluatorPrompt(ask, tail),
             maxTokens: 300,
             timeoutMs: EVALUATOR_TIMEOUT_MS,
           })
