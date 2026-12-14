@@ -1591,6 +1591,8 @@ describe('the evaluator judges what the builder can deliver (1.50.0)', () => {
     expect(EVALUATOR_SYSTEM).toContain("The check's exit 0 proves only what the check command runs.")
     expect(EVALUATOR_SYSTEM).toContain('is not, by itself, evidence that the cause is fixed')
     expect(EVALUATOR_SYSTEM).toContain('even when the goal says it goes into a PR or a CI job')
+    expect(EVALUATOR_SYSTEM).toContain('a change such as a PR label or setting')
+    expect(EVALUATOR_SYSTEM).toContain('still pending, not failing, are not a gap')
     const ask = evaluatorAsk({ condition: 'add() works', check: 'pytest -q' }, 'done', 'The loop ran the check `pytest -q`: exit 0.')
     expect(ask).toContain('Verified by the harness (trustworthy):')
     expect(evaluatorPrompt(ask, 'TAIL')).toBe(`${ask}\n\nTranscript tail (oldest first):\nTAIL`)
