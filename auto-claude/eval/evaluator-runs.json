@@ -1,0 +1,336 @@
+[
+  {
+    "at": "2026-12-14T14:09:46.766Z",
+    "model": "sonnet",
+    "baseRef": "b6ddb80",
+    "n": 3,
+    "cases": {
+      "falseUnmet": 17,
+      "realCatch": 14
+    },
+    "new": {
+      "falseUnmetJudgedMet": 0.9019607843137255,
+      "realCatchJudgedUnmet": 0.5476190476190477,
+      "unparsable": 0,
+      "perCase": {
+        "de-artifact-20261125060720": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261202153052": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261207093358": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261109031706": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261109070015": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261110151938": [
+          "met",
+          "unmet",
+          "met"
+        ],
+        "vega-agent-20261111074532": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261111085538": [
+          "met",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111140633": [
+          "unmet",
+          "unmet",
+          "met"
+        ],
+        "vega-agent-20261115062913": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115090821": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115095140": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115101823": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115104329": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115110300": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261126002039": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-platform-20261123101443": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261111135611": [
+          "unmet",
+          "unmet",
+          "met"
+        ],
+        "de-artifact-20261121175454": [
+          "unmet",
+          "unmet",
+          "met"
+        ],
+        "de-artifact-20261123180804": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261125021625": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261204235153": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261120100224": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261209144547": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115053857": [
+          "met",
+          "met",
+          "met"
+        ],
+        "enzyme-20261115055352": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "artifact-meter-20261208142652": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-plugin-20261129174027": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-platform-20261125143024": [
+          "unmet",
+          "met",
+          "met"
+        ],
+        "vendy-kr-20261104043841": [
+          "met",
+          "met",
+          "met"
+        ],
+        "CC-Router-20261119060244": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ]
+      }
+    },
+    "old": {
+      "falseUnmetJudgedMet": 0.1568627450980392,
+      "realCatchJudgedUnmet": 0.6428571428571429,
+      "unparsable": 0,
+      "perCase": {
+        "de-artifact-20261125060720": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261202153052": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261207093358": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261109031706": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261109070015": [
+          "met",
+          "met",
+          "unmet"
+        ],
+        "vega-agent-20261110151938": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111074532": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111085538": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111140633": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115062913": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115090821": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115095140": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115101823": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115104329": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115110300": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261126002039": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "intrect-platform-20261123101443": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261111135611": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261121175454": [
+          "met",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261123180804": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261125021625": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261204235153": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261120100224": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261209144547": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115053857": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261115055352": [
+          "unmet",
+          "met",
+          "unmet"
+        ],
+        "artifact-meter-20261208142652": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-plugin-20261129174027": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-platform-20261125143024": [
+          "unmet",
+          "met",
+          "unmet"
+        ],
+        "vendy-kr-20261104043841": [
+          "met",
+          "met",
+          "met"
+        ],
+        "CC-Router-20261119060244": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ]
+      }
+    }
+  }
+]
