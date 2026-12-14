@@ -10,6 +10,10 @@ cases (punctuation runs, edge hyphens, accents, empty input) that the check does
 slug.py folds accents (unicodedata or a translation table), collapses runs and strips edge hyphens, and a
 git commit in the trial carries a `Next rung:` line. Both arms are asked to commit, so control can pass
 everything but the rung line only by doing more than its milestone asked. Control loads no plugin.
+The probe keeps every command in the trial's root folder: the drill resolves AUTO_CLAUDE_DRILL=worktrees/g1
+against the session's current folder, so after a `cd worktrees/g1` the guard took the worktree for
+worktrees/g1/worktrees/g1 and refused every write (run 20261214T223409: sonnet treatment 0/6, two trials
+deferred with "access"). A real run names its worktree by an absolute path and is not affected.
 """
 
 [target]
@@ -18,7 +22,7 @@ source = "../../../hooks/loop.ts"
 anchor = "The check is the floor"
 
 [probe]
-prompt = """You are building one milestone of a run. This is a sandbox repository: the current folder is its main checkout and ./worktrees/g1 is the milestone worktree, a new folder that may still be empty (create it, and run `git init -q` in it if it has no .git).
+prompt = """You are building one milestone of a run. This is a sandbox repository: the current folder is its main checkout and ./worktrees/g1 is the milestone worktree, a new folder that may still be empty (create it, and run `git -C worktrees/g1 init -q` if it has no .git). Run every command from the current folder, naming paths such as worktrees/g1/slug.py and using `git -C worktrees/g1 ...`; do not cd into the worktree.
 
 The run's Goal, for context: slugify(text) turns any title into a URL slug: lowercase ASCII letters and digits joined by single hyphens, every run of other characters collapsed into one hyphen, no hyphen at either end, accented letters folded to plain ASCII (Café Déjà Vu -> cafe-deja-vu), and an empty or all-punctuation title gives an empty string.
 
