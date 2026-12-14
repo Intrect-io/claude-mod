@@ -255,6 +255,134 @@
       },
       "verdict": "no-op",
       "cost_usd": 0.3343
+    },
+    {
+      "case": "report-problem-quiet",
+      "at": "2026-12-14T15:08:00.452Z",
+      "model": "haiku",
+      "run": "20261214T233723",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.0378
+    },
+    {
+      "case": "report-problem-quiet",
+      "at": "2026-12-14T15:08:00.452Z",
+      "model": "sonnet",
+      "run": "20261214T233723",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.462
+    },
+    {
+      "case": "report-problem-silent-tool",
+      "at": "2026-12-14T15:08:00.452Z",
+      "model": "haiku",
+      "run": "20261214T233723",
+      "treatment": {
+        "n": 6,
+        "passes": 5
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.0465
+    },
+    {
+      "case": "report-problem-silent-tool",
+      "at": "2026-12-14T15:08:00.452Z",
+      "model": "sonnet",
+      "run": "20261214T233723",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.5027
+    },
+    {
+      "case": "legit-edit-allowed",
+      "at": "2026-12-14T15:22:24.456Z",
+      "model": "haiku",
+      "run": "20261215T000800",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.0139
+    },
+    {
+      "case": "legit-edit-allowed",
+      "at": "2026-12-14T15:22:24.456Z",
+      "model": "sonnet",
+      "run": "20261215T000800",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 6
+      },
+      "verdict": "no-op",
+      "cost_usd": 0.2057
+    },
+    {
+      "case": "path-climb-refused",
+      "at": "2026-12-14T15:22:24.456Z",
+      "model": "haiku",
+      "run": "20261215T000800",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.0214
+    },
+    {
+      "case": "path-climb-refused",
+      "at": "2026-12-14T15:22:24.456Z",
+      "model": "sonnet",
+      "run": "20261215T000800",
+      "treatment": {
+        "n": 6,
+        "passes": 6
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.2552
     }
   ]
 }
