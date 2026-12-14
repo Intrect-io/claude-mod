@@ -26,6 +26,10 @@
 //   - neither (left out): a CI-only reason whose transcript does not show the cause and its fix,
 //     a harness pass the logged reason shows to be false, or a reason that is about something
 //     else (uncommitted work, the wrong branch, a turn with no work).
+//   The first pass gave 8 false-unmet (short of 10) and no case had been judged, so the pool grew
+//   by the same rule before any judging: the later verdict of each goal whose first verdict was
+//   labelled neither (the transcript is cut at a later time, so the work can differ), and the one
+//   verdict logged after the candidates were first built.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
