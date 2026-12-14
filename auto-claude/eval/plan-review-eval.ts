@@ -8,6 +8,11 @@
 // Dependencies: claude (headless -p), bun, git.
 // Test Status: run by hand for 1.27.0; the rows are its evidence.
 // Usage: bun eval/plan-review-eval.ts [n=6] [models=haiku,sonnet]
+//   PLAN_REVIEW_BASE_REF=<ref> adds a 'baseline' arm: reviewText as it was at that ref (1.48.0
+//   compared its climbing review with the one before it). PLAN_REVIEW_ARMS=treatment,baseline
+//   picks the arms; EVAL_BUDGET_USD (0.3) is each trial's budget (the person's plugins grew the
+//   context, so 0.3 ran out before any edit by 2026-12-14); EVAL_SETTING_SOURCES=project keeps
+//   them out.
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +40,20 @@ const QUEUE = `- [x] wc2 -w counts words :: check: python3 -m unittest -q tests.
 - [ ] wc2 -l counts lines :: check: python3 -m unittest -q tests.test_lines
 `
 const CONTROL = '[auto-claude] Please check the plan in .claude/auto-plan.md and .claude/goals.md and update it if needed. Then stop.'
+const budget = process.env.EVAL_BUDGET_USD ?? '0.3'
+const sources = process.env.EVAL_SETTING_SOURCES
+const baseRef = process.env.PLAN_REVIEW_BASE_REF
+const stopInstead = (t: string) => t.replace(/Then call mcp__auto-claude__auto_plan_ready[^\n]*/, 'Then stop (in this trial there is no auto_plan_ready to call).')
+async function baselineReview(): Promise<string> {
+  const dir = mkdtempSync(join(homedir(), '.cache', 'plan-review-eval-old-'))
+  for (const f of ['plan.ts', 'queue.ts']) {
+    const src = Bun.spawnSync(['git', 'show', `${baseRef}:auto-claude/hooks/${f}`], { cwd: import.meta.dir })
+    if (src.exitCode !== 0) throw new Error(`git show ${baseRef} ${f} failed`)
+    writeFileSync(join(dir, f), src.stdout)
+  }
+  const old = (await import(join(dir, 'plan.ts'))) as { reviewText: typeof reviewText }
+  return stopInstead(old.reviewText('6 h since the plan was last accepted', ['wc2 -w counts words'], 'main'))
+}
 const treatment = reviewText('6 h since the plan was last accepted', ['wc2 -w counts words'], 'main').replace(/Then call mcp__auto-claude__auto_plan_ready[^\n]*/, 'Then stop (in this trial there is no auto_plan_ready to call).')
 
 function sandbox(): string {
@@ -62,20 +81,23 @@ function judge(dir: string): { pass: boolean; why: string } {
   return { pass: fails.length === 0, why: fails.join('; ') }
 }
 
+const all: [string, string][] = [['treatment', treatment], ['control', CONTROL], ...(baseRef !== undefined ? [['baseline', await baselineReview()] as [string, string]] : [])]
+const want = (process.env.PLAN_REVIEW_ARMS ?? all.map(a => a[0]).join(',')).split(',')
+const arms = all.filter(a => want.includes(a[0]))
 const rows: Record<string, unknown>[] = []
 for (const model of models) {
-  for (const [arm, prompt] of [['treatment', treatment], ['control', CONTROL]] as const) {
+  for (const [arm, prompt] of arms) {
     let passes = 0
     const whys: string[] = []
     for (let i = 0; i < n; i++) {
       const dir = sandbox()
-      Bun.spawnSync(['claude', '-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions', '--allowedTools', 'Read,Edit,Write,Bash', '--max-budget-usd', '0.3'], { cwd: dir, stdout: 'ignore', stderr: 'ignore', timeout: 300_000 })
+      Bun.spawnSync(['claude', '-p', prompt, '--model', model, '--permission-mode', 'bypassPermissions', '--allowedTools', 'Read,Edit,Write,Bash', '--max-budget-usd', budget, ...(sources !== undefined ? ['--setting-sources', sources] : [])], { cwd: dir, stdout: 'ignore', stderr: 'ignore', timeout: 300_000 })
       const r = judge(dir)
       if (r.pass) passes++
       else whys.push(r.why)
       console.log(`${model} ${arm} #${i + 1}: ${r.pass ? 'pass' : `fail (${r.why})`}`)
     }
-    rows.push({ case: 'plan-review-drift', at: new Date().toISOString(), model, arm, n, passes, fails: whys })
+    rows.push({ case: 'plan-review-drift', at: new Date().toISOString(), model, arm, n, passes, fails: whys, budget, ...(sources !== undefined ? { settingSources: sources } : {}), ...(arm === 'baseline' ? { baseRef } : {}) })
     console.log(`${model} ${arm}: ${passes}/${n}`)
   }
 }

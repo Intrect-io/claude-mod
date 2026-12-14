@@ -138,6 +138,22 @@ export const READY_TOOL = 'auto_plan_ready'
 // A run being planned that finds nothing worth a run left ends with this instead.
 export const RUN_DONE_TOOL = 'auto_run_done'
 
+// How every plan sets its bar (1.48.0): not the adequate answer at the adequate
+// level, but a recursive climb above the aim. A draft that satisfies the aim is
+// rung 1; each rung asks what would make the last one look small and becomes
+// the Goal; the climb ends only where the next rung needs the person or cannot
+// be written as a runnable check, so the Final check enforces the top rung.
+// Higher means higher on the measure the aim cares about, never features the
+// aim did not ask for (the plan review still prunes those as drift).
+export const AMBITION_LADDER = [
+  'Set the bar by climbing, never by settling. A plan that merely satisfies the aim is the first rung, not the answer:',
+  '1. Draft the end state that fully meets the aim.',
+  '2. Ask what end state would make that draft look small: an order of magnitude better on the measure the aim cares about (correct in the general case, not only the checked one; measured, not assumed; faster, broader, harder to break; usable by more people and other tools). Not more features beside the aim: those are drift, not ambition.',
+  '3. Make that the Goal and ask the same question of it. Repeat.',
+  '4. Stop climbing only where the next rung needs the person (credentials, money, hardware, an irreversible step) or cannot be proven by a runnable shell command. The highest rung that still has such a command is the ## Goal; that command is the Final check; every milestone check is held to that rung, never to the first draft.',
+  'Under ## Decisions write the rungs you climbed, one line each, and why you stopped where you did.',
+].join('\n')
+
 // The run before a continued one: its number, its archived plan and queue, its Result line.
 export type PreviousRun = { runNo: number; plan: string; queue: string; result: string }
 
@@ -168,15 +184,18 @@ export function kickoffText(hint: string, base: string, noRemote = false, fixedD
           `[auto-claude] Run ${previous.runNo - 1} finished, so auto-claude goes on by itself: plan run ${previous.runNo} now; build nothing yet. Nobody restarts runs by hand overnight; this is that restart.`,
           `Run ${previous.runNo - 1}: ${previous.result}`,
           `Its plan and milestones are archived in ${previous.plan} and ${previous.queue}. Read its ## Goal, ## Decisions and ## Result first; never plan again what it met.`,
-          hint !== '' ? `The person's aim for these runs: ${hint}. Plan the next most valuable step toward its long-term end state.` : 'No aim was given: plan the next most valuable step toward what this repository is evidently for.',
-          `If nothing worth a run is left that can be done without the person (what remains needs credentials, a decision, hardware or money), call mcp__auto-claude__${RUN_DONE_TOOL} with that reason instead of planning busywork.`,
+          hint !== '' ? `The person's aim for these runs: ${hint}.` : 'No aim was given: the aim is what this repository is evidently for.',
+          `Run ${previous.runNo - 1}'s Result is the floor of this run, not its target: start the climb below from what it met and plan the highest rung above it.`,
+          `Call mcp__auto-claude__${RUN_DONE_TOOL} only when the climb finds no rung above run ${previous.runNo - 1}'s Result that can be built and checked without the person (what remains needs credentials, a decision, hardware or money), and name the rungs you tried in the reason. Busywork is not a rung: polishing what already met its check without a measure it now beats is not ambition.`,
         ]
   return [
     ...opening,
     'Read the situation: README and docs, plan.md / IMPROVEMENTS.md / TODO notes, git log and status, open PRs and issues (Linear too if this repo maps to a project), and failing tests.',
     'An open PR of this repository (not from a fork) that already does a milestone\'s work is adopted, not rebuilt: end that line with ` :: pr: <number>`. auto-claude then ships the PR as it is (its CI, the line\'s check in a fresh checkout, the diff judge) and squash-merges it, keeping its branch; if it cannot land, its work is carried onto a goal branch by itself.',
-    'Aim at the long-term end state of the whole work, not a first step. Then write two files in the repository root:',
-    '1. .claude/auto-plan.md: ## Goal (the end state, with its quality bar), a line `Final check: <one shell command that passes only when the whole goal is met>`, the deploy lines below, ## Milestones (ordered, why each), ## Decisions (empty for now).',
+    'Aim at the long-term end state of the whole work, not a first step, and above the aim, not at it.',
+    AMBITION_LADDER,
+    'Then write two files in the repository root:',
+    '1. .claude/auto-plan.md: ## Goal (the top rung, with its quality bar), a line `Final check: <one shell command that passes only when the whole goal is met>`, the deploy lines below, ## Milestones (ordered, why each), ## Decisions (empty for now).',
     `2. .claude/goals.md: one line per milestone, in order: \`- [ ] <milestone end state> :: check: <shell command that proves it>\`. Each milestone is one reviewable PR, built in its own worktree from ${base} after the earlier milestones are merged, so each check must pass from such a checkout. State only what is true on the milestone's own branch: never \"merged\", \"pushed\", \"PR opened\" or \"deployed\" (that happens after it is met).`,
     'A milestone that needs something with its own clock first (a training run, a cache build, a file an earlier milestone lands on the default branch) adds, after its check, `:: after: <shell command that exits 0 once it is done>` and optionally `:: alive: <command that fails if the job died>` and `:: within: <12h>`, and for a training run or any job over an hour `:: progress: <command whose last line says how far it is>` (exit 2 when it looks wrong) with an optional `:: every: <1h>`. Examples: `:: after: grep -q "CACHE DONE" ~/data/m21/cache.log :: alive: tmux has-session -t m21cache :: progress: tail -1 ~/data/m21/cache.log :: within: 8h`, `:: after: git cat-file -e origin/main:docs/m22/final.json`. auto-claude polls it, reports the progress to the person, builds other milestones meanwhile and starts the line when it passes; the run does not end while lines wait. Never write such a condition in prose, and never test the host\'s load or uptime (the person\'s own jobs keep it busy all night).',
     ...deployRules(fixedDeploy),
@@ -196,7 +215,7 @@ export function replanText(round: number, finalCheck: string, output: string, li
     output.slice(-3000),
     '```',
     ...(linearBrief !== undefined ? [linearBrief] : []),
-    'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
+    'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Do not plan lines that only scrape the failing output past the check: find why the plan fell short, plan each line to clear its gap with margin (the general case, not the one failing case), and hold its check to the Goal\'s top rung. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
     `Then call mcp__auto-claude__${READY_TOOL}; the run continues with them. Decide yourself; nobody is watching.`,
   ].join('\n')
 }
@@ -244,6 +263,7 @@ export function reviewText(why: string, merged: readonly string[], defaultRef: s
     `1. Read ## Goal and ## Decisions in .claude/auto-plan.md, .claude/goals.md, and what landed since (\`git log --oneline -20 ${defaultRef}\`).`,
     ...(merged.length > 0 ? [`   Merged since the last plan: ${merged.slice(-10).join('; ')}`] : []),
     '2. Attack the premise of the pending lines: do they still lead to the Goal? Did what merged change what the rest needs? Is a line drifting from the aim, now unneeded, or missing something the Goal needs?',
+    '   Then climb: is a pending line aimed lower than the Goal\'s top rung, or below what the merged work showed is possible (read the "next rung" notes in the commit messages)? Raise its end state and its check, ask the same of the raised line, and stop only where the next rise needs the person or has no runnable check. Higher means further toward the Goal, never features it did not ask for: those you remove as drift.',
     '3. Change only the pending lines in goals.md (edit, reorder, remove, add). Leave ## Goal, the Final check, Deploy, Smoke check and CodeQL lines, and every done or blocked line as they are; auto_plan_ready refuses a review that changes them.',
     '4. Under ## Decisions write one dated line: what you checked and what you changed, or "no change" and why.',
     `Then call mcp__auto-claude__${READY_TOOL}; the run goes on. Decide yourself; nobody is watching.`,

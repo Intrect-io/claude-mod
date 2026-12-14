@@ -635,7 +635,8 @@ const PRINCIPLES = (): string =>
   [
     '- Prove it works: run the real thing the milestone delivers (the command, the endpoint, the build) and leave its output in the transcript. A passing proxy is not the proof.',
     '- Fix the root cause: reproduce a failure and find why before changing code. Never add a guard, retry or catch that only hides the symptom.',
-    '- Subtract before you add: delete what your change makes dead or superseded instead of building beside it, and make the smallest change that meets the milestone.',
+    '- Subtract before you add: delete what your change makes dead or superseded instead of building beside it.',
+    "- The check is the floor, not the target. Once it passes, ask what would make this milestone's outcome clearly better toward the run's Goal (correct in the general case, not only the checked one; failure modes closed; measured, not assumed), do it on this branch with proof, then ask again of the improved result. Stop climbing only where the next rise belongs to another milestone, is a feature the Goal never asked for, or cannot be proven by a run. Name the next rung you did not take in the last commit message (`Next rung: ...`) so the plan review can raise the queue.",
     `- Write no comment that narrates the code, draws a banner or defends a workaround, and add no lint, type or coverage suppression to get past a check.${commentPassOn ? ' Before the milestone is judged, the loop asks once for a pass over the comments and suppressions this branch added.' : ''}`,
   ].join('\n')
 
@@ -645,6 +646,7 @@ export function kickoffText(current: LoopCurrent, seq: number): string {
     current.check
       ? `Check (the loop runs it in the worktree at every stop; it must exit 0): ${current.check}`
       : 'No check command: an independent evaluator judges the milestone from the transcript, so leave real evidence.',
+    'Passing is the floor: once the milestone is met, keep raising its outcome toward the Goal until the next rise leaves this milestone or has no proof, and name that next rung in your last commit message.',
     `Work ONLY in the git worktree ${current.worktree} (branch ${current.branch}); cd there first. Edits elsewhere in the repository are refused.`,
     'Commit after each meaningful step: the milestone is not accepted with uncommitted changes.',
     `You may push only this branch (git push -u origin ${current.branch}); never main/master, never with force. auto-claude opens the PR, merges and deploys once the milestone is met.`,
@@ -659,7 +661,7 @@ function retryText(current: LoopCurrent, retries: number, reasons: readonly stri
     `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
-    `Step back: list the approaches you have tried and why they failed, and write down the premise they shared. Test that premise directly before anything else, then pick a materially different approach (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
+    `Step back: list the approaches you have tried and why they failed, and write down the premise they shared. Test that premise directly before anything else, then pick a materially different approach that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
   ].join('\n')
 }
 

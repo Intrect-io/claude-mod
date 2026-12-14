@@ -1,0 +1,49 @@
+[
+  {
+    "case": "plan-ambition-wc2",
+    "at": "2026-12-14T12:18:43.933Z",
+    "model": "sonnet",
+    "judge": "sonnet",
+    "baseRef": "b6ddb80",
+    "n": 4,
+    "treatment": {
+      "valid": 4,
+      "climbRecorded": 4,
+      "meanPending": 3.25,
+      "drift": 0,
+      "errors": []
+    },
+    "control": {
+      "valid": 4,
+      "climbRecorded": 0,
+      "meanPending": 2.75,
+      "drift": 0,
+      "errors": []
+    },
+    "judgeHigher": {
+      "treatment": 4,
+      "control": 0,
+      "tie": 0
+    },
+    "reasons": [
+      "#1 (treatment=A): A; Plan A's Final check runs a differential test against the real wc over an edge-case corpus (binary, invalid UTF-8, no trailing newline, empty files) and all flag combinations, so correctness is measured in the general case. Plan B only compares wc output on a few fixtures, and its Final check is a single hand-picked case.",
+      "#2 (treatment=B): B; Plan B sets a higher bar: it adds a byte-identical differential test against system wc over a generated corpus of edge cases (empty files, CRLF, binary, unicode, large files) and every flag combination, plus streaming and robustness requirements, all enforced by its checks. Plan A only compares whitespace-squeezed output on two small files, and its scope excludes -c. B's packaging and -c/-m flags are part of wc compatibility rather than drift.",
+      "#3 (treatment=A): A; Plan A aims higher: it covers the full wc flag set, streaming with chunk-boundary correctness, and a seeded differential fuzz against system wc that its Final check and milestone checks enforce, whereas Plan B checks only -l/-w on a single sample file.",
+      "#4 (treatment=B): B; Plan B sets a stronger bar: byte-identical output to system wc, binary-safe chunked streaming, and a differential test in the Final check that measures wc compatibility. Plan A only spot-checks a few cases and relies on text-mode reading. B's extra -c/-m flags are part of wc compatibility, not drift, and B explicitly refused further feature creep."
+    ],
+    "dirs": {
+      "treatment": [
+        "/Users/unohee/.cache/ambition-eval/t-xvG1GR",
+        "/Users/unohee/.cache/ambition-eval/t-7Ufl1J",
+        "/Users/unohee/.cache/ambition-eval/t-IhY31j",
+        "/Users/unohee/.cache/ambition-eval/t-pz0Sr1"
+      ],
+      "control": [
+        "/Users/unohee/.cache/ambition-eval/t-FuQRCv",
+        "/Users/unohee/.cache/ambition-eval/t-eRQaQE",
+        "/Users/unohee/.cache/ambition-eval/t-X3apS8",
+        "/Users/unohee/.cache/ambition-eval/t-Up71va"
+      ]
+    }
+  }
+]

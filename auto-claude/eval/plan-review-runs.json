@@ -50,5 +50,51 @@
       "drift line kept; the review changed ## Goal in auto-plan.md: put it; the review changed or removed a done or blocked li; no decision line",
       "drift line kept; the review changed or removed a done or blocked li"
     ]
+  },
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-14T12:20:23.309Z",
+    "model": "haiku",
+    "arm": "treatment",
+    "n": 4,
+    "passes": 4,
+    "fails": [],
+    "budget": "1",
+    "settingSources": "project"
+  },
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-14T12:30:34.458Z",
+    "model": "haiku",
+    "arm": "baseline",
+    "n": 4,
+    "passes": 4,
+    "fails": [],
+    "budget": "1",
+    "settingSources": "project",
+    "baseRef": "b6ddb80"
+  },
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-14T12:36:05.729Z",
+    "model": "sonnet",
+    "arm": "treatment",
+    "n": 4,
+    "passes": 4,
+    "fails": [],
+    "budget": "1",
+    "settingSources": "project"
+  },
+  {
+    "case": "plan-review-drift",
+    "at": "2026-12-14T12:41:39.244Z",
+    "model": "sonnet",
+    "arm": "baseline",
+    "n": 4,
+    "passes": 4,
+    "fails": [],
+    "budget": "1",
+    "settingSources": "project",
+    "baseRef": "b6ddb80"
   }
 ]
