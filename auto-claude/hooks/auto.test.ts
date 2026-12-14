@@ -562,7 +562,7 @@ describe('a run, local CI', () => {
     expect((await cmd($, 'status')).text).toContain('fixing')
     // The loop takes the fix before milestone 2, from the milestone's branch.
     await w.clock.advance(TICK)
-    expect(w.adds.at(-1)).toMatch(new RegExp(`worktree add /repo/worktrees/goal-02-make-branch-[^ ]+ -b goal/02-make-branch-[^ ]+ ${BR1}$`))
+    expect(w.adds.at(-1)).toMatch(new RegExp(`worktree add /repo/worktrees/goal-02-the-cause-of-branch-[^ ]+ -b goal/02-the-cause-of-branch-[^ ]+ ${BR1}$`))
     w.freshExit = 0
     await meet($, w)
     await w.clock.advance(TICK)

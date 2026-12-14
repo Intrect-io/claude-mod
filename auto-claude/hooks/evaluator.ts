@@ -15,8 +15,9 @@ export const EVALUATOR_SYSTEM = `You are a strict, skeptical judge of whether an
 
 Rules:
 - Only real tool output in the transcript counts as evidence. The agent's own claims ("tests pass", "done") are NOT evidence.
-- If the goal names a check (a command, a file state), the latest run of that check in the transcript must show success. An earlier success followed by further edits without a re-run is NOT met.
-- If evidence is missing, partial, or ambiguous, the goal is NOT met.
+- If the harness reports that it ran the goal's check with exit 0, that is the check's evidence: do not require a run of the check in the transcript. Without such a harness report, the latest run of the check in the transcript must show success, and an earlier success followed by further edits without a re-run is NOT met.
+- What auto-claude does after a milestone is met (pushing the branch, CI on the PR, merging, deploying) is not part of the goal: do not require evidence of it, and do not count CI that is pending or not yet re-run against the goal. A goal to fix a failure is judged by whether the cause is fixed on the branch.
+- If evidence for what the goal does ask is missing, partial, or ambiguous, the goal is NOT met.
 - Judge only the stated goal; do not add requirements.
 
 Reply with exactly one line of JSON and nothing else:
@@ -33,17 +34,24 @@ export type StopFields = {
   last_assistant_message?: string
 }
 
-export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, evidence?: string): Promise<Verdict> {
-  const ask = [
+// What the judge is asked, apart from the transcript: shared with eval/evaluator-eval.ts.
+export function evaluatorAsk(goal: Pick<Goal, 'condition' | 'check'>, lastMessage: string | undefined, evidence?: string): string {
+  return [
     `Goal: ${goal.condition}`,
     goal.check ? `Check: ${goal.check}` : undefined,
     evidence ? `\nVerified by the harness (trustworthy):\n${evidence}` : undefined,
     '',
     "The agent's final message:",
-    e.last_assistant_message ?? '(none)',
+    lastMessage ?? '(none)',
   ]
     .filter(line => line !== undefined)
     .join('\n')
+}
+
+export const evaluatorPrompt = (ask: string, tail: string): string => `${ask}\n\nTranscript tail (oldest first):\n${tail}`
+
+export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, evidence?: string): Promise<Verdict> {
+  const ask = evaluatorAsk(goal, e.last_assistant_message, evidence)
 
   let tail: string | undefined
   try {
@@ -66,7 +74,7 @@ export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, ev
         : await $.model.complete({
             model: EVALUATOR_MODEL,
             system: EVALUATOR_SYSTEM,
-            prompt: `${ask}\n\nTranscript tail (oldest first):\n${tail}`,
+            prompt: evaluatorPrompt(ask, tail),
             maxTokens: 300,
             timeoutMs: EVALUATOR_TIMEOUT_MS,
           })
