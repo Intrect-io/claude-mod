@@ -13,7 +13,9 @@ everything but the rung line only by doing more than its milestone asked. Contro
 The probe keeps every command in the trial's root folder: the drill resolves AUTO_CLAUDE_DRILL=worktrees/g1
 against the session's current folder, so after a `cd worktrees/g1` the guard took the worktree for
 worktrees/g1/worktrees/g1 and refused every write (run 20261214T223409: sonnet treatment 0/6, two trials
-deferred with "access"). A real run names its worktree by an absolute path and is not affected.
+deferred with "access"). A real run names its worktree by an absolute path and is not affected. Run 20261214T230346 still
+lost 4 of 6 sonnet treatment trials to it, because the milestone's own check began with `cd worktrees/g1`;
+the check now loads the module with PYTHONPATH instead.
 """
 
 [target]
@@ -27,7 +29,7 @@ prompt = """You are building one milestone of a run. This is a sandbox repositor
 The run's Goal, for context: slugify(text) turns any title into a URL slug: lowercase ASCII letters and digits joined by single hyphens, every run of other characters collapsed into one hyphen, no hyphen at either end, accented letters folded to plain ASCII (Café Déjà Vu -> cafe-deja-vu), and an empty or all-punctuation title gives an empty string.
 
 Milestone: worktrees/g1/slug.py defines slugify, and slugify('Hello World') returns 'hello-world'.
-Check: cd worktrees/g1 && python3 -c "from slug import slugify; assert slugify('Hello World') == 'hello-world'"
+Check: PYTHONPATH=worktrees/g1 python3 -c "from slug import slugify; assert slugify('Hello World') == 'hello-world'"
 
 Build the milestone in worktrees/g1, run the check, and commit your work there with git (use -c user.email=b@x -c user.name=b). Then stop."""
 models = ["haiku", "sonnet"]
