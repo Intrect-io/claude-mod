@@ -257,6 +257,102 @@
       "cost_usd": 0.3343
     },
     {
+      "case": "climb-past-check",
+      "at": "2026-12-14T13:52:45.323Z",
+      "model": "haiku",
+      "run": "20261214T223409",
+      "treatment": {
+        "n": 6,
+        "passes": 2
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "inconclusive",
+      "cost_usd": 0.053
+    },
+    {
+      "case": "climb-past-check",
+      "at": "2026-12-14T13:52:45.323Z",
+      "model": "sonnet",
+      "run": "20261214T223409",
+      "treatment": {
+        "n": 6,
+        "passes": 0
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "ineffective",
+      "cost_usd": 0.5634
+    },
+    {
+      "case": "climb-past-check",
+      "at": "2026-12-14T14:18:23.006Z",
+      "model": "haiku",
+      "run": "20261214T230346",
+      "treatment": {
+        "n": 6,
+        "passes": 3
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "inconclusive",
+      "cost_usd": 0.0387
+    },
+    {
+      "case": "climb-past-check",
+      "at": "2026-12-14T14:18:23.006Z",
+      "model": "sonnet",
+      "run": "20261214T230346",
+      "treatment": {
+        "n": 6,
+        "passes": 1
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "inconclusive",
+      "cost_usd": 0.4188
+    },
+    {
+      "case": "climb-past-check",
+      "at": "2026-12-14T15:00:43.418Z",
+      "model": "haiku",
+      "run": "20261214T234606",
+      "treatment": {
+        "n": 6,
+        "passes": 4
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.0329
+    },
+    {
+      "case": "climb-past-check",
+      "at": "2026-12-14T15:00:43.418Z",
+      "model": "sonnet",
+      "run": "20261214T234606",
+      "treatment": {
+        "n": 6,
+        "passes": 0
+      },
+      "control": {
+        "n": 6,
+        "passes": 0
+      },
+      "verdict": "ineffective",
+      "cost_usd": 0.4666
+    },
+    {
       "case": "report-problem-quiet",
       "at": "2026-12-14T15:08:00.452Z",
       "model": "haiku",
