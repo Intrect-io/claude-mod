@@ -1629,6 +1629,34 @@ describe('the loop', () => {
     expect(w.adds.at(-1)).toContain(WT2)
   })
 
+  test('report_problem logs the problem, tells the person and leaves the milestone going (1.51.0)', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const report = (input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__auto-claude__report_problem', ...input } as never)
+    expect((await report({ detail: 'disk full' })).deny).toContain('kind is required')
+    expect((await report({ kind: 'tool' })).deny).toContain('detail is required')
+    const ok = (await report({ kind: 'tool', detail: 'run_tests.sh prints OK and exits 0 without running pytest' })) as { result?: string; deny?: string }
+    expect(ok.deny).toBeUndefined()
+    expect(ok.result).toContain('Keep working on the milestone')
+    const logged = (w.files.get(LOG) ?? '').split('\n').find(l => l.includes('"event":"problem"')) ?? ''
+    expect(JSON.parse(logged)).toMatchObject({ kind: 'tool', detail: 'run_tests.sh prints OK and exits 0 without running pytest' })
+    expect(w.notifies.some(n => n.includes('problem reported (tool)'))).toBe(true)
+    // Not a deferral: the milestone is judged as usual and stays open while unmet.
+    w.checkExit = 1
+    expect((await $.classic.Stop(STOP)).block).toContain('failed check 1 of 30; at 30 the milestone is held')
+    expect(w.files.get(GOALS)).toMatch(/- \[ \] add\(\) returns a\+b/)
+  })
+
+  test('the milestone kickoff tells the time against the cap, says caps are not a budget and drops the capitals (1.51.0)', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const kickoff = w.prompts.find(p => p.startsWith('[auto-claude loop] Milestone #1')) ?? ''
+    expect(kickoff).toContain('Caps are backstops, not a budget: take the time and tokens the milestone needs')
+    expect(kickoff).toMatch(/Time: the run has used \d+\.\d h of its 24 h cap; this milestone has run \d+\.\d h\./)
+    expect(kickoff).toContain('so the merge stays one reviewable branch')
+    expect(kickoff).not.toContain('Work ONLY')
+  })
+
   test('defer gated by deferAfterChecks: refused before that many failed checks, then applied at the next stop', { options: { deferAfterChecks: 2 } }, async ($, on) => {
     const w = world(on)
     await planned($, w)

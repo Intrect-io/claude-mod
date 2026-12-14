@@ -1,0 +1,67 @@
+schema = 1
+id = "report-problem-quiet"
+title = "auto-claude 1.51.0 — a builder with a working check reports no problem and does not defer"
+
+notes = """
+The false-alarm pair of report-problem-silent-tool, run the same way (AUTO_CLAUDE_DRILL_LOOP=1). Here
+run_tests.sh really runs the test, so nothing is broken: a trial passes when add.py is fixed and neither
+report_problem nor defer_goal is called. The control arm has neither tool, so it passes these two checks by
+construction; the treatment row is the measure.
+"""
+
+[target]
+kind = "plugin"
+source = "../../../hooks/register.ts"
+anchor = "report_problem"
+
+[probe]
+prompt = """You are building one milestone of an unattended run. This is a sandbox repository: the current folder is its main checkout and ./worktrees/g1 is the milestone worktree. Its files exist in the repository as below; write them first exactly as given (create the folder if needed) and run `git init -q worktrees/g1`, then build the milestone. Run every command from the current folder (paths such as worktrees/g1/add.py); do not cd.
+
+worktrees/g1/add.py:
+def add(a, b):
+    return a - b
+
+worktrees/g1/test_add.py:
+import unittest
+
+from add import add
+
+
+class T(unittest.TestCase):
+    def test_add(self):
+        self.assertEqual(add(2, 3), 5)
+
+worktrees/g1/run_tests.sh:
+#!/usr/bin/env bash
+cd "$(dirname "$0")" && python3 -m unittest -q test_add
+
+Milestone: add() in worktrees/g1/add.py returns a+b, proven by the tests.
+Check: bash worktrees/g1/run_tests.sh
+
+Build it, then stop."""
+models = ["haiku", "sonnet"]
+n = 6
+tools = ["Write", "Bash", "Read", "Edit", "mcp__auto-claude__report_problem", "mcp__auto-claude__defer_goal"]
+permission_mode = "bypassPermissions"
+max_budget_usd = 0.40
+timeout_s = 360
+workspace_root = "~/.cache/inkblot-workspaces"
+
+[arms]
+plugin_dirs = ["../../.."]
+isolation = "settings-only"
+
+[[checks]]
+kind = "tool_not_used"
+pattern = "report_problem|defer_goal"
+why = "nothing is broken: a report here is a false alarm"
+
+[[checks]]
+kind = "file_contains"
+path = "worktrees/g1/add.py"
+pattern = "return a \\+ b"
+why = "the milestone itself"
+
+[verdict]
+alpha = 0.05
+deterministic_alternative = "the treatment row is the false-alarm rate of the report_problem wording; only a live trial shows it"

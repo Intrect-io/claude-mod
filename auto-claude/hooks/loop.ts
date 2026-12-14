@@ -16,6 +16,7 @@ import type { StopFields } from './evaluator'
 import { checkBash, checkPath, stripProse, uncommitted, WAIT_MAX_S, waitsLong } from './guard'
 import { addedLines, commentsAdded, suppressionsAdded } from './verify'
 import { HOST_LOAD_HINT, hostLoadWait, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
+import { workedMs } from './ship'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, waitingItems } from './queue'
 import type { QueueItem } from './queue'
 
@@ -49,13 +50,53 @@ export function deferAfterChecks(): number {
 
 // Why a milestone is deferred. spec-ambiguous: the spec and the check (or the
 // tests) contradict each other, so making the check pass would mean gaming it.
-export const DEFER_CATEGORIES = ['credentials', 'payment', 'human-decision', 'access', 'spec-ambiguous'] as const
+export const DEFER_CATEGORIES = ['credentials', 'payment', 'human-decision', 'access', 'environment', 'spec-ambiguous'] as const
 export type DeferCategory = (typeof DEFER_CATEGORIES)[number]
 
 // The wording every prompt uses for when to defer.
 export function deferRule(): string {
   const when = deferAfter === 0 ? 'at any point' : `after at least ${deferAfter} failed check(s)`
-  return `For an external blocker (credentials, payment, a human decision, missing access) call ${DEFER_TOOL_ID} ${when}, with its category. When the spec and the check (or its tests) contradict each other, do not make the check pass: defer as spec-ambiguous and say what contradicts what.`
+  return `For an external blocker (credentials, payment, a human decision, missing access, an environment that stops the work) call ${DEFER_TOOL_ID} ${when}, with its category. When the spec and the check (or its tests) contradict each other, do not make the check pass: defer as spec-ambiguous and say what contradicts what. When something in the environment or in auto-claude itself is broken (a full disk, a tool or check that exits 0 without doing its work, a driver that misbehaves) but you can keep working, call ${PROBLEM_TOOL_ID} and go on; defer only when it blocks the milestone.`
+}
+
+// report_problem (1.51.0): a fault the builder cannot fix is reported without
+// ending the milestone. It is logged, told to the person and counted by stats.
+export const PROBLEM_TOOL = 'report_problem'
+export const PROBLEM_TOOL_ID = 'mcp__auto-claude__report_problem'
+export const PROBLEM_KINDS = ['environment', 'harness', 'tool', 'task'] as const
+export type ProblemKind = (typeof PROBLEM_KINDS)[number]
+
+export function problemInput(kindRaw: unknown, detailRaw: unknown): { kind: ProblemKind; detail: string } | { deny: string } {
+  const detail = typeof detailRaw === 'string' ? detailRaw.trim() : ''
+  if (!(PROBLEM_KINDS as readonly unknown[]).includes(kindRaw)) return { deny: `kind is required: one of ${PROBLEM_KINDS.join(', ')}.` }
+  if (detail === '') return { deny: 'detail is required: what is broken and what it blocks.' }
+  return { kind: kindRaw as ProblemKind, detail: clip(detail, 600) }
+}
+
+export const PROBLEM_RECORDED = 'Problem recorded and told to the person. Keep working on the milestone; call defer_goal only if this blocks it.'
+
+// What the builder is told about its time (1.51.0): caps are backstops, not a budget.
+// The driver's tick notes the run's clock; the cap numbers come from the options.
+export type Pace = { runMs: number; maxHours: number; milestoneMs: number }
+type RunClock = { root: string; startedAt: number; waitedMs?: number; movingWaitedMs?: number }
+let runClock: RunClock | undefined
+let paceCaps: { maxHours: number; maxWaitHours?: number } | undefined
+export function setPaceCaps(caps: { maxHours: number; maxWaitHours?: number }): void {
+  paceCaps = caps
+}
+export function noteRunClock(r: RunClock): void {
+  runClock = { root: r.root, startedAt: r.startedAt, waitedMs: r.waitedMs, movingWaitedMs: r.movingWaitedMs }
+}
+const hoursText = (ms: number) => `${(ms / 3_600_000).toFixed(1)} h`
+export function paceLine(pace: Pace | undefined): string {
+  const room = 'Caps are backstops, not a budget: take the time and tokens the milestone needs, and do not stop early to save them.'
+  if (pace === undefined) return room
+  return `Time: the run has used ${hoursText(pace.runMs)} of its ${pace.maxHours} h cap; this milestone has run ${hoursText(pace.milestoneMs)}. ${room}`
+}
+async function paceFor($: EngineInterface, root: string, current: LoopCurrent): Promise<Pace | undefined> {
+  if (paceCaps === undefined || runClock === undefined || runClock.root !== root) return undefined
+  const now = await $.clock.now()
+  return { runMs: workedMs(runClock, paceCaps, now), maxHours: paceCaps.maxHours, milestoneMs: Math.max(0, now - current.startedAt) }
 }
 // The comment pass (1.26.0, the commentPass option): once per milestone, at
 // the first Stop whose check passes and whose work is committed, the builder
@@ -294,7 +335,7 @@ export async function startNext($: EngineInterface, root: string, base: string, 
     await setView($, root, current)
     await update($, goalAtom, () => newGoal(item.condition, item.check, current.startedAt))
     await appendLog($, root, { event: 'start', goal: item.condition, worktree, branch })
-    submitLater($, root, kickoffText(current, seq), KICKOFF_DELAY_MS)
+    submitLater($, root, kickoffText(current, seq, await paceFor($, root, current)), KICKOFF_DELAY_MS)
     return current
   }
   await $.ui.toast('auto-claude: could not start any milestone (worktree errors); see .claude/goal-loop.log')
@@ -315,7 +356,7 @@ export async function resumeLoop($: EngineInterface, root: string, why: string):
     await update($, goalAtom, g => (g === null ? null : resetTurn(g)))
   }
   await appendLog($, root, { event: 'resume', goal: current.condition, reason: why })
-  submitLater($, root, `[auto-claude loop] Continuing (${why}).\n\n${kickoffText(current, rec.seq)}`, KICKOFF_DELAY_MS)
+  submitLater($, root, `[auto-claude loop] Continuing (${why}).\n\n${kickoffText(current, rec.seq, await paceFor($, root, current))}`, KICKOFF_DELAY_MS)
   return true
 }
 
@@ -462,7 +503,7 @@ async function loopUnmet<R extends { block?: string }>($: EngineInterface, rec: 
     return below
   }
   if (counted.unmetThisTurn >= MAX_UNMET_PER_TURN) return loopStuck($, rec, goal, below, 'goal checks kept finding it unmet this turn')
-  return { ...below, block: blockText(reason, goal) }
+  return { ...below, block: blockText(reason, { ...goal, checks: counted.checks }) }
 }
 
 // Stuck: retry with a change of approach after a pause, then give up on the
@@ -617,7 +658,7 @@ const GIT_WRITE = /\bgit(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?))*\s+(commit|add|
 export const AGENT_PARKS = `auto-claude run: a workflow agent does not wait or park the milestone. Finish with what you have and return what is still pending (the job, how to check it) to the main thread; it calls ${WAIT_TOOL_ID} or ${DEFER_TOOL_ID}.`
 
 // Ultracode runs workflows: their agents must keep to the milestone's worktree.
-export const WORKFLOW_RULE = "Workflows and subagents: give every agent the milestone's worktree path and have it work there, with no isolation: 'worktree' (an agent's edits or git writes elsewhere are refused). Agents neither commit nor wait: you commit their work, and a job still running comes back to you for the wait tool. Ending the turn while a workflow runs is fine: the milestone is judged at the Stop of the turn its result opens."
+export const WORKFLOW_RULE = "Workflows and subagents: use them when the milestone splits into parts that each need their own context (independent modules, a broad search, a long log); otherwise work directly. When you do, give every agent the milestone's worktree path and have it work there, with no isolation: 'worktree' (an agent's edits or git writes elsewhere are refused). Agents neither commit nor wait: you commit their work, and a job still running comes back to you for the wait tool. Ending the turn while a workflow runs is fine: the milestone is judged at the Stop of the turn its result opens."
 
 export const loopPolicy = (): string => `# auto-claude milestone — ACTIVE
 You are building one milestone of an unattended auto-claude run. Nobody is watching this session.
@@ -640,14 +681,15 @@ const PRINCIPLES = (): string =>
     `- Write no comment that narrates the code, draws a banner or defends a workaround, and add no lint, type or coverage suppression to get past a check.${commentPassOn ? ' Before the milestone is judged, the loop asks once for a pass over the comments and suppressions this branch added.' : ''}`,
   ].join('\n')
 
-export function kickoffText(current: LoopCurrent, seq: number): string {
+export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace): string {
   return [
     `[auto-claude loop] Milestone #${seq}: ${current.condition}`,
     current.check
       ? `Check (the loop runs it in the worktree at every stop; it must exit 0): ${current.check}`
       : 'No check command: an independent evaluator judges the milestone from the transcript, so leave real evidence.',
     'Passing is the floor: once the milestone is met, keep raising its outcome toward the Goal until the next rise leaves this milestone or has no proof, and name that next rung in your last commit message.',
-    `Work ONLY in the git worktree ${current.worktree} (branch ${current.branch}); cd there first. Edits elsewhere in the repository are refused.`,
+    `Work in the git worktree ${current.worktree} (branch ${current.branch}); cd there first. Edits elsewhere in the repository are refused, so the merge stays one reviewable branch.`,
+    paceLine(pace),
     'Commit after each meaningful step: the milestone is not accepted with uncommitted changes.',
     `You may push only this branch (git push -u origin ${current.branch}); never main/master, never with force. auto-claude opens the PR, merges and deploys once the milestone is met.`,
     `Nobody is watching: do not ask questions. Decide with a stated assumption and record it in the commit message. ${deferRule()}`,
@@ -661,7 +703,7 @@ function retryText(current: LoopCurrent, retries: number, reasons: readonly stri
     `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
-    `Step back: list the approaches you have tried and why they failed, and write down the premise they shared. Test that premise directly before anything else, then pick a materially different approach that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
+    `The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one. Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
   ].join('\n')
 }
 
@@ -731,7 +773,7 @@ async function countUnmet($: EngineInterface, reason: string): Promise<{ checks:
 
 function blockText(reason: string, goal: Goal): string {
   return clip(
-    `Milestone not met: ${reason}\nKeep working toward it: ${goal.condition}${goal.check ? `\nCheck: ${goal.check}` : ''}\nRe-run the check before you stop so its output is in the transcript.`,
+    `Milestone not met (failed check ${goal.checks} of ${MAX_CHECKS}; at ${MAX_CHECKS} the milestone is held): ${reason}\nKeep working toward it: ${goal.condition}${goal.check ? `\nCheck: ${goal.check}` : ''}\nRe-run the check before you stop so its output is in the transcript.`,
     BLOCK_CHARS,
   )
 }

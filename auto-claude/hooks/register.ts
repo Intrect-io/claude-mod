@@ -19,7 +19,7 @@ import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS
 import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
-import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings } from './loop'
+import { appendLog, blockCurrent, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -2140,6 +2140,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
       return
     }
     if (!got.on) return
+    noteRunClock(got)
     if (!(await drives($, got))) return
     tickLost = false
     let r: AutoRecord = { ...got, beatAt: await $.clock.now() }
@@ -2905,6 +2906,7 @@ export const register: Register = (on, options) => {
   setMaxIssuesPerDay(Number(options.maxIssuesPerDay ?? 3))
   ultracodeKey = undefined
   ultracodePending = false
+  setPaceCaps(caps)
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -2928,9 +2930,22 @@ export const register: Register = (on, options) => {
         type: 'object',
         properties: {
           reason: { type: 'string', description: 'The blocker, in one or two sentences; for spec-ambiguous, what contradicts what.' },
-          category: { type: 'string', enum: [...DEFER_CATEGORIES], description: 'credentials, payment, human-decision or access for an external blocker; spec-ambiguous when the spec and the check or its tests contradict each other.' },
+          category: { type: 'string', enum: [...DEFER_CATEGORIES], description: 'credentials, payment, human-decision or access for an external blocker; environment when the machine or a service stops the work (a full disk, a host down); spec-ambiguous when the spec and the check or its tests contradict each other.' },
         },
         required: ['reason', 'category'],
+      },
+      isDeferred: false,
+    })
+    await $.tool.register({
+      name: PROBLEM_TOOL,
+      description: 'auto-claude run only: report a problem you cannot fix yourself that does not stop the milestone: the environment (a full disk, a missing service), auto-claude itself (a guard refusing what the milestone needs, a driver that merged twice), a tool or check that exits 0 without doing its work, or the task as written. It is logged, told to the person and counted by /auto-claude stats; the milestone goes on, so keep working after the call. A failed command you can fix (a typo, a missing install, a failing test) is not one. Use defer_goal instead only when the problem blocks the milestone.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: [...PROBLEM_KINDS], description: 'environment (machine, files, services), harness (auto-claude or its guards), tool (a tool or check that misbehaves) or task (the milestone cannot be done as written).' },
+          detail: { type: 'string', description: 'What is broken and what it affects, in one or two sentences, with the command or path that shows it.' },
+        },
+        required: ['kind', 'detail'],
       },
       isDeferred: false,
     })
@@ -3082,6 +3097,23 @@ export const register: Register = (on, options) => {
     if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: AGENT_PARKS }
     const input = e as unknown as { reason?: unknown; category?: unknown }
     return deferCall($, input.reason, input.category)
+  })
+
+  on('tool.call', { tool: PROBLEM_TOOL_ID }, async ($, e): Promise<{ result: string } | { deny: string }> => {
+    const input = e as unknown as { kind?: unknown; detail?: unknown }
+    const p = problemInput(input.kind, input.detail)
+    if ('deny' in p) return p
+    const view = await loopView($)
+    const root = view?.repoRoot ?? activeRoot
+    if (root === undefined) {
+      if ((await drillView($)) === null) return { deny: `${PROBLEM_TOOL_ID} is only for an auto-claude run.` }
+      // A drill writes no log (see drill.ts): it only answers as a run would.
+      return { result: PROBLEM_RECORDED }
+    }
+    const goal = (await readLoop($, root).catch(() => undefined))?.current?.condition
+    await appendLog($, root, { event: 'problem', kind: p.kind, detail: p.detail, ...(goal !== undefined ? { goal: goal.slice(0, 120) } : {}) })
+    await tell($, { root }, `problem reported (${p.kind}): ${p.detail}`, 'attention')
+    return { result: PROBLEM_RECORDED }
   })
 
   on('tool.call', { tool: WAIT_TOOL_ID }, async ($, e) => {
