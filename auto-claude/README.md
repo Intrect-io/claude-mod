@@ -130,6 +130,22 @@ Logged unmet verdicts showed the evaluator holding milestones for things the bui
   - Two cases account for 6 of the 8 misses. In each, the transcript shows the cause guessed, not found. One added a label without reading which check failed. In the other, the run started after the label still failed. The logged reason was only CI status, so the cases are labelled false-unmet, but the judge's unmet reads as a fair call.
   - Two more cases are judged unmet once in three, for a still-pending test job the rule says is not a gap.
   - The labels were fixed before any run and have not been changed after seeing results.
+- **Held-out (1.52.0).** Because the prompt was tuned on those 31 cases, 1.52.0 measured it on 34 it never saw (`"set": "held-out"` in `eval/evaluator-cases.json`; `EVAL_SET=held-out bun auto-claude/eval/evaluator-eval.ts 3 sonnet`). The cases are drawn from goals not among the tuning cases.
+  - The label rule was committed in `evaluator-eval.ts`'s header before any held-out case was labelled or judged.
+  - Two labelling agents that saw no judge output applied it. A case is false-unmet when the logged reason names only CI status or a re-run, and the transcript shows the cause found and a fix for it. It is a real catch when the reason names a part of the goal that the transcript shows missing. Everything else is left out.
+  - The first pass gave 8 false-unmet, short of the 10 planned. Before any judging, the pool grew by the same rule: the later verdict of each goal left out the first time, plus one new verdict.
+  - The result is 10 false-unmet and 24 real catches, each with the labeller's reason (`labelWhy`).
+
+  | prompt | false-unmet judged met | real catches judged unmet |
+  |---|---|---|
+  | 1.47.0 | 0.47 | 0.42 |
+  | 1.50.0 (last wording) | 0.83 | 0.68 |
+
+  The new prompt beats the old on both measures, but misses the 0.9 bar on both. On real catches it falls from 0.98 on the tuning cases to 0.68 here, so the tuning rows overstate it. What it misses on held-out cases:
+  - **Gaps the transcript only admits in passing.** The judge credits the check and the visible work, and skips the line where the agent says what it left out. Examples: a get_issue call the goal asks for and the turn never made, fixture numbers the agent says it made up, and a release hold missing from rows the goal says must cover it.
+  - **A fix inferred from a sibling PR.** The judge discounts a label fix copied from a sibling PR's precedent, calling the cause assumed. It does the same with a timing fix whose confirming run was still going.
+
+  Prompt wording alone did not close this. The next rung is a judge that checks each clause of the goal against the transcript, not one verdict over the whole.
 
 ## The diff judge
 
