@@ -4281,6 +4281,18 @@ describe('the comment pass (1.26.0)', () => {
     expect(first.block).toContain('src/app.py: # print the greeting')
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
   })
+
+  test('a relative drill folder is read from where the session started, so a cd keeps the worktree (1.53.0)', async ($, on) => {
+    const w = world(on)
+    w.env.AUTO_CLAUDE_DRILL = 'worktrees/g1'
+    w.env.AUTO_CLAUDE_DRILL_LOOP = '1'
+    await $.session.start({ cwd: '/ws', surface: 'terminal', isInteractive: false })
+    w.cwd = '/ws/worktrees/g1'
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/worktrees/g1/slug.py', content: 'x' } as never)).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'Write', file_path: '/ws/notes.txt', content: 'x' } as never)).deny).toContain('/ws/worktrees/g1')
+    const sections = (await compose($)).sections.map((x: { text: string }) => x.text).join('\n')
+    expect(sections).toContain('Before the turn ends, put that next rung in your last commit message')
+  })
 })
 
 // ---- 1.27.0: a long run reviews its plan between milestones

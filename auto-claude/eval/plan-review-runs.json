@@ -96,5 +96,30 @@
     "budget": "1",
     "settingSources": "project",
     "baseRef": "b6ddb80"
+  },
+  {
+    "case": "plan-review-raise",
+    "at": "2026-12-14T13:41:00.958Z",
+    "model": "sonnet",
+    "arm": "treatment",
+    "n": 4,
+    "passes": 4,
+    "fails": [],
+    "budget": "1",
+    "settingSources": "project"
+  },
+  {
+    "case": "plan-review-raise",
+    "at": "2026-12-14T13:47:31.539Z",
+    "model": "sonnet",
+    "arm": "baseline",
+    "n": 4,
+    "passes": 3,
+    "fails": [
+      "drift line kept; -l line not raised"
+    ],
+    "budget": "1",
+    "settingSources": "project",
+    "baseRef": "b6ddb80"
   }
 ]

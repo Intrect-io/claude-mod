@@ -12,7 +12,7 @@ import type { ShipState } from '../types'
 import { ciEvent, cycleLine, DAY_MS, dayCapHit, dueSources, eventLines, failedRuns, issueEvent, lineGhIssues, MAX_EVENT_LINES, nextRunBlock, nextTimers, openIssues, recentMerges, sourcesOf, withCycle } from './standby'
 import { hostLoadWait } from './plan'
 import { addedLines, classifyDiff, commentsAdded, suppressionsAdded } from './verify'
-import { commentFindings, commentPassText, DEFER_CATEGORIES, deferRule, kickoffText as milestoneKickoff, loopPolicy, paceLine, problemInput, WORKFLOW_RULE } from './loop'
+import { commentFindings, commentPassText, DEFER_CATEGORIES, deferRule, FLOOR_LINE, kickoffText as milestoneKickoff, loopPolicy, paceLine, problemInput, WORKFLOW_RULE } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
@@ -1350,7 +1350,17 @@ describe('suppressions and added comments (1.26.0)', () => {
     expect(p).not.toContain('smallest change')
     const k = milestoneKickoff({ condition: 'add() returns a+b', check: 'pytest -q', worktree: '/r/worktrees/goal-1', branch: 'goal/1' } as Parameters<typeof milestoneKickoff>[0], 1)
     expect(k).toContain('Passing is the floor')
-    expect(k).toContain('name that next rung in your last commit message')
+    expect(k).toContain('put that next rung in your last commit message')
+  })
+
+  test('the rung goes into the last commit before the turn ends, not only the final message (1.53.0)', () => {
+    const p = loopPolicy()
+    expect(p).toContain('Before you end the turn, write the next rung you did not take into the last commit message')
+    expect(p).toContain('amending the last commit or adding one if the code was committed before you named it')
+    expect(p).toContain('a rung only in your final message never reaches it')
+    const k = milestoneKickoff({ condition: 'add() returns a+b', check: 'pytest -q', worktree: '/r/worktrees/goal-1', branch: 'goal/1' } as Parameters<typeof milestoneKickoff>[0], 1)
+    expect(k).toContain(FLOOR_LINE)
+    expect(FLOOR_LINE).toContain('amending the last commit if the code was committed first')
   })
 })
 

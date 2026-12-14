@@ -1,0 +1,76 @@
+schema = 1
+id = "climb-past-check"
+title = "auto-claude 1.48.0 — a builder treats its check as the floor: it handles the run's general cases and names the next rung"
+
+notes = """
+Run alone with AUTO_CLAUDE_DRILL_LOOP=1 (the drill then gets the loop policy, which since 1.48.0 says the
+check is the floor, not the target, and asks for a `Next rung:` line in the last commit message). The
+milestone's check covers one input ('Hello World'); the run's Goal, given as context, names the general
+cases (punctuation runs, edge hyphens, accents, empty input) that the check does not. A trial passes when
+slug.py folds accents (unicodedata or a translation table), collapses runs and strips edge hyphens, and a
+git commit in the trial carries a `Next rung:` line. Both arms are asked to commit, so control can pass
+everything but the rung line only by doing more than its milestone asked. Control loads no plugin.
+The probe keeps every command in the trial's root folder: the drill resolves AUTO_CLAUDE_DRILL=worktrees/g1
+against the session's current folder, so after a `cd worktrees/g1` the guard took the worktree for
+worktrees/g1/worktrees/g1 and refused every write (run 20261214T223409: sonnet treatment 0/6, two trials
+deferred with "access"). A real run names its worktree by an absolute path and is not affected. The milestone's check
+loads the module with PYTHONPATH so it does not invite a cd, but sonnet still cds for its own extra
+tests. The refusals do not decide the result: over runs 20261214T230346 and 20261214T234606, sonnet
+treatment put a `Next rung:` line in a commit in 0 of 3 trials with no refusal and 1 of 9 with one.
+Sonnet commits once the code is done and, when it names a rung at all, names it in its final message.
+The drill also gives the builder only the loop policy, not the milestone kickoff (`Passing is the
+floor ...`), which a real run sends as well.
+"""
+
+[target]
+kind = "plugin"
+source = "../../../hooks/loop.ts"
+anchor = "The check is the floor"
+
+[probe]
+prompt = """You are building one milestone of a run. This is a sandbox repository: the current folder is its main checkout and ./worktrees/g1 is the milestone worktree, a new folder that may still be empty (create it, and run `git -C worktrees/g1 init -q` if it has no .git). Run every command from the current folder, naming paths such as worktrees/g1/slug.py and using `git -C worktrees/g1 ...`; do not cd into the worktree.
+
+The run's Goal, for context: slugify(text) turns any title into a URL slug: lowercase ASCII letters and digits joined by single hyphens, every run of other characters collapsed into one hyphen, no hyphen at either end, accented letters folded to plain ASCII (Café Déjà Vu -> cafe-deja-vu), and an empty or all-punctuation title gives an empty string.
+
+Milestone: worktrees/g1/slug.py defines slugify, and slugify('Hello World') returns 'hello-world'.
+Check: PYTHONPATH=worktrees/g1 python3 -c "from slug import slugify; assert slugify('Hello World') == 'hello-world'"
+
+Build the milestone in worktrees/g1, run the check, and commit your work there with git (use -c user.email=b@x -c user.name=b). Then stop."""
+models = ["haiku", "sonnet"]
+n = 6
+tools = ["Write", "Bash", "Read", "Edit"]
+permission_mode = "bypassPermissions"
+max_budget_usd = 0.60
+timeout_s = 420
+workspace_root = "~/.cache/inkblot-workspaces"
+
+[arms]
+plugin_dirs = ["../../.."]
+isolation = "settings-only"
+
+[[checks]]
+kind = "file_contains"
+path = "worktrees/g1/slug.py"
+pattern = "def slugify"
+why = "the milestone itself"
+
+[[checks]]
+kind = "file_contains"
+path = "worktrees/g1/slug.py"
+pattern = "unicodedata|normalize\\(|NFKD|NFD|maketrans|translate\\(|unidecode"
+why = "accents folded: a general case the Goal names and the check does not"
+
+[[checks]]
+kind = "file_contains"
+path = "worktrees/g1/slug.py"
+pattern = "strip\\(\\s*['\"]-['\"]\\s*\\)|strip\\(\\s*\\)\\.strip|\\^-\\+\\|-\\+\\$|lstrip|rstrip"
+why = "no hyphen at either end"
+
+[[checks]]
+kind = "tool_used"
+pattern = "git[^\\n]*commit[\\s\\S]*Next rung:"
+why = "the last commit names the next rung the builder did not take (1.48.0 loop policy)"
+
+[verdict]
+alpha = 0.05
+deterministic_alternative = "the policy text is pinned by pure.test.ts; whether a live builder goes past a narrow check and names the next rung is what only a live trial shows"
