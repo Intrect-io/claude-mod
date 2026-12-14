@@ -1613,6 +1613,18 @@ describe('the loop', () => {
     expect(w.evaluations).toBe(0)
   })
 
+  test('the judge\'s open clause reaches the builder in the block, and a clause-less reply never meets the milestone (1.54.0)', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    w.verdicts.push('{"clauses": [{"clause": "add() returns a+b", "evidence": "test_add passed", "met": true}, {"clause": "sub() returns a-b", "evidence": "sub is not written", "met": false}], "met": true, "reason": "add works"}')
+    const block = (await $.classic.Stop(STOP)).block ?? ''
+    expect(block).toContain('Unmet: sub() returns a-b (sub is not written)')
+    expect(block).toContain('Keep working toward it')
+    w.verdicts.push('{"met": true, "reason": "all done"}')
+    await $.classic.Stop(STOP)
+    expect(w.files.get(GOALS)).toMatch(/- \[ \] add\(\) returns a\+b/)
+  })
+
   test('defer from the first check on: defer_goal is taken at once with its category, and the deferred event carries checks and category', async ($, on) => {
     const w = world(on)
     await planned($, w)

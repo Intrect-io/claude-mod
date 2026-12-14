@@ -775,10 +775,7 @@ async function countUnmet($: EngineInterface, reason: string): Promise<{ checks:
 
 function blockText(reason: string, goal: Goal): string {
   return clip(
-    `Milestone not met (failed check ${goal.checks} of ${MAX_CHECKS}; at ${MAX_CHECKS} the milestone is held): ${reason}
-Keep working toward it: ${goal.condition}${goal.check ? `
-Check (the loop runs it at your next stop): ${goal.check}` : '
-No check command judges this milestone: leave the real output that shows it is met in the transcript.'}`,
+    `Milestone not met (failed check ${goal.checks} of ${MAX_CHECKS}; at ${MAX_CHECKS} the milestone is held): ${reason}\nKeep working toward it: ${goal.condition}${goal.check ? `\nCheck (the loop runs it at your next stop): ${goal.check}` : '\nNo check command judges this milestone: leave the real output that shows it is met in the transcript.'}`,
     BLOCK_CHARS,
   )
 }
