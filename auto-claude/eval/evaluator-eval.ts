@@ -68,7 +68,7 @@ async function judge(system: string, parse: typeof parseVerdict, goal: string, c
   const text = await new Response(proc.stdout).text()
   await proc.exited
   const v = parse(text)
-  return v.kind === 'met' || v.kind === 'unmet' ? { verdict: v.kind, reason: v.reason } : { verdict: 'unparsable', reason: text.slice(0, 300) }
+  return v.kind === 'met' || v.kind === 'unmet' ? { verdict: v.kind, reason: v.reason } : { verdict: 'unparsable', reason: text.slice(0, 6000) }
 }
 
 type Job = { arm: 'new' | 'old'; c: Case }

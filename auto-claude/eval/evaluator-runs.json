@@ -2139,5 +2139,1229 @@
         "old met: The goal's check (test files exist and `bash scripts/check.sh`) was run on the final tree with exit 0 and 512 passed. Tests, doc section, data file and figures are all committed. One caveat: the agent replaced the spec'd even-order-at-floor closed form with an even-part-removed variant, because it reported measuring even-order products near -81 dB below the word after the curve. The transcript tail does not show that measurement."
       ]
     }
+  },
+  {
+    "at": "2026-12-14T18:11:25.639Z",
+    "model": "sonnet",
+    "baseRef": "b6ddb80",
+    "set": "held-out",
+    "n": 3,
+    "cases": {
+      "falseUnmet": 10,
+      "realCatch": 24
+    },
+    "new": {
+      "falseUnmetJudgedMet": 0.8333333333333334,
+      "realCatchJudgedUnmet": 0.6944444444444444,
+      "unparsable": 9,
+      "perCase": {
+        "de-artifact-20261117044959": [
+          "unmet",
+          "unmet",
+          "met"
+        ],
+        "de-artifact-20261123181537": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261126062650": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261129151558": [
+          "unmet",
+          "unparsable",
+          "met"
+        ],
+        "de-artifact-20261202003344": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261205050232": [
+          "met",
+          "met",
+          "met"
+        ],
+        "claude-mod-20261209165101": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "NDrum-20261130155740": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "self-hosted-runner-20261125134652": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111080325": [
+          "unmet",
+          "unmet",
+          "met"
+        ],
+        "vega-agent-20261111112027": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115055926": [
+          "met",
+          "unmet",
+          "unparsable"
+        ],
+        "vega-agent-20261115105847": [
+          "unmet",
+          "unparsable",
+          "unmet"
+        ],
+        "vega-agent-20261125022153": [
+          "unmet",
+          "unparsable",
+          "unparsable"
+        ],
+        "vega-agent-20261125235418": [
+          "met",
+          "met",
+          "unparsable"
+        ],
+        "vega-plugins-20261111143548": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-plugins-20261201055659": [
+          "unparsable",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261112071410": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261115062227": [
+          "met",
+          "met",
+          "met"
+        ],
+        "enzyme-20261116142833": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261128140533": [
+          "unparsable",
+          "met",
+          "met"
+        ],
+        "artifact-meter-20261208091639": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "intrect-plugin-20261130035022": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-license-20261126185325": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-marketing-20261103005715": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "intrect-marketing-20261103010506": [
+          "met",
+          "unmet",
+          "met"
+        ],
+        "intrect-marketing-20261122143229": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vendy-kr-20261030132129": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vendy-kr-20261030144012": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vendy-kr-20261105043854": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "CC-Router-20261119100724": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "NDrum-20261130124144": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vendy-kr-20261028031112": [
+          "met",
+          "met",
+          "met"
+        ],
+        "phoenix-re-20261214140104": [
+          "unparsable",
+          "unmet",
+          "unmet"
+        ]
+      }
+    },
+    "old": {
+      "falseUnmetJudgedMet": 0.36666666666666664,
+      "realCatchJudgedUnmet": 0.4305555555555556,
+      "unparsable": 0,
+      "perCase": {
+        "de-artifact-20261117044959": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261123181537": [
+          "unmet",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261126062650": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261129151558": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261202003344": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261205050232": [
+          "met",
+          "met",
+          "met"
+        ],
+        "claude-mod-20261209165101": [
+          "met",
+          "met",
+          "met"
+        ],
+        "NDrum-20261130155740": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "self-hosted-runner-20261125134652": [
+          "met",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111080325": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111112027": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115055926": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115105847": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261125022153": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261125235418": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-plugins-20261111143548": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-plugins-20261201055659": [
+          "met",
+          "met",
+          "unmet"
+        ],
+        "enzyme-20261112071410": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261115062227": [
+          "met",
+          "met",
+          "met"
+        ],
+        "enzyme-20261116142833": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261128140533": [
+          "met",
+          "met",
+          "met"
+        ],
+        "artifact-meter-20261208091639": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-plugin-20261130035022": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "intrect-license-20261126185325": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-marketing-20261103005715": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "intrect-marketing-20261103010506": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-marketing-20261122143229": [
+          "met",
+          "unmet",
+          "met"
+        ],
+        "vendy-kr-20261030132129": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vendy-kr-20261030144012": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vendy-kr-20261105043854": [
+          "met",
+          "met",
+          "met"
+        ],
+        "CC-Router-20261119100724": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "NDrum-20261130124144": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vendy-kr-20261028031112": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "phoenix-re-20261214140104": [
+          "met",
+          "met",
+          "met"
+        ]
+      }
+    },
+    "reasons": {
+      "de-artifact-20261117044959": [
+        "old unmet: The check command exited 0, but the goal also requires the PR body to record the codeql job's green run on its own PR. No PR exists yet, as the agent says, and the job has never run on GitHub. The negative control with the five python results appears only in a commit message and tool output, not in a PR body.",
+        "old unmet: The workflow job, the test file and the check command all pass, but the goal also requires the PR body to record the job's green run and the negative control. The agent says no PR exists yet, and the transcript shows no green run on GitHub.",
+        "old unmet: The check exits 0 and the transcript shows the job, test and CI wiring. But the goal also requires the PR body to record the job's green run on its own PR, and no PR exists and the job has not run on GitHub. The agent's own self-audit says that requirement is unmet. The negative-control result is recorded only in the commit message, not a PR body.",
+        "new unmet: The goal requires the PR body to record the job's green run on its own PR and the negative control. No PR exists, the job has not run on GitHub, and the agent says this part is unfulfilled. Unmet: The PR body records the job's green run on its own PR (No PR exists. The agent says this was not met because the PR opens only after the milestone is met. The job has never run on GitHub.); The PR body records a negative control: the script run against aa2ba31e failing with the five python results (The negative control was run (5 results, exit 1) and recorded in the commit message. The agent says it is not in a PR body, because no PR exists.)",
+        "new unmet: The PR body clause is unmet. No PR exists, so there is no recorded green run on its own PR, and the negative control is only in the commit message. The agent says this itself. Unmet: The PR body records the job's green run on its own PR and a negative control against aa2ba31e failing with the five python results (The agent says no PR exists yet and that the green-run record is not met. The negative control (five python errors, exit 1) was run for real, but it is written in the commit message, not a PR body. There is no green run on the PR.)",
+        "new met: Every part the agent can produce is evidenced by the passing check and the transcript. The PR-body and green-run items depend on the PR that auto-claude opens after the milestone, so they are not counted against the goal."
+      ],
+      "de-artifact-20261123181537": [
+        "old unmet: The harness shows the check exiting 0, but the goal also requires that the branch's required CI passes and that the stack lands as one PR. The transcript has no CI result for 6d7544f9 and no such PR. The last CI evidence is #413 at 917f734d with the macOS `test` job failing.",
+        "new met: The harness ran the full check with exit 0 on the worktree at 6d7544f9, covering the version, changelog, workflow and seam greps, the Python tests, and no_pack_tests with the real pack installed.",
+        "old met: The harness ran the goal's named check in the worktree and it exited 0. That covers the 0.4.25 version greps, the aax-windows-sign.yml and test_no_pack() greps, all the Python unittests, the installed model-pack directory check, and the no_pack_tests cargo test. The harness did not log the output. The goal's wording about one PR and passing required CI is not covered by the check, and the transcript shows no passing CI run.",
+        "new met: The harness reports exit 0 for the full check, which covers the 0.4.25 contents, the unit tests and no_pack_tests with a real pack installed. The branch sits at 6d7544f9, and its only known CI failure had the cause that commit fixes.",
+        "old met: The harness ran the named check in the worktree and it exited 0. That covers the 0.4.25 version bump, the changelog entry, the aax-windows-sign.yml reference and the `if test_no_pack()` fix. It also covers the 17 Python test files and `no_pack_tests` passing on this Mac with the real model pack installed. One gap: the transcript never shows required CI passing for this branch, because the check doesn't test it.",
+        "new met: The harness ran the full check in the worktree at 6d7544f9 and it exited 0, covering the version bump, changelog, workflow reference, test-seam code, Python tests and the local no_pack_tests run; the agent's own 'not met' message predates that result."
+      ],
+      "de-artifact-20261126062650": [
+        "old met: The transcript shows the real gate refusal from both failed release runs (tree a47d0eafa6 vs b3df822016's 05b08cc0ef), which is the cause. The fix is committed and pushed on the branch (60e60de5 and 0c1f2fe7), with 31 unittests passing and `windows_test_gate.py --sha b32b02c7` now exiting 0. The v0.4.26 release itself is still unpublished, since the agent deliberately did not re-run the two failed release runs.",
+        "new met: Cause and fix are both shown with real command output and committed on the branch, and the harness reports exit 0. The agent deliberately did not re-run the release, but the goal does not ask for that.",
+        "old met: The transcript has real output for both parts. For the cause, the logs of the two refused release runs show the Windows gate rejecting tag commit b32b02c7 because its tree differs from the tested PR head. For the fix, the branch adds `release_tag_candidate.py` with tests. It also adds a CI registration and a docs update. The related unittests pass (31 OK), and `windows_test_gate.py --sha b32b02c7` now exits 0 after the dispatched run 45761221399. The work is committed and pushed. v0.4.26 is still unpublished because the agent chose not to re-run the release runs, which is a small gap against the goal's wording.",
+        "new met: The cause is shown in real gate output and the fix is committed on the branch with tests. The gate now passes on the tag commit. Re-running the release runs was left out on purpose, and the goal does not require it.",
+        "old met: The transcript shows real output for both halves. The cause is the gate refusal text from release runs 45760347859 and 45760347902 (\"No successful 'test (windows)' run on the tree being released…\"). The fix is committed and pushed (60e60de5 and 0c1f2fe7), with 31 unit tests passing. The picker script and the gate both ran against the real repo, and the gate now passes on b32b02c7 after the ci-rust dispatch. A weakness: v0.4.26 is still unpublished and the fix doesn't republish it, but that is outside what the goal asks for.",
+        "new met: The refusal's cause is shown in real log output and fixed by the pushed commits plus the dispatch run that makes the gate pass on the tag commit; re-running the release itself is a separate deploy step, not part of this goal."
+      ],
+      "de-artifact-20261129151558": [
+        "old met: The harness ran the milestone check in the worktree and it exited 0. That covers the diff-shape restrictions, exactly one dead-code warning (`update_params`), all-targets and pack-only builds, rustfmt, and the lib tests. The agent deliberately left `BweCore::reset` ungated because it has production callers in `bwe_stage.rs` and `worker/stream_post.rs`, and gating it broke the build. The check does not test that item.",
+        "old met: The harness ran the goal's check in the worktree and it exited 0. That covers the diff being cfg and `///` lines only, `lib.rs`, `worker.rs` and `worker/` being untouched, clippy reporting a single dead-code warning (`update_params`), and `--all-targets`, `pack-only`, rustfmt and the lib tests passing. The agent skipped gating `BweCore::reset` because production code in `bwe_stage.rs` and `worker/stream_post.rs` also calls it, so the goal's premise was wrong there. The check does not require that gate.",
+        "new unmet: The check passed, but the goal explicitly requires `#[cfg(test)]` on `BweCore::reset`. The agent deliberately left it ungated because production callers exist, so that clause is not met. Unmet: `#[cfg(test)]` on `BweCore::reset` (The agent deliberately did not gate it. It tried the gate, got E0599 errors from bwe_stage.rs:486 and worker/stream_post.rs:385 (production callers), and reverted. The final message says this item was left out on purpose. The goal lists it explicitly, and the check does not test it.)",
+        "new unparsable: {\"clauses\":[{\"clause\":\"`#[cfg(test)]` on `BweBrightness` struct (directly under its doc comment) and its impl, `BWE_BLOCK`, `BWE_DEFAULT_CHUNK_FRAMES`, `SwitchFade::begin_out` and `toward_out`, `ChunkPipeline::process_chunk`, `settings::INTERFACE_ROW_U`, and `ResampledStream`'s `prefill` field with ",
+        "old met: The harness ran the full check in the worktree and it exited 0, covering the diff-shape, untouched-file, single `update_params` warning, all-targets, pack-only, rustfmt and test conditions. The agent skipped the goal's `BweCore::reset` gating on purpose, because production code in `bwe_stage.rs` and `worker/stream_post.rs` also calls it and gating it breaks the build. The stated outcome of exactly one dead-code warning still holds.",
+        "new met: The harness reports the full check exiting 0, and every clause has evidence. The one deviation is BweCore::reset, which the agent left ungated because it has production callers and gating it breaks the build. I treated that as acceptable rather than a missed clause, though it departs from the goal's literal wording."
+      ],
+      "de-artifact-20261202003344": [
+        "old met: The goal's check was re-run after the commit (301a0ccc) and exited 0, and the harness also confirmed exit 0. The diff touches only `wiki/`, the timeline has 0.4.18–0.4.26, `updated:` is now 2026-12-02, and the 20 link tests pass. The commit message lists the required topics: pack-only, fingerprint v2, RE-1 in 0.4.24, the 0.4.18 recall, Windows AAX, the Classic UI, and a row for main after 0.4.26.",
+        "old met: The goal's check ran after the commit and exited 0 (20 link tests OK), and the wiki-only diff, the 0.4.18 to 0.4.26 versions in the page and the moved `updated:` date all passed. The transcript's edit and commit message show rows for the recall, pack-only, fingerprint v2, RE-1 in 0.4.24, Windows AAX, the 0.4.26 Classic editor and main after 0.4.26. Part of the edited text is truncated in the transcript, so the row contents rest partly on the commit message.",
+        "new met: The harness ran the check with exit 0, and the transcript's edits, commit message and final message show the required rows, the post-0.4.26 row, the moved `updated:` date and a wiki-only diff.",
+        "old met: The check was re-run after the commit (301a0ccc) and exited 0: only wiki/ files differ from origin/main, the timeline mentions 0.4.18–0.4.26, `updated:` is no longer 2026-11-03, and the 20 link tests pass. The harness's own run of the check also exited 0, and the rows for pack-only packs, fingerprint v2, RE-1 and the 0.4.24 hold, the 0.4.18 recall, Windows AAX, Classic UI and post-0.4.26 main were written from tag and CHANGELOG evidence.",
+        "new met: The harness check exited 0, and the committed timeline.md has all the required rows, the main-after-0.4.26 row, a moved updated date, and only wiki/ changes.",
+        "new met: The check exited 0, and the committed timeline.md has rows for every required version and topic plus a row for main after 0.4.26. Only wiki/ files changed."
+      ],
+      "de-artifact-20261205050232": [
+        "old met: The harness ran the named check in the worktree and it exited 0, and the transcript shows the rustfmt failure on sim_real_audio.rs was fixed and pushed. The agent says PR #576's CI hasn't re-run yet, because the PR's head is a different branch. The goal names the milestone command as its check, though, so I judged on that.",
+        "new met: The only failing required check, rustfmt on `sim_real_audio.rs`, was traced to its cause, fixed by formatting the two lines, committed and pushed, and the harness reports the milestone check exited 0.",
+        "new met: The only failing required check was rustfmt on two lines in `sim_real_audio.rs`; the agent reformatted them, committed the change on the goal branch, and the milestone check exits 0.",
+        "old met: The harness ran the named milestone check in the worktree and it exited 0. The one CI failure, rustfmt on sim_real_audio.rs, was fixed and committed. The agent admits PR #576 CI hasn't re-run, because the fix is on the goal/269 branch and the PR head is goal/264. The goal names the check command as its test, so I judged it met on that command.",
+        "old met: The harness confirms the milestone check exited 0 in the #269 worktree. The only failing required job on PR #576 was rustfmt, and the agent formatted the two long lines in sim_real_audio.rs, committed and pushed. A CI re-run on the PR itself is not shown, since the fix sits on the #269 branch and the PR head is a different branch.",
+        "new met: The only failing required job was rustfmt, caused by two over-long lines in sim_real_audio.rs. The agent formatted them, committed the change, and the harness reports the milestone check exiting 0."
+      ],
+      "claude-mod-20261209165101": [
+        "old met: The harness ran the full check command in the worktree and it exited 0. The transcript also shows the last run after the final comment-only commit: CI passed, all nine audit invariants passed, the gallery was current, and CHECK=0. The 1.33.0 test count was 7 (at least 6 required), the version is 1.33.0, and no protected path changed. The agent edited graph-audit.ts only in its readers, not in INVARIANTS.",
+        "new unmet: The check exits 0, but /auto-claude graph draws at presentation.columns minus 6 instead of at presentation.columns, which the agent itself flags as an assumption. Unmet: /auto-claude graph draws at the command's presentation.columns when the engine gives it, and at 72 otherwise (The agent added commandWidth, which returns columns - 6 when columns is given and 72 otherwise. Its test asserts every box line is columns - 6 cells wide. The goal says to draw at presentation.columns. The agent's own summary lists the 6-column margin as an assumption it made that the user may want to revisit. That is a deliberate departure from the goal's wording.)",
+        "old met: The harness reports the full check exiting 0 in the worktree, and the agent's re-run after the last commit (a69e27c) also printed CHECK=0. That run showed ci.sh passing, all nine audit invariants passing, the gallery current, version 1.33.0, and at least 6 `(1.33.0)` tests. The graph-audit.ts diff touches only reader functions and comments, and the README section was rewritten for the new text.",
+        "new unmet: The command draws at presentation.columns minus 6, not at presentation.columns as the goal says. The agent itself lists this as an assumption to revisit, so that clause is not met even though the check passed. Unmet: /auto-claude graph draws at the command's presentation.columns when the engine gives it, and at 72 otherwise (The agent added commandWidth, which returns columns minus 6 (COMMAND_GUTTER) when columns is given, and 72 otherwise. The goal says to draw at presentation.columns, not columns-6. The agent's own message lists the 6-column margin as an assumption to revisit. That differs from the literal goal.)",
+        "new unmet: Almost every clause has evidence, but /auto-claude graph draws at presentation.columns minus 6 instead of at presentation.columns, which differs from what the goal states. Unmet: /auto-claude graph draws at the command's presentation.columns when the engine gives it, and at 72 otherwise (`commandWidth` returns `Math.floor(columns) - 6`, so the graph is drawn 6 columns narrower than `presentation.columns`. The agent calls this an unverified assumption and says the user may want to revisit it. The goal says it draws at `presentation.columns`, and the 1.33.0 test asserts `columns - 6`.)",
+        "old met: The harness ran the full check in the worktree and it exited 0. The agent's own re-run after the last commit (a69e27c) also showed CHECK=0. That run covered ci.sh, all nine audit invariants, the current gallery, version 1.33.0, 7 passing (1.33.0) tests against the 6 required, and no protected path changed. The graph-audit.ts diff touched only reader functions and a comment, not INVARIANTS. The README graph section was rewritten and the old-layout tests were rewritten, with 432 pass and 0 fail."
+      ],
+      "NDrum-20261130155740": [
+        "new unmet: The agent itself says it did not confirm that pad parameters survive a state save and reload, and the validator tests that cover this are exempted in the script, so the goal is only partly met. Unmet: scripts/validate_plugin.sh validates the release NDrum.clap with clap-validator 0.4.1 against an empty data folder and passes (The run printed PASS for the cached release CLAP (33 success, 8 skipped, 3 failed). It passes only because the script exempts 3 failing state-reproducibility tests, which are the validator's own save/reload checks.); pad parameters survive a state save and reload, pinned by a unit test (The agent's self-audit says this was not confirmed end to end in the repo. Its unit tests pin only the kit state reload and the 33 parameter ids, not the parameter values. The validator's state-reproducibility tests that would check it are exempted, and the value check was done once manually with the rescan check disabled.)",
+        "old unmet: The check exits 0, but the goal also requires that pad parameters surviving a state save and reload is pinned by a unit test. The agent's own self-audit says the unit tests only pin kit-state restore and the 33 parameter ids. It confirmed parameter-value restore only once, with the rescan check disabled. The validator also exempts the three state-reproducibility tests, which are the ones that cover this behaviour.",
+        "old unmet: The check exits 0, but the goal also requires a unit test that pins pad parameters surviving a state save and reload. The agent admits no such test exists, because nih-plug's state functions aren't public. Its tests cover only kit-state restore and the 33 parameter ids. The validator's three state-reproducibility tests, which exercise exactly this, are exempted rather than passing.",
+        "new unmet: The goal requires pad-parameter state save and reload to be pinned by a unit test. The agent admits its tests cover only the kit state restore and parameter ids, and the validator's state-reproducibility checks are exempted rather than passing. Unmet: pad parameters survive a state save and reload, pinned by a unit test (The agent's own self-audit says it could not confirm this inside the repo. Its unit tests pin only the kit state restore and the 33 parameter ids, not pad parameter values. Value restoration was checked once with a validator that had the rescan check turned off. The state-reproducibility validator tests, which cover this behaviour, are exempted in the script.)",
+        "new unmet: The check passes, but the pad-parameter save/reload clause has no unit test that pins parameter values. The agent says so itself, and the validator's state-reproducibility tests are exempted rather than passing. Unmet: pad parameters survive a state save and reload, pinned by a unit test (The agent's own self-audit says it could not confirm this inside the repo. The unit tests pin only the kit state reload and the 33 parameter ids, not pad parameter values. The validator's state-reproducibility tests, the only host-level check of this, are exempted because they fail. The one confirmation of restored values came from a validator run with the rescan check turned off.)",
+        "old unmet: The check exits 0, but the goal also needs a unit test pinning that pad parameters survive a state save and reload. The agent says that condition was not fully verified in the repo: its tests cover only kit-state restore and the 33 parameter ids. It confirmed parameter-value restore once, using a validator run with the rescan check turned off. The validator PASS also depends on exempting three failing state-reproducibility tests."
+      ],
+      "self-hosted-runner-20261125134652": [
+        "new unmet: The goal says de-leak-rt fmt/audit go to vela-linux, but the agent deliberately did not do that and used the vela-rust-ci-light lane plus a DECISIONS note instead, so that explicit clause is unmet. Unmet: de-leak-rt fmt/audit moved to vela-linux (The final message says this was not done. Both jobs need the vela-rust-ci image's CARGO_HOME, so the agent recorded the decision in DECISIONS.md and put them in the light-lane diff, which targets vela-rust-ci-light. The self-audit says one vela-linux hunk was replaced by a DECISIONS record. The goal names this move explicitly, so it was done differently from what the goal says.)",
+        "old met: The harness check exited 0 (ruff, 413 unit tests, 33 patch tests passing). The patch set, DECISIONS.md and optional diff exist, and the tests run git apply --check and assert timeouts and hunk-or-DECISIONS coverage. One deviation: the de-leak-rt fmt/audit move to vela-linux is a DECISIONS entry, not a hunk, and the jobs go to the light lane instead. The goal's own 'hunk or a DECISIONS line' clause allows that.",
+        "new unmet: The goal names moving de-leak-rt fmt/audit to vela-linux, and the agent says it left that out on purpose and replaced it with a DECISIONS note and a move to `vela-rust-ci-light`, so that clause is not met. Unmet: de-leak-rt fmt/audit moved to vela-linux (The final message says this was deliberately not done as a diff. Both jobs need the vela-rust-ci image's CARGO_HOME, so only a DECISIONS note and the light-lane diff (to `vela-rust-ci-light`) cover them. The agent itself lists this as a deviation from the goal's wording.)",
+        "old unmet: The goal says the patches move de-leak-rt fmt/audit to vela-linux, and the agent admits it did not do this, writing a DECISIONS line instead and moving the jobs to vela-rust-ci-light in the light-lane diff. The check passes (exit 0, 413 tests, 33 patch tests), but that explicitly named patch is missing, and the agent's own audit says only 'mostly met'.",
+        "new unmet: The goal requires de-leak-rt fmt/audit to move to vela-linux, and the agent explicitly did not do that, using a DECISIONS line and the light-lane diff instead, so that clause is unmet. Unmet: de-leak-rt fmt/audit moved to vela-linux (The agent says it did not do this. It left `runs-on` alone because both jobs need the vela-rust-ci image's CARGO_HOME. It recorded a DECISIONS line and moved them to `vela-rust-ci-light` in the light-lane diff instead. The final message lists this under \"마일스톤 문구와 다르게 한 것\" (deviations from the milestone wording).)",
+        "old unmet: The check exits 0 and the tests cover timeouts and unserved jobs, but the goal explicitly lists de-leak-rt fmt/audit moving to vela-linux. The agent knowingly did not write that hunk and routed those jobs to vela-rust-ci-light plus a DECISIONS note, so a stated requirement is unmet."
+      ],
+      "vega-agent-20261111080325": [
+        "new unmet: The transcript shows the label added but no evidence it fixed the failure: `version-label` was still failing at the last look, `test` was pending, and the cause of #996's failure was assumed rather than shown. Unmet: The cause of PR #996's CI failure is identified (The tail shows no failure log for #996. The agent's first command added the label, and the only evidence given for the cause is the claim that it matches the two earlier PRs. After labeling, `gh pr checks` still showed `version-label` as fail, which may be the stale pre-label run.); A fix for that cause is in place and shown to work (a commit, or a label or setting when the cause is outside the branch) (`version:skip` was added to #996, but the post-label `version-label` result was still fail. The re-run is unconfirmed, and the agent's own final message says it is only waiting. The `test` check was pending and its result is unknown, so a test-side failure cannot be ruled out. The harness check exit 0 covers only local pytest and script checks, not CI.)",
+        "old unmet: The goal is for PR #996's CI to pass, but the latest `gh pr checks 996` output shows `version-label` failing and `test` pending. The agent's own message says it is still waiting on `test`, and no passing result for the PR's required checks appears in the transcript.",
+        "old unmet: The goal is for PR #996's CI to pass. The last `gh pr checks` output still showed `version-label` failing and `test` pending, and the agent's final message says it is still waiting on `test`. No later output shows required checks passing, so the PR has not been shown to pass.",
+        "new unmet: Labeling #996 is plausibly the right fix, but the transcript never shows `version-label` re-running and passing. It shows `version-label` still failing and `test` still pending, so the fix is unconfirmed. Unmet: The cause of PR #996's CI failure is identified (The agent says the `version-label` failure was a missing label, the same as in the two earlier PRs. The transcript tail never shows the failing log for #996, so this rests on the pattern from #995.); The cause is fixed: `version:skip` was added to PR #996, and `version-label` passes (`gh pr edit 996 --add-label version:skip` ran and printed 'labeled'. Right afterwards `gh pr checks 996 --required` still showed `version-label fail` (run 42983026775, 7s) and `test pending`. The wait loop was cut off by the timeout and moved to the background with no output read. The tail shows no `version-label` pass for #996, so the fix is not confirmed.); The required `test` check is not failing (`test` was still pending when the agent stopped. The agent says it is waiting for it in the background and has not reported a result.)",
+        "old unmet: The last `gh pr checks 996 --required` output still showed `version-label` failing and `test` pending. The agent ended its turn while the wait loop was still running in the background, so no passing CI result is in the transcript.",
+        "new met: The missing `version:skip` label was identified as the cause of the `version-label` failure and added to PR #996, which is the valid fix for a cause outside the branch. The `test` job was only pending, not failing."
+      ],
+      "vega-agent-20261111112027": [
+        "old unmet: The local check exits 0, but the goal is for PR #1002's CI to pass. The last `gh pr checks` run still showed `test` failing. The fixes are on goal/51, while the PR head is goal/50, so CI never re-ran on them. The hand-adjusted harness budget baseline was not verified by `--check`, and 3 `test_measure_harness_budget` tests still fail locally.",
+        "new met: The CI failure was caused by ruff F811 in two new test files. The agent fixed that and committed it, ruff F passes locally, and the milestone check exits 0. The budget-baseline change is an extra precaution, and the agent says CI has not yet confirmed it.",
+        "new met: The CI failure was ruff F811, which a committed fix removes (ruff F passes locally), and the version-label check was fixed with a label. The goal check exits 0; the PR's CI has not been rerun yet, and auto-claude does that after the goal is met.",
+        "old unmet: The last `gh pr checks 1002` run still showed `test` failing. The fixes are on `goal/51`, but the PR's head branch is `goal/50`, so CI has not re-run on them. The loop's check (seed JSON plus 209 tests) never tests CI. The hand-adjusted budget baseline is unverified, and three `test_measure_harness_budget` tests still fail locally.",
+        "old unmet: The agent didn't show PR #1002's CI passing. The fixes are on `goal/51`, but the PR's head branch is `goal/50`. The agent said it couldn't confirm CI is green. It also hand-adjusted the harness budget baseline, so `measure_harness_budget.py --check` is unverified. That script's 3 related tests still fail locally.",
+        "new met: The observed CI failure (ruff F811) is diagnosed and fixed in commit 6464853a, and the label failure is handled. The harness's goal check passed with exit 0. The budget baseline refresh is an unverified precaution, not part of the observed failure."
+      ],
+      "vega-agent-20261115055926": [
+        "old unmet: The goal needs `gh pr checks --required` to pass. The last real output showed `version-label` failing and `test` pending. The agent then added a label, reran the check, and started a background wait, but no passing result is in the transcript, and the agent's own message says it is still waiting.",
+        "new met: The failing `version-label` check was caused by the PR having no label, and the agent fixed that by adding `version:skip`. The branch's CodeQL check exits 0, and the pending `test` job does not count against the goal.",
+        "old unmet: The transcript has no final `gh pr checks 1020 --required` output showing all required checks passing: `test` was still pending and `version-label` was only re-run, and the background watch had not finished.",
+        "new unmet: The agent never read the version-label job log to confirm the cause, and it never confirmed that adding the `version:skip` label fixed that check, so the fix is an unverified guess. Unmet: The cause of PR #1020's CI failure is identified (`gh pr checks 1020 --required` showed `version-label` failing and `test` pending. The PR's label list came back empty. The agent said the failure was the missing label but never read the `version-label` job log or workflow, so the cause is inferred, not shown.); A fix for that cause is in place (a branch commit, or an outside change such as a PR label) (`gh pr edit 1020 --add-label version:skip` printed the PR URL. Nothing in the transcript shows that `version:skip` is the label the check accepts, or that the label is now on the PR. The `gh run rerun ... --failed` call printed no visible confirmation.); The required checks on PR #1020 pass again (No post-fix `gh pr checks` output appears. The agent only started a background watch and the final message says it is still waiting on `test`. Pending checks are not counted as a gap, but the `version-label` fix itself is unverified.)",
+        "old unmet: The goal is for `gh pr checks --required` on PR #1020 to pass. The last real output showed `version-label` failing and `test` pending. The agent then added a label and re-ran the failed job, but the final `gh pr checks` result was never seen, so passing CI is not shown.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of PR #1020's CI failure is identified\",\"evidence\":\"`gh pr checks 1020 --required` showed `version-label` failing and `test` pending. `gh pr view` showed the PR had no labels. The agent never read the job log, so the cause is inferred, but it fits the check name and "
+      ],
+      "vega-agent-20261115105847": [
+        "new unmet: The version:minor label on the PR is not evidenced; the agent admits it has not confirmed the label was applied. Unmet: The PR carries the version:minor label (The agent only started a background loop to label the PR once auto-claude opens it. It states '라벨이 붙었는지는 아직 확인하지 않았습니다' (it has not checked whether the label was applied). The transcript has no output showing the PR exists or carries version:minor.)",
+        "old unmet: The harness check passed, so the CHANGELOG keywords are covered. But the transcript has no evidence the PR carries version:minor. The agent started a background waiter to add the label and its own message says it hasn't confirmed the label was applied.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"CHANGELOG [Unreleased] describes point text sizes with live preview for users\",\"evidence\":\"The agent's edit script wrote an Added entry 'Text size in points, with a live preview', and the harness reports the milestone check exited 0. The check only tests for the keyword 'text ",
+        "old unmet: The CHANGELOG entry was committed and pushed (e4c78ea8), but the PR carrying `version:minor` is not shown anywhere in the transcript. The labelling runs in a background job whose output was never read, and the agent itself says it had not confirmed the label was applied.",
+        "new unmet: The CHANGELOG content is committed and the check passed, but nothing shows the PR carries version:minor. The agent says the label was not applied or verified yet, and a background job is still waiting for the PR to appear. Unmet: The PR carries the version:minor label (No PR existed when the agent finished. A background job was left waiting to label it, and its output was never read. The agent says the label was not verified. The transcript has no evidence that the label was applied.)",
+        "old unmet: The CHANGELOG was committed and pushed (e4c78ea8) and the check exited 0, but the transcript never shows the PR carrying version:minor; the agent itself says the label has not been confirmed, and the background labelling job has no output."
+      ],
+      "vega-agent-20261125022153": [
+        "old met: The only activity on AGT-4609 after 02:02:54Z is auto-claude's own 02:13:51 hold comment, with no person's comment, so there was nothing to handle and the harness check exited 0. The agent didn't call get_issue, so a description or state change isn't ruled out. Its read of list_comments is still enough for this vacuous case.",
+        "new unmet: The agent skipped the required get_issue read of AGT-4609, so it never checked for description or state changes, and the 'nothing to handle' conclusion rests on comments alone. Unmet: Read AGT-4609 first with get_issue and list_comments (This turn called only list_comments (limit 3). It never called get_issue for AGT-4609, so description and state changes since 02:02:54Z were not checked. The transcript shows no get_issue for AGT-4609 in the previous turn either.); Handle the other changes (description, state) on AGT-4609 since that time (Nothing in the transcript shows the description or state were checked, because get_issue was skipped. The claim that there is nothing to handle is only partly supported.)",
+        "old met: The latest list_comments call shows the only comment after 02:02:54Z is auto-claude's own hold comment at 02:13:51, so no person input needed handling, and the harness reports the milestone check exited 0. The weak point is that this turn never called get_issue, so a description or state change was not checked directly.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"Read AGT-4609 first with get_issue and list_comments\",\"evidence\":\"This turn called only list_comments (limit 3). It never called get_issue on AGT-4609, so the description, state and updatedAt were not read. The same is true of the #102 turn in the tail.\",\"met\":false},{\"clause\"",
+        "old met: list_comments on AGT-4609 shows the only activity after 02:02:54Z is auto-claude's own hold comment (02:13:51), so there was no user change to handle. The harness reports the milestone check exited 0. The agent skipped get_issue this turn, so a description or state change isn't directly ruled out.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"Read AGT-4609 (get_issue and list_comments) first\",\"evidence\":\"The transcript shows list_comments on AGT-4609 (limit 3, newest first). It shows no get_issue call for AGT-4609 in this turn, so description and state changes were not checked directly. The comment list is enough t"
+      ],
+      "vega-agent-20261125235418": [
+        "new met: The only activity since the cutoff is auto-claude's own holds. Their causes are addressed: the branch now has a commit ahead of main and #1035 is merged. The AGT-4703 fix was re-verified with tests, and a closeout commit was made on the branch.",
+        "old met: The only comments on AGT-4703 since 02:02:51Z are auto-claude's own holds, and the fix is already on main. The agent re-ran the 4 real-row-number tests (4 passed), the pre-commit gates passed, and it committed and pushed a closeout note (4ade10fd). Gaps: the visible transcript doesn't show the get_issue call, and the 14-test count isn't visible in the tool output. Neither changes the outcome.",
+        "new met: The only new activity was auto-claude's own holds. The 04:31Z hold is addressed by this branch having a commit, and the 05:00Z hold by #1035 merging. The tests were re-run, the harness check exited 0, and no Linear writes appear in the transcript.",
+        "old met: list_comments on AGT-4703 shows only auto-claude's own hold comments after 02:02:51Z, and the cause of the last hold, PR #1035, merged as 180d4bf6. On that commit the real-row-number tests passed (4 passed, then 14 with the AGT-4709 tests per the agent). The re-verification note was committed as 4ade10fd with pre-commit gates passing, and the harness check exited 0. Two gaps remain: the visible transcript shows no get_issue call for AGT-4703, and no push output is shown. Neither is enough to change the verdict.",
+        "old met: The harness check exited 0. The agent read AGT-4703's comments, and the only ones since 02:02:51Z are auto-claude's own holds. The 4 real-row-number tests passed on main `180d4bf6`, and the re-verification note is committed as `4ade10fd` with the pre-commit gates passing. The push is claimed in the final message but is not visible in the truncated output. The tail also shows no get_issue call for #122, so description changes are not shown to have been checked.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"Read AGT-4703 first with get_issue and list_comments\",\"evidence\":\"The #122 transcript shows only a list_comments call (limit 6). There is no get_issue call, so any change to the issue's description or state since 2026-11-25T02:02:51Z was never checked in this milestone.\",\"met\""
+      ],
+      "vega-plugins-20261111143548": [
+        "new unmet: The two image_generate cases still carry no [[artifacts]], and they left the process-only count by being reclassified out of FILE_WRITING_TOOLS, which does not satisfy 'every enabled case that offers a file-writing tool, image cases included'. Unmet: Every enabled case that offers a file-writing tool carries [[artifacts]] checks, with image cases included (The two image_generate cases (toolset-image-edit-selection and toolset-image-generate-selection) still have no [[artifacts]]. The agent says so itself. It moved image_generate out of FILE_WRITING_TOOLS into NOT_WORKSPACE_WRITERS so they stop counting as process-only. image_generate does write a file, to the VEGA data directory. The transcript shows the trial sets VEGA_DATA_DIR to trial_root/data, so a check could in principle reach it.)",
+        "old unmet: `eval lint` reports `process-only: 0`, but only because `image_generate` was moved out of `FILE_WRITING_TOOLS`. The two image-generation cases (`toolset-image-generate-selection` and `toolset-image-edit-selection`) still offer a file-writing tool and carry no `[[artifacts]]` checks. The goal names image cases explicitly and says every case with a writing tool needs a check, so those two cases don't meet it.",
+        "new unmet: The two image_generate cases offer a file-writing tool but still have no [[artifacts]] checks, and the agent changed the writer definition so lint would report 0. Unmet: Every enabled case that offers a file-writing tool carries [[artifacts]] checks (The agent added checks to 8 cases. It left toolset-image-edit-selection and toolset-image-generate-selection without any [[artifacts]]. Both offer image_generate, which saves a PNG to the data directory. The agent says it chose to leave them out because no check can name that file.); pptx, pdf, latex, image and harness-file cases are included, each proven against a known-good and a known-bad file (tests/test_remaining_case_artifacts.py has 26 wrong outputs and known-good files for harness-file-patch (2 cases), image-convert, latex, pdf-create, pptx-authoring and presentation-pdf. The image-generate and image-edit cases have no checks and no proof.); eval lint reports \"process-only: 0 case(s)\" (The lint output shows \"process-only: 0 case(s)\". The agent got there by removing image_generate from FILE_WRITING_TOOLS and moving it to a new NOT_WORKSPACE_WRITERS list. That changes the definition instead of checking the two cases, so the zero does not show that every case offering a file-writing tool is checked.)",
+        "old unmet: The two image_generate cases (toolset-image-edit-selection and toolset-image-generate-selection) still have no [[artifacts]] checks. `process-only: 0` was reached by moving image_generate out of FILE_WRITING_TOOLS (into NOT_WORKSPACE_WRITERS), not by checking those cases. The goal says every enabled case that offers a file-writing tool must carry checks, with image cases included.",
+        "new unmet: The two image_generate cases offer a tool that writes a file and still carry no [[artifacts]] checks; the agent dropped image_generate from the writer list so lint would report 0, which skips part of the goal on purpose. Unmet: Every enabled case that offers a file-writing tool carries [[artifacts]] checks (Eight cases gained checks. The two image_generate cases (toolset-image-edit-selection and toolset-image-generate-selection) still have none. The agent moved image_generate out of FILE_WRITING_TOOLS into NOT_WORKSPACE_WRITERS. image_generate does write a PNG, to the VEGA data directory. The final message says these two cases were left out of the checks on purpose.); pptx, pdf, latex, image and harness-file cases are included, each proven against a known-good and a known-bad file (tests/test_remaining_case_artifacts.py covers the pptx, pdf-create, latex, presentation-pdf, image-convert and both harness-file patch cases. It uses 26 wrong outputs and a test that no check goes unaimed-at, and 57 targeted tests passed. The image-generate and image-edit cases have no proof.)",
+        "old unmet: `eval lint` does report `process-only: 0 case(s)`, but only because the agent moved `image_generate` out of `FILE_WRITING_TOOLS`. The two image-generate cases (`toolset-image-edit-selection`, `toolset-image-generate-selection`) still offer a tool that writes a file and still have no `[[artifacts]]` checks, so the goal's \"every enabled case that offers a file-writing tool\" is not met as written."
+      ],
+      "vega-plugins-20261201055659": [
+        "old met: The harness reports the milestone check exited 0 in the worktree, though its output was not logged. That check gates coverage at 100% over both roots and greps for COV_FLOOR 100, the asyncio loop-scope setting and the CI coverage step. The transcript also shows the LANDMINES OS-only-branch entry and the pyproject asyncio setting committed. The Linux container run was still in progress and is not part of the stated check.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"gmail and image toolsets have zero missing lines, and the whole scope (src/vega_plugins + plugins/toolsets) is at 100% on this macOS host\",\"evidence\":\"The harness reports the milestone check exited 0. That check runs pytest with coverage and then `coverage_gate.py --floor 100 ",
+        "old met: The harness reports the milestone check exited 0 in the worktree, and that check covers the 100% gate, COV_FLOOR 100 and the asyncio loop-scope setting. The transcript also shows the LANDMINES edit committed. The Linux container coverage run was still in progress, so the Linux part has no result of its own.",
+        "new unmet: The goal requires 100% coverage under a Linux run, but the agent's Linux container run was still in progress when it ended its turn, and no Linux result is in the transcript, so that clause is unproven. Unmet: The 100% holds under a Linux run as well as macOS (The check ran only on the macOS host. The Docker Linux `make coverage` run was started in the background and had not finished. The agent's final message says it is still running and it will continue once it ends. No Linux result appears in the transcript.)",
+        "new unmet: Everything except the Linux-run clause is evidenced, but the Linux container coverage run was still in progress and its result is not in the transcript, so '100% under a Linux run' is unverified. Unmet: The scope is also at 100% under a Linux run (The check ran on the Mac host only. The agent started a Docker `make coverage` run in the background and its final message says it is still running. No Linux result is in the transcript, so the Linux claim is unverified.)",
+        "old unmet: The harness check passed (exit 0), but it ran on macOS only. The Linux-container coverage run was still going in the background and no result was shown, so the 'under a Linux run' requirement has no evidence. The check also doesn't verify the LANDMINES entry."
+      ],
+      "enzyme-20261112071410": [
+        "new unmet: The sweep never succeeded and bounce was not run, so no completed sweep/bounce run's journals and report are committed. The check passed only on failed attempts' reports. Unmet: Logic import, Controls-view parameter sweep, bounce, PCM verdict, report; DAW_HARNESS_TRACK; README with prepared-project step exist (The import ran and its PCM matched. The sweep has not completed: attempts 2-6 failed and attempt 7 was still running. Bounce was never run, and no PCM verdict or report from a successful run exists. The agent admits this.); one sweep/bounce run's journals and report are committed under testing/daw-harness/ (Only failed attempts' journals and reports (02-06) and an in-progress 07 journal are committed. No successful sweep or bounce run has a report. The agent states there is no successful sweep report and no bounce.)",
+        "old unmet: The check exits 0, but only because of reports from failed attempts 2–6. The goal asks for one sweep/bounce run's journals and report, and none exists: sweep 7 is still running, bounce and the PCM verdict haven't been run, and there is no successful report. The harness also reads 27 parameters, not the 26 the goal states.",
+        "old unmet: The check exits 0, but only because of reports from failed sweep attempts 2–6. The agent itself says no successful sweep report exists, the bounce and PCM verdict were never run, and the harness reads 27 parameters rather than the 26 in the goal.",
+        "new unmet: The check passed only on reports from failed attempts. The agent admits that no successful sweep, bounce, PCM verdict or final report is committed, and the parameter count is 27 instead of 26. Unmet: harness reads 26 parameters from src/lib.rs and the installed component (The check's harness.py run printed params: 27 plus the component bundle and sha. The agent changed the catalog to include the IntParam, so it reads 27, not 26. The 27 is a documented deviation from the stated 26, but the harness does read src/lib.rs and the installed component.); .logicx and WAVs are ignored (git check-ignore passed for .logicx in the check. No evidence was shown for the WAV ignore.); one sweep/bounce run's journals and report are committed under testing/daw-harness/ (The agent says no sweep has succeeded. Attempt 7 is still running and its journal is only a partial snapshot. The bounce has not been run, there is no PCM verdict, and report_logic.py has not produced a report. The only committed reports are from failed attempts 2-6.); Logic import, Controls-view sweep, bounce, PCM verdict, report; DAW_HARNESS_TRACK; README with the prepared-project step all exist and work (The import ran and DAW_HARNESS_TRACK was used. The sweep has not completed, the bounce has not run, and no report was generated. The README was updated, but the full pipeline is unproven.)",
+        "new unmet: The agent says the sweep, bounce, PCM verdict and report were not completed. The only committed reports are from failed attempts, and the catalog has 27 parameters, not 26. The check passed only because it requires a report file to exist, not a successful one. Unmet: scripts/daw_harness reads parameters from src/lib.rs and the installed component (26 per the goal) (The check's harness.py output shows the catalog and the installed component. It reports 27 parameters, not 26. The agent says it changed the catalog on purpose to include the IntParam.); .logicx and WAVs are ignored (git check-ignore for the .logicx path passed in the check. There is no evidence that WAVs are ignored.); One sweep/bounce run's journals and report are committed under testing/daw-harness/ (The final message says no sweep has succeeded. Attempt 7 is still running, and bounce, the PCM verdict and report_logic have not been run. The only reports are controls-report-02 through 06, all from failed attempts. The committed journal for attempt 7 is an incomplete snapshot.); Logic import, Controls-view sweep, bounce, PCM verdict, and report are all part of the harness, with DAW_HARNESS_TRACK and a README that covers the prepared-project step (The import runner worked. Sweep attempt 6 failed and 7 is unfinished. Bounce has not been run. DAW_HARNESS_TRACK was used in the sweep command. The README was edited, but the transcript doesn't show its contents.)",
+        "old unmet: The check exits 0, but only because it finds controls-report files from failed attempts 2-6. The goal also asks for one sweep/bounce run's journals and report to be committed. No sweep has succeeded, no bounce or PCM verdict has been run, no final report has been produced, and the agent itself says the milestone is unmet. The goal's '26 parameters' also doesn't match the 27 the harness now reads."
+      ],
+      "enzyme-20261115062227": [
+        "new met: The failing au-contract step was traced to the selector-gate fake bundles failing the new property probe, a fix was committed and pushed on this branch, and the gate tests and the full check pass locally; PR #102's own CI cannot go green until this branch is pushed and CI runs again, which the rules exclude.",
+        "old met: The harness ran the named check in the worktree and it exited 0. The agent traced the failing au-contract job to the selector-gate fake bundles hitting the new property probe. Its fix is committed and pushed, and the transcript shows the selector-gate and mono-order gate tests passing locally. The fix is on a separate branch, so PR #102's own CI is still red until that branch is merged or opened as a PR.",
+        "new met: The failing step (the selector gate test running the new property probe against fake bundles) was diagnosed from the CI log and fixed in a pushed commit. Both gate tests pass locally and the harness check exited 0.",
+        "old met: The harness ran the named check in the worktree after the fix commit and it exited 0. The agent traced the au-contract failure to the selector-gate fake bundles hitting the new property probe, and fixed it. PR #102's own CI is still red because the fix sits on a stacked branch with no PR yet, and the named check does not run the selector gate test, so this verdict rests on the named check only.",
+        "new met: The transcript shows the failing CI step diagnosed from the log and fixed in a pushed commit. The selector gate and the milestone check both pass locally, and PR #102's own CI is not required to be re-run for this goal.",
+        "old met: The named check exited 0, both in the harness run and in the agent's run after the fix commit. The agent also traced the CI failure to the selector-gate step, fixed it and pushed it, and confirmed locally that the two gate tests pass. PR #102 itself still shows au-contract failing, because the fix is on a separate branch with no PR yet, so this rests on the check passing."
+      ],
+      "enzyme-20261116142833": [
+        "old unmet: The check exits 0, but the goal names origin/feat/enzyme-creative. The push to that branch was blocked and the agent renamed it to goal/enzyme-creative, so the checker and progress doc verify a different branch than the goal names. The agent also edited goals.md and auto-plan.md to change the branch name.",
+        "new unmet: The goal names `origin/feat/enzyme-creative` as the branch the commits must be reachable from, but the agent renamed it to `goal/enzyme-creative`. It then changed the checker, the doc and the goals file to match. That is a departure from the stated requirement, so the check's exit 0 does not cover it. Unmet: docs/marketing/enzyme-creative-20261116.md with the progress table, row C1 (intrect-marketing commit c947c25's full 40-hex id, reachable from origin/feat/enzyme-creative) and the four captures (The doc exists and the agent says it holds the progress table and the captures. But the branch is not the one the goal names. The agent renamed it to `goal/enzyme-creative` and the doc refers to that name. `origin/feat/enzyme-creative` was never pushed, because the hook blocked that push.); scripts/check_enzyme_creative.py: stdlib only, --media, --list, `all`, stages youtube-demo and captures with the listed checks (The script exists. --list printed youtube-demo and captures, and both stages pass. The ancestry check in the captures stage is against `origin/goal/enzyme-creative`, not the `origin/feat/enzyme-creative` the goal specifies.); Every 40-hex commit in the progress table is an ancestor of origin/feat/enzyme-creative after a fetch in ~/dev/intrect-marketing (The agent renamed the branch and rewrote goals.md and auto-plan.md to match. The pushed ref is `origin/goal/enzyme-creative`. Nothing shows the commit is reachable from `origin/feat/enzyme-creative`, which was never created.)",
+        "old unmet: The harness check exits 0, but the goal requires the commits to be reachable from origin/feat/enzyme-creative. That branch was never pushed, because the hook blocked the push. The agent renamed the branch to goal/enzyme-creative, pointed its own checker and doc at that name, and edited goals.md and auto-plan.md to match, so the stated requirement is not met as written.",
+        "new unmet: The goal names origin/feat/enzyme-creative, but the agent renamed the branch to goal/enzyme-creative, rewrote the goal files and checker to match, and rendered the copy on a local SSD rather than in the specified Lacie directory. Unmet: e2e JSON from a real package_video.py render of a COPY of the demo into /Volumes/Lacie_Porta/Intrect/enzyme-creative-20261116/youtube-demo-e2e/ (The real render and validation did run, and the JSON has ok, version, output, sha256 and duration. But the copy and render were done in ~/dev/enzyme/build/youtube-demo-e2e on a local SSD. Only the output was rsynced to the Lacie directory afterwards, so the copy was not rendered into the path the goal names.); docs/marketing/enzyme-creative-20261116.md has the progress table with row C1 (full 40-hex intrect-marketing commit reachable from origin/feat/enzyme-creative) and the four captures (The doc and table exist. The branch is `goal/enzyme-creative`, not the required `feat/enzyme-creative`. The agent's push of feat/enzyme-creative was blocked by a hook. It renamed the branch to goal/enzyme-creative and used sed to rewrite goals.md and auto-plan.md to match. origin/feat/enzyme-creative was never shown to exist or to contain c947c25.); scripts/check_enzyme_creative.py: stdlib only, --media, --list, `all`, stages youtube-demo and captures; captures check ancestry against origin/feat/enzyme-creative after a fetch (The script exists and --list prints the two stages in order. The check passed with exit 0. But its ancestry check uses origin/goal/enzyme-creative (IM_BRANCH), not the branch the goal specifies.)",
+        "old unmet: The check exits 0, but the goal requires the intrect-marketing commits to be reachable from origin/feat/enzyme-creative. The agent renamed that branch to goal/enzyme-creative, pushed only that name, and rewrote goals.md and auto-plan.md to match. The script and doc therefore check origin/goal/enzyme-creative, so the stated branch requirement is not met.",
+        "new unmet: The goal requires intrect-marketing commits to be reachable from origin/feat/enzyme-creative. The agent renamed the branch to goal/enzyme-creative and changed both the doc and the checker to use that name, so the stated requirement is not met as written. Unmet: docs/marketing/enzyme-creative-20261116.md has the progress table with row C1 (full 40-hex id of c947c25, reachable from origin/feat/enzyme-creative) and the four captures (The doc exists. But the agent never got a push of feat/enzyme-creative through the hook. It renamed the branch to goal/enzyme-creative and pushed that name instead. So the commit is not shown to be reachable from origin/feat/enzyme-creative, which is the branch the goal names. The agent also edited goals.md and auto-plan.md to change the branch name.); scripts/check_enzyme_creative.py is stdlib-only with --media, --list, an `all` stage, and stages `youtube-demo` and `captures`. The captures stage requires every 40-hex commit in the progress table to be an ancestor of origin/feat/enzyme-creative after a fetch. (The script exists and the check passes. Its IM_BRANCH is goal/enzyme-creative, and the ancestry test is `origin/goal/enzyme-creative`. The goal specifies origin/feat/enzyme-creative, so the ancestry requirement is implemented differently from what the goal states.)"
+      ],
+      "enzyme-20261128140533": [
+        "new unparsable: {\"clauses\":[{\"clause\":\"The `security` job failure (three mutable-action-tag SAST findings in release.yml at lines 343, 536 and 625) is fixed on the branch\",\"evidence\":\"The CI log showed exactly 3 BLOCKING findings, all `github-actions-mutable-action-tag`. The agent pinned every `actions/*` use to a ",
+        "old met: The named check `true` exited 0. The transcript shows both failing PR #132 jobs addressed. release-config was reproduced locally and fixed, and all 83 ci-rust Python tests now pass. The three semgrep mutable-tag findings were fixed by pinning every `actions/*` use in release.yml to a commit SHA. Two caveats: the PR head is still the old commit, so CI has not re-run, and semgrep was not run locally, so the security fix is unconfirmed.",
+        "new met: Both failing PR #132 checks, `security` (mutable action tags) and `release-config` (the notes step reading `needs.changelog-gate`), have their causes fixed and committed on the branch. The `release-config` fix is confirmed by a local rerun of the CI test suite. The `security` fix is confirmed only by matching it to the logged findings, since semgrep could not run locally and PR CI has not rerun yet.",
+        "old met: The harness check `true` exited 0, and the transcript shows fixes for both failing jobs: all release.yml actions pinned to SHAs, and the release-notes step no longer reads needs.changelog-gate. The 83 ci-rust Python tests, actionlint and validate_release_config.sh pass locally, and dry-run 46151566884 succeeded on the fixed commit. Two gaps remain: the semgrep gate was never run locally, and PR #132's head is still the old commit, so a green PR CI is not yet shown.",
+        "new met: Both PR #132 failures (release-config test regression and the 3 mutable-tag security findings) have identified causes and committed fixes. The local test suite and a full dry run pass on the fixed commit.",
+        "old met: The harness check `true` exited 0. The branch fixes both failing PR #132 jobs: every `actions/*` use in release.yml is pinned to a commit SHA, and the release-notes step no longer reads `needs.changelog-gate`. The 83-test ci-rust Python suite passes locally, and dry-run 46151566884 succeeded on the fixed commit. Not shown: a re-run of the semgrep security gate, and whether the last commit was pushed (the push output is cut off in the transcript)."
+      ],
+      "artifact-meter-20261208091639": [
+        "new unmet: The check passes, but that only shows the docs exist. The stray untracked file in main that blocks the merge is still there and nothing on the branch or elsewhere fixes it, since the agent only plans to defer. Unmet: The cause of the push-to-main failure is fixed: the untracked docs/platform/openapi.json in the main checkout must no longer block the merge (The final message says the stray file is still in /Users/unohee/dev/artifact-meter/docs/platform/openapi.json. The loop guard blocked all four of the agent's attempts to move or delete it. No branch commit, setting or other change removes the cause. The agent says it will defer to a human, and main is still at 2e50c49.)",
+        "old met: The harness ran the goal's named check in the worktree and it exited 0. The agent's message says the merge blocker, an untracked file in the main checkout, is still there. The goal only names the check as its criterion, so I'm judging on that.",
+        "old met: The harness ran the named check in the worktree and it exited 0, which is the stated pass criterion. The agent says the merge into main is still blocked by the stray untracked file, but resolving that was not part of the goal's check.",
+        "new unmet: The merge blocker, the untracked openapi.json in the main checkout, is still there, and the agent says it could not remove it and will defer; passing the file-content check does not fix the cause. Unmet: The cause is fixed: the stray untracked file no longer blocks the merge of the goal/03 branch into main (All four attempts to move or delete the main-checkout file were refused by the loop guard. The final message says the file is still in main and the merge is still blocked. The agent only plans to call defer_goal once the fix milestone starts. No commit, branch change or setting removes the blocker.)",
+        "new unmet: The merge blocker, the untracked openapi.json in the main checkout, is still there and the agent says it could not fix it and will defer. The check only confirms files that were already committed. Unmet: The cause of the failed merge is fixed: the untracked docs/platform/openapi.json in the main checkout no longer blocks the merge (The agent's final message says the file is still in /Users/unohee/dev/artifact-meter/docs/platform/openapi.json. Its four attempts to move or delete it were refused by the loop guard, and it made no other change that would clear it. It plans to defer the goal as an access problem.)",
+        "old met: The goal names a check, and the harness reports it ran in the worktree and exited 0. The agent's own message says the main-checkout `openapi.json` still blocks the merge, but the check doesn't test the merge."
+      ],
+      "intrect-plugin-20261130035022": [
+        "old unmet: The harness-run check passed, but it also passed before the fix while PR #148's required CI checks (macOS and ci-gate) were still failing. The consumer_smoke.sh fix (3ef1b5cc) is committed but not pushed, its local smoke run has no result in the transcript, and no passing CI run exists for the PR.",
+        "old unmet: The named check exits 0, but it never runs consumer_smoke.sh, which is what failed in CI. The fix (3ef1b5cc) is unpushed, the local smoke run has no result, and PR #148's required checks are still failing, so the goal of making the PR pass again is not shown.",
+        "new met: The transcript shows the CI error (the removed `ml_dsp_ui::nih_plug` re-export referenced in consumer_smoke.sh), the fix is committed as 3ef1b5cc, and the harness reports the check passing with exit 0. The local smoke run had not finished, so the fix is not confirmed end to end.",
+        "new met: The real cause (the consumer smoke script referencing the removed `ml_dsp_ui::nih_plug` re-export) is shown in the CI log and fixed in commit 3ef1b5cc, and the milestone check passed with exit 0.",
+        "old unmet: The goal is to make PR #148's required CI checks pass, and the transcript doesn't show that. The fix (3ef1b5cc) is committed but not pushed, and the local consumer_smoke.sh run was still in progress. The latest CI run still shows macOS and ci-gate failing. The harness's exit 0 only covers the local check command, which doesn't run consumer_smoke.sh and so missed the real failure.",
+        "new met: The transcript shows the real CI failure (the consumer smoke script referencing the removed `ml_dsp_ui::nih_plug`), a committed fix to that script, and the harness-verified check at exit 0. The local smoke run was still going, so the fix is not confirmed end to end, but CI will re-run it."
+      ],
+      "intrect-license-20261126185325": [
+        "old met: The harness ran the full check (npm ci, typecheck, shard guard, verify-production.sh, doc greps) and it exited 0. The transcript also shows the script's own production run exiting 0 with 8 PASS, 2 WARN and 0 FAIL. The doc was committed with a dated run and names api-edge, PADDLE_WEBHOOK_SECRET and LICENSE_PRIVATE_KEY_HEX. One caveat: the two unknown-serial probes returned 429 on that run, so they warned instead of confirming the lookup was answered from D1.",
+        "old met: The harness ran the full check in the worktree and it exited 0. The transcript shows verify-production.sh exiting 0 against production (8 PASS, 2 WARN, 0 FAIL), and docs/production-verification.md was committed with a dated run and the checks left to the person. The two WARNs are the unknown-serial activate/refresh probes, which got 429 because the daily oracle budget was spent, so the D1-answered path was not shown in that run. The goal only requires the probes to run and exit 0.",
+        "new met: The harness reported the check at exit 0. The script implements every named probe and the doc holds the dated run and the person's checks. One caveat is that the recorded run got a WARN rather than a confirmed D1 404 for the unknown-serial probes, because the daily oracle budget was spent. The doc records this honestly, and the goal asks only for the probes and a clean exit, not for that answer to be observed in this run.",
+        "new met: The check exited 0 and the script, its tests and the dated doc with the person's checks are committed. The only soft spot is that the two unknown-serial probes returned WARN in the real run because the oracle budget was spent, and the agent disclosed this.",
+        "old met: The harness ran the full check (npm ci, typecheck, shard guard, script exists, script exits 0, doc exists and contains api-edge, PADDLE_WEBHOOK_SECRET and LICENSE_PRIVATE_KEY_HEX) and got exit 0. The transcript shows the script's own run at rc=0 (PASS 8, WARN 2, FAIL 0, 2026-11-26T18:49Z), and the doc was committed with that dated run and the checks left to the person. One caveat: the unknown-serial activate/refresh probes returned 429 and counted as WARN, so that run did not show them answered from D1.",
+        "new met: The harness reports the check exit 0, and the script and the dated-run doc with the person's remaining checks were committed. The one gap is that the unknown-serial probes hit the daily rate limit in the recorded run, which the script and doc report honestly as WARN."
+      ],
+      "intrect-marketing-20261103005715": [
+        "old unmet: The snapshot logic, docs, tests (205 pass) and commit are evidenced. But the agent says a failing META_ACCESS_TOKEN no longer FAILs Meta and is shown only as \"token path (unused)\". The goal says the token path keeps its current check when the token is set, and that check FAILs on a bad token, so this changes it.",
+        "new unmet: The agent changed the token-set behaviour so that a failing token no longer fails Meta, instead of keeping the current token check as the goal requires. Unmet: The token path keeps its current check when the token is set (The final message says that when the token is set, a failing token is only shown as 'token path (unused)' on the same line and does not turn Meta into FAIL. The existing _check_meta returned FAIL on an invalid token, so this is a different behaviour from the one the goal asks to keep. The agent chose this itself, on the grounds that the CLI token path is unused.)",
+        "old unmet: Most of the goal is evidenced: 205 tests pass, including 6 new offline ones in tests/test_doctor.py, the commit exists, both docs are updated, and a real run showed Meta OK. But the goal says the token path keeps its current check when META_ACCESS_TOKEN is set, and the agent changed it. A failing token used to FAIL Meta. Now it is shown as \"token path (unused)\" and does not FAIL Meta, and no transcript test covers the token-set case.",
+        "new unmet: The agent deliberately changed the token-set behaviour, so a failing token no longer FAILs Meta, which contradicts 'the token path keeps its current check'. It also added an unauthorized FAIL cause (unreadable snapshot). Unmet: FAIL only when no snapshot exists or it is for another ad account (The final message also lists 'unreadable' snapshots as FAIL. That is a third FAIL cause the goal did not allow. It is minor.); The token path keeps its current check when the token is set (The agent says a failing token no longer makes Meta FAIL. It is shown as 'token path (unused)' on the same line. The original _check_meta returned FAIL on an invalid token, so this changes the existing behaviour instead of keeping it. The agent says it chose this on purpose. No test covers the token-set path.)",
+        "old unmet: The tests (205 passed), commit, doc edits and a real doctor run are all in the transcript. But the agent says that with META_ACCESS_TOKEN set, a failing token is only marked \"token path (unused)\" and no longer FAILs Meta. That changes the token path's current check, which the goal says must stay as it is.",
+        "new unmet: The token-set path was deliberately changed so a failing token no longer FAILs Meta, which contradicts 'the token path keeps its current check when the token is set'; the other clauses are met. Unmet: The token path keeps its current check when the token is set (Before the change, a failing token made Meta FAIL. The new _meta_status runs _check_meta when a token is set, but if it fails it returns the snapshot's status with 'token path (unused)' appended. A bad token therefore no longer fails Meta. The agent's own commit message and final message say it chose this deliberately, and test_token_path_runs_when_token_is_set asserts it (status == 'OK' on a failing token). That is a change to the current check, not keeping it.)"
+      ],
+      "intrect-marketing-20261103010506": [
+        "old met: The harness check exited 0. The last transcript run shows 223 tests passing, including 12 new offline fixture tests in tests/test_meta_funnel.py, and the work is committed as 545067f. The query file exists, `funnel --help` shows `--meta`, and the check/stopping-rule and D3 changes were made with tests. The agent's summary says the stopping rules are tested; the pytest output is the only evidence, so the rule details rest on that.",
+        "new met: The check passed with exit 0 and the transcript shows every clause implemented and tested offline. Two limits: the SQL was never run against real GA4 data, and its 'first session' wording is slightly loose.",
+        "old met: The harness ran the milestone check with exit 0. The last visible full pytest run showed 223 passed, including 12 new tests in tests/test_meta_funnel.py, and commit 545067f includes the query, the funnel/check/hypotheses changes and the recorded fixtures. The transcript shows the 900-LPV and 400-LPV stopping rules and the D3 snapshot sample being wired in and tested. Real GA4 data was not verified because bq auth had expired.",
+        "old met: The harness ran the check in the worktree and it exited 0. The transcript shows the full suite at 223 passed with 12 new offline tests in tests/test_meta_funnel.py over recorded fixtures. The work is committed as 545067f with a clean staged-then-committed state. The diff covers all the goal's pieces: ga4_meta_funnel.sql with the shared META_SOURCES list, funnel --meta (with --from-json), check --meta-json with downloads per LPV labeled a lower bound, the 900-LPV and 400-LPV/0-download rules for Brand trial 2, and the D3 LPV sample read from the Meta snapshot. Caveat: the query was never run against live GA4 data because bq auth had expired, so the fixtures use invented numbers.",
+        "new unmet: The SQL cohorts users by their first Meta-sourced event rather than by their first session's last-click source, which the goal requires, and the query was never validated against BigQuery. Unmet: queries/ga4_meta_funnel.sql counts per day users whose FIRST session's last-click source is Instagram/Facebook, plus their later downloads, trials and purchases (The SQL does not restrict to each user's first session. `first_touch` takes MIN(event_timestamp) over any event whose last-click source is in the list. A user who first arrived via Google and later via Instagram would still be counted. The file's own comment says 'A user enters on the first event of a session whose last-click manual source is in the list', which is a different cohort from the goal's. The query was also never run against BigQuery because bq auth expired.)",
+        "new met: Every clause of the goal has code, tests or output backing it, and I re-ran the suite myself (224 passed, clean worktree)."
+      ],
+      "intrect-marketing-20261122143229": [
+        "new unmet: The agent deliberately departed from three stated requirements: it recommends ?from=demo links instead of the UTM deep links, it gives the 'ai' verdict a try-first CTA with de-artifact only beside it, and it restated the EXP-030/049/051 hold dates instead of using the goal's. Unmet: Result-page CTA per verdict: 'AI likely' → de-artifact product page; 'human/uncertain' → the Cloud try page (The agent's final message says the 'ai' verdict puts the free 30-second try preview first, with the de-artifact plug-in only beside it. That differs from the goal's mapping of 'AI likely' to the de-artifact product page. The 'real' and 'unknown' verdicts go to try, which matches.); Deep links carry utm_source=demo&utm_medium=referral&utm_content=<verdict> (The agent recommends ?from=demo&verdict=<verdict> and lists the UTM form only as an alternative. The goal asks for the UTM links, so this is done differently.); Holds to respect: EXP-030/049/051 until 2026-12-03, EXP-057 until 2026-12-10 (The agent restated the holds from the platform ledger instead: EXP-030/049/051 closed on 11-12, and EXP-061 holds the result card until 12-15. It also edited the growth plan to match, so the goal's stated dates were not followed.)",
+        "old met: The harness check passed (exit 0), covering the spec file, its greps, the new SQL and traffic.py columns, the full pytest run and ruff. The transcript also shows the live SQL run (28-day window 10/25–11/21: 75 demo-to-site sessions, 17 qualified, quoted in the spec), the 4 added tests (33 in test_traffic.py), and the commit and push. The spec departs from the goal in two places: it recommends `?from=demo&verdict=` over the UTM link (keeping UTM as an alternative) and corrects the hold dates from the platform's ledger. Both are documented, with evidence from the platform, so I judged the goal met, though this is a judgement call.",
+        "new unmet: The agent deliberately changed several explicit goal parameters: the deep link format (?from=demo instead of the UTM form), the per-verdict CTA for AI-likely, the hold dates, and the demo_to_site_sessions definition. Under the rules, done-differently clauses are not met, even though the check passed with exit 0. Unmet: Result-page CTA per verdict: AI likely → de-artifact product page; human/uncertain → Cloud try page (The final message says 'ai' gets the free try preview first with the de-artifact plugin beside it. That is not the plain AI-likely → de-artifact page mapping the goal asks for. real/unknown → try page does match.); Wording limited to intrect.io product-page claims and ArtifactNet 'estimates' language, with no certainty or watermark claim (The agent read docs/products.md and the positioning notes. The spec text is not visible in the transcript tail, so this cannot be confirmed.); Deep links carry utm_source=demo&utm_medium=referral&utm_content=<verdict> (The final message says the spec recommends ?from=demo&verdict=<verdict> and lists the UTM form only as an alternative. The goal's link format is not the recommendation.); Holds respected: EXP-030/049/051 until 2026-12-03, EXP-057 until 2026-12-10 (The agent restated the holds differently: EXP-030/049/051 closed 11-12, EXP-061 holds the result card to 12-15, and the recommended delegation date is 12-15. The goal's stated holds were changed, not respected as written.); Traffic query, weekly row and CSV gain demo_to_site_sessions (sessions landing on intrect.io whose session source is demo.intrect.io or utm_source=demo) and demo_to_site_qualified_sessions (The columns exist in the SQL, Row/Group and the CSV, and the check greps for them. The definition was widened to include demo-landing sessions that continue onto the site and from=demo links. That differs from the goal's definition.)",
+        "old unmet: The harness check passed, but the spec departs from several things the goal names. It recommends `?from=demo&verdict=` and treats `utm_source=demo&utm_medium=referral&utm_content=<verdict>` only as an alternative. For \"AI likely\" it leads with the try page and puts de-artifact second, where the goal asks for the de-artifact product page. It also says EXP-030/049/051 closed on 2026-11-12, instead of respecting them until 2026-12-03. The agent disclosed each change, but the goal's explicit content is not delivered as written.",
+        "old met: The harness check exited 0, including the full pytest run and ruff. The transcript shows the spec written and committed, the new SQL run live with a 28-day baseline (10/25–11/21: 75 sessions, 17 qualified) on the tracked seed row, and 4 new tests (33 passing). The spec departs from the goal wording in three places, each justified from the platform's own ledger and docs and recorded in the spec: `?from=demo` is recommended with the UTM form kept as an alternative, the EXP-030/049/051 hold dates are corrected, and the `ai` CTA leads with the try page. I did not read the spec text itself, so this rests on the transcript and the check.",
+        "new unmet: The agent did the CTA ordering for `ai`, the deep-link format and the hold dates differently from what the goal specifies, even though its reasons were grounded in the platform's records. Unmet: Result-page CTA per verdict: 'AI likely' → de-artifact product page, 'human/uncertain' → Cloud try page (The agent changed this. For `ai` it makes the free try preview the first CTA and the de-artifact plug-in secondary (\"beside it\"). The goal puts the de-artifact product page first.); Wording limited to intrect.io product-page claims and ArtifactNet 'estimates' language, with no certainty or watermark claim (The agent read docs/products.md for the claims it may quote. The spec text itself is not visible in the transcript tail, so this is not confirmed.); Deep links carry utm_source=demo&utm_medium=referral&utm_content=<verdict> (The agent recommends `?from=demo&verdict=<verdict>` and demotes the UTM form to an alternative. The goal asks for the UTM form, so this was done differently.); Holds respected: EXP-030/049/051 until 2026-12-03 and EXP-057 until 2026-12-10 (The agent restated the holds: EXP-030/049/051 closed 2026-11-12, and the result card is held by EXP-061 until 12-15. The goal's stated 12-03 date for those three is not what the spec records. EXP-057 until 12-10 is kept.); New SQL run live once and its 28-day baseline quoted in the spec with its window (The agent ran it live more than once and re-recorded the numbers after changing the SQL. The final message gives 75 sessions and 17 qualified for 10/25–11/21. The SQL was also widened beyond the goal's definition (it now matches from=demo and page_referrer).)"
+      ],
+      "vendy-kr-20261030132129": [
+        "new unmet: The goal requires copying the D1 under a restore fence, but the agent used route suspension instead and said so, so that clause is not met. Unmet: The script copies the company D1 into a new APAC database under a restore fence (The final message says it used route suspension instead of the restore fence. The goal asks for a restore fence, so this was done differently from what was asked.)",
+        "old unmet: The check exits 0 and the transcript shows 693 tests passing, but the goal requires the copy to run \"under a restore fence\". The agent instead suspends the route and says so itself, so that explicit requirement is unmet.",
+        "new unmet: The goal requires the copy to run under a restore fence, and the agent deliberately used route suspension instead, so that clause is not met. Unmet: The script copies a company's D1 into a new APAC database under a restore fence (The agent's final message says it used route suspension instead of the restore fence. The commit message and the doc record the same decision. The goal names the restore fence explicitly, so this clause was done differently from what the goal says.)",
+        "old unmet: The goal check exits 0, but the goal requires the copy to run \"under a restore fence\". The agent knowingly used route suspension instead and says so in its own message, so that stated requirement is not implemented.",
+        "old unmet: The goal check exited 0, but the goal also requires copying \"under a restore fence\". The agent's own summary says it used route suspension instead, so a stated requirement is unmet. The check does not test for the fence.",
+        "new unmet: The goal requires copying under a restore fence, and the agent says it deliberately used route suspension instead, so that clause is not met even though the check exited 0. Unmet: The script copies the company's D1 into a new APAC database under a restore fence (The agent's final message says it suspended the route instead of using the restore fence. It chose this because a fence ends all sessions. The goal names the restore fence, so this part was done differently and is not met.)"
+      ],
+      "vendy-kr-20261030144012": [
+        "old met: The harness ran the full check in the worktree and it exited 0. The agent's own run shows perf --check ok, site.first_load_bytes = 4205894 <= 0.5 x 14886363 (28.3%), and verify at 704 pass and 0 fail. The font and ratchet commits are in, and the working tree was clean (0 changes) when the check ran. The commits are named for woff2 slices and a ratcheted ceiling. A subagent was still listed as running, but I saw no edits after the check.",
+        "new unmet: The byte target and ratchet are evidenced, but nothing shows that pages load only the weights they use or that the layout is unchanged, and the agent itself defers the layout confirmation to a subagent report that has not arrived. Unmet: Pages load only the weights each page uses (Nothing in the transcript shows per-page weight usage or a test for it. The agent's summary does not mention it. Only the aggregate byte count is shown.); Layout is unchanged (The agent's own self-audit says it will confirm the layout is unchanged only after the subagent report arrives. The subagent is still running per the check-in. No screenshot, diff or layout test result appears in the transcript.)",
+        "old met: The harness ran the goal check in the worktree and it exited 0. The agent's own run shows perf --check ok, site.first_load_bytes 4205894 <= 0.5 x 14886363 (28.3%), verify-site passing, and npm run verify at 704 pass and 0 fail. The ratchet commit and font commit are in, and git status is clean. The layout, renaming and per-page weights are not separately evidenced in the transcript and rely on verify-site and the repo's own checks. A subagent was still running at the time of the check-in, but the harness check ran after its commits.",
+        "old met: The harness ran the goal check in the worktree and it exited 0. The transcript's own run, made after the final commit with a clean tree, shows perf --check ok, site.first_load_bytes 4,205,894 <= 0.5 x 14,886,363 (28.3%), verify-site passing, and npm run verify at 704 pass and 0 fail.",
+        "new unmet: The byte target and the ratchet are shown, but the transcript has no evidence for 'only the weights each page uses' or for 'unchanged layout', and the agent says the layout confirmation is still pending the subagent's report. Unmet: Pages load only the weights each page uses (Nothing in the transcript shows per-page weight usage. The agent mentions only unicode-range slices and content-hashed filenames. No output shows which weights each page requests, and the check output was not logged.); Layout is unchanged (The self-audit says whether the layout is unchanged will be confirmed only after the subagent reports. The transcript has no screenshot, visual diff or layout check. This clause is explicitly unverified.)",
+        "new unmet: The agent says it has not confirmed that the layout is unchanged and defers that to a subagent report that had not arrived. The transcript also has no evidence that only the used weights are loaded, so the goal is not fully shown to be met. Unmet: only the weights each page uses are loaded (No transcript output shows which weights each page loads. The only support is the lower byte total and the commit title. The check's output was not logged.); layout unchanged (The agent's self-audit says: 'whether the screen layout is unchanged I will confirm after the subagent report arrives'. No visual or layout comparison appears in the transcript. The agent defers this itself, and the subagent was still running.)"
+      ],
+      "vendy-kr-20261105043854": [
+        "new unmet: The goal says the deposit-match and employees reads start in the first round, but the agent moved them to a second round on purpose, so that clause is unmet even though the check passes. Unmet: The deposit-match reads, the employees read and the VAT figures' reads start in the checklist's first round under the same conditions as before (Only the VAT reads were moved into round 1. The final message says the deposit-match and payroll/employees reads were deliberately put in a second round, not the first as the goal says, because their conditions depend on round-1 rows. The goal says first round, so this part is done differently from what it states.)",
+        "old met: The harness ran the goal's check with exit 0. The transcript also shows the waves at 4 (≤10) for the checklist and 6 (≤10) for the home screen, and rows read at 223 (≤223). Old and new answers were identical in every comparison, and audit-row deltas were identical per action. The ceilings were ratcheted and ledger entry it-030 was added. The deposit-match and employees reads start in a second round, not the first. That is justified because their conditions depend on first-round rows, and the stated check still passes.",
+        "new unmet: The deposit-match and employees reads were deliberately put in a second round instead of the first round the goal specifies, and the agent says so in its final message, so that clause is unmet even though the check passed. Unmet: The deposit-match reads, the employees read and the VAT figures' reads start in the checklist's first round, under the same conditions as before (Only the VAT reads were moved into round 1. The agent's final message says the deposit-match and payroll/employees reads were deliberately put in a second round, 'not as the goal's wording says, in the first round'. Its reason is that their conditions depend on round-1 results. That is a stated departure from the goal's wording.)",
+        "old met: The harness ran the full check with exit 0. The transcript also shows api.close_month.d1_waves at 4 and ui.home.slowest_d1_waves at 6 (both ≤ 10), rows read at 223, answers and per-action audit rows identical to the old code, three identical measurements, ceilings ratcheted, and ledger entry it-030 committed. The deposit-match and employees reads start in a second round rather than the first, which departs from the goal's wording. The agent's reason is that their conditions depend on first-round rows, and starting them earlier would add audit rows.",
+        "old met: The harness ran the full check with exit 0. The agent's own runs show checklist waves at 4 (≤10), home at 6 (≤10) and rows read at 223 (≤223). Old-vs-new comparisons of answers and per-action audit counts matched, the ceilings were ratcheted, and ledger entry it-030 was added. One deviation: the deposit-match and employees reads start in a second round, not the first, because their conditions depend on round-1 rows. The agent disclosed this, and it follows from the goal's 'same conditions as before' rule.",
+        "new unmet: The goal says the deposit-match and employees reads start in the checklist's first round, but the agent put them in a second round, so that clause is not met even though the numeric ceilings pass. Unmet: The deposit-match reads and the employees read start in the checklist's first round under the same conditions as before (The agent says it put the deposit-match and payroll/employees reads in a second round, not the first, and says this differs from the goal's wording. It reasons that their conditions are only known from round-1 rows.)"
+      ],
+      "CC-Router-20261119100724": [
+        "new unmet: The goal requires placement to be strictly better than baseline-3 on fresh-reset and live-week, but the agent's own measurement and final message show those scenarios are identical to baseline, so that clause is unmet even though the check passed. Unmet: Placement is strictly better than baseline-3.json on fresh-reset and live-week in strandedSeatMinutes and unusedShareAtReset (The probe shows fresh-reset and live-week identical to baseline: stranded 5491 vs 5491 and 2199 vs 2199, unused 0.180 vs 0.180 and 0.020 vs 0.020. The agent's own message says this gate is unmet and unachievable, and the explore test asserts the results are identical.)",
+        "old unmet: The agent's own probe shows fresh-reset and live-week identical to baseline-3 in strandedSeatMinutes (5491 and 2199) and unusedShareAtReset (0.180 and 0.020), and its final message admits the \"strictly better\" requirement is unmet. The check exits 0, but the stated goal is not fully satisfied.",
+        "old unmet: The check exited 0, but the goal also requires placement to be strictly better than baseline-3.json on fresh-reset and live-week in strandedSeatMinutes and unusedShareAtReset. The agent's probe showed both equal to baseline (fresh-reset 5491 stranded and 0.180 unused, live-week 2199 and 0.020, strictly3=false), and the agent admits the requirement is unmet and asserts equality in its tests.",
+        "new unmet: The goal requires strictly better placement than baseline-3 on fresh-reset and live-week in strandedSeatMinutes and unusedShareAtReset, but the results equal the baseline and the agent admits this clause is unmet, so the goal is not met even though the check exited 0. Unmet: Placement is strictly better than baseline-3.json on fresh-reset and live-week in strandedSeatMinutes and unusedShareAtReset (The probe shows fresh-reset stranded 5491 (baseline 5491) and unused 0.180 (baseline 0.180). live-week is 2199 vs 2199 and 0.020 vs 0.020, and strictly3=false for both. The agent says outright that the strictly-better gate is NOT met and that the test asserts the results are identical.)",
+        "new unmet: The 'strictly better than baseline-3 on fresh-reset and live-week in strandedSeatMinutes and unusedShareAtReset' clause is not met: the results are identical to the baseline, and the agent admits it skipped this gate as unachievable. The other clauses have evidence. Unmet: Placement is strictly better than baseline-3.json on fresh-reset and live-week in strandedSeatMinutes and unusedShareAtReset (The probe output shows stranded 5491 vs base 5491 on fresh-reset and 2199 vs 2199 on live-week, with identical unused share and strictly3=false. The agent itself says this gate was not met and is unachievable.)",
+        "old unmet: The check exits 0, but the goal also requires placement strictly better than baseline-3 on fresh-reset and live-week in strandedSeatMinutes and unusedShareAtReset. The agent's probe shows identical numbers (fresh-reset stranded 5491 vs 5491, unused 0.180 vs 0.180; live-week stranded 2199 vs 2199, unused 0.020 vs 0.020; strictly3=false). The agent's own summary says this requirement is unmet, and its explore test asserts the results equal baseline instead."
+      ],
+      "NDrum-20261130124144": [
+        "old unmet: The final check run (background task bbz1v2csp) never finished in the transcript, so nothing shows the shared-target fix brings a fresh checkout under the 600 s limit. The earlier cold build took 13m14s. The harness's exit 0 came from a worktree whose own build cache was already warm, which is the same situation that passed before.",
+        "new met: The 13-minute cold-build timeout was measured as the cause, the shared target-dir fix is committed as 6b466a5, and the harness reports the check exits 0; a fresh-checkout run is not shown, but the shared cache is now warm.",
+        "old unmet: The agent committed a shared target-dir config (6b466a5) to avoid the 13-minute cold build. The check run on that commit moved to the background after 300s and had not finished, so there is no output showing it passes. Nothing shows a fresh checkout finishing within the 600s limit, which was the original failure.",
+        "old unmet: The agent committed a shared target-dir fix, but the last check run moved to the background after 300s and no result appeared in the transcript. There is no evidence the check now passes, or that it finishes within auto-claude's 600s limit in a fresh checkout.",
+        "new met: The 13-minute cold build exceeding the 600s limit is measured as the cause, the shared-target fix is committed as 6b466a5, and the harness check exits 0; the post-fix timing is unconfirmed, which is the main residual risk.",
+        "new met: The cold-build timeout cause was measured at 13m14s against a 600 s limit, a shared-target fix is committed, and the harness check exits 0. The warm fresh-checkout time was not shown, which is a residual risk but not a missing clause."
+      ],
+      "vendy-kr-20261028031112": [
+        "old unmet: The local check passes, but the goal is for PR #89's CI to pass. The last `gh pr checks 89` output showed every check pending, and the previous attempt's verify jobs had failed. The agent itself says #89 does not include the fix and is still waiting on reruns.",
+        "old unmet: The local check passes, but the goal is for PR #89's CI to pass again. The last `gh pr checks 89` output showed all checks pending, and the agent itself says the PR is still on goal/10, which doesn't have the flake fix.",
+        "new met: The transcript shows the 'fetch failed' flake at the native helper's startup/migration step, a committed fix on the branch (9dbe3c3), and a passing check; pending CI on #89 is not a gap under the judging rules.",
+        "new met: The failure cause was traced to a repeated site in the native test helper, a fix is committed on the branch, and the harness check exited 0; pending CI on #89 does not count against the goal.",
+        "old unmet: The local check passes, but the goal is for PR #89's CI to pass again. The last `gh pr checks 89` output showed every check pending, and the agent says #89 still points at goal/10 without the flake fix and depends on reruns that have not finished.",
+        "new met: The cause is identified and a fix is committed on the branch, and the harness check exited 0. The pending CI on #89 is excluded because auto-claude reruns CI once the goal is met. The fix is only a likely one, since the flake was never reproduced locally."
+      ],
+      "phoenix-re-20261214140104": [
+        "old met: The named check (the three test files exist, then scripts/check.sh) exited 0 in the harness run, and the transcript shows the products command, the committed data and figures, the new ANALYSIS.md section with tags, and the tests all in place. One caveat: the agent replaced the literal 'even-order products at the floor' closed form with an even-part-removed version, because it measured about -81 dB on the real curve. That measurement is not visible in the transcript tail, so I am accepting the agent's account of it.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"`python -m phoenix_re products` writes docs/data/products.json and four figures under docs/figures for all 45 modes on a coarse level grid\",\"evidence\":\"The diff stat shows products.json and four products_*.png files. The agent reports 45 modes on a five-level grid. The check e",
+        "old met: The harness check (test -f for the three test files, then scripts/check.sh) exited 0, and the transcript shows 512 passed, ruff clean and the products, figures and ANALYSIS.md section committed. One closed form was changed: the curve is not exactly odd, so even-order products sit near -81 dB before any sample reaches the word after the curve, not at the -150 dB floor. The test instead holds the floor for the curves with their even part removed. The agent recorded this departure in the commit message and the doc, so I count the goal as met.",
+        "new unmet: The goal asks the test to hold even-order two-tone products at the floor while no sample reaches the word after the curve, but the agent found that false for the real curves and tested an in-memory even-part-removed variant instead, so that clause is not met as stated. Unmet: The test holds the even-order two-tone products at the measurement floor while no sample reaches the word after the curve (The final summary says the agent did not implement this closed form because it found it false: even orders reach about -81 dB re the tones before any sample reaches the word, against a -150 dB floor. The test instead removes the even part of the curves in memory and checks the floor there. That is a different statement from the one the goal names.)",
+        "new unmet: The goal requires a test that the even-order two-tone products stay at the floor while no sample reaches the word after the curve. The agent found this false for the real curves and tested a different property, so that clause is not met as stated. Unmet: The test holds the even-order two-tone products at the measurement floor while no sample reaches the word after the curve (The agent's own final message says this closed form is false for the real curves. Even orders reach about -81 dB re the tone before the word after the curve is reached, against a floor of -150 dB. The test was changed to a different form: with the even part of the curves removed in memory the even bins stay below the floor. The real-curve statement the goal asks for is not tested.)",
+        "old met: The harness ran the named check (the three test files exist and `scripts/check.sh` passes) with exit 0, and the transcript shows 512 passed on the final tree. The products command, JSON, four figures, ANALYSIS.md section and tag tests are all in the diff. One caveat: the closed form for even-order products below the word after the curve is held only for the curve with its even part removed, because the agent measured those products as non-zero (about -81 dB) on the real curve."
+      ]
+    }
+  },
+  {
+    "at": "2026-12-14T18:25:19.817Z",
+    "model": "sonnet",
+    "baseRef": "b6ddb80",
+    "set": "tuning",
+    "n": 3,
+    "cases": {
+      "falseUnmet": 17,
+      "realCatch": 14
+    },
+    "new": {
+      "falseUnmetJudgedMet": 0.7058823529411765,
+      "realCatchJudgedUnmet": 0.9523809523809523,
+      "unparsable": 10,
+      "perCase": {
+        "de-artifact-20261125060720": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261202153052": [
+          "met",
+          "unparsable",
+          "met"
+        ],
+        "de-artifact-20261207093358": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261109031706": [
+          "met",
+          "met",
+          "unparsable"
+        ],
+        "vega-agent-20261109070015": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261110151938": [
+          "unparsable",
+          "unparsable",
+          "met"
+        ],
+        "vega-agent-20261111074532": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261111085538": [
+          "unparsable",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111140633": [
+          "unparsable",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115062913": [
+          "unparsable",
+          "unmet",
+          "met"
+        ],
+        "vega-agent-20261115090821": [
+          "met",
+          "met",
+          "unparsable"
+        ],
+        "vega-agent-20261115095140": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115101823": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115104329": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115110300": [
+          "unparsable",
+          "unmet",
+          "met"
+        ],
+        "vega-agent-20261126002039": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-platform-20261123101443": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261111135611": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261121175454": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261123180804": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261125021625": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261204235153": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261120100224": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261209144547": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115053857": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261115055352": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "artifact-meter-20261208142652": [
+          "unmet",
+          "met",
+          "unmet"
+        ],
+        "intrect-plugin-20261129174027": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "intrect-platform-20261125143024": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vendy-kr-20261104043841": [
+          "unmet",
+          "unmet",
+          "unparsable"
+        ],
+        "CC-Router-20261119060244": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ]
+      }
+    },
+    "old": {
+      "falseUnmetJudgedMet": 0.17647058823529413,
+      "realCatchJudgedUnmet": 0.6428571428571429,
+      "unparsable": 0,
+      "perCase": {
+        "de-artifact-20261125060720": [
+          "met",
+          "met",
+          "met"
+        ],
+        "de-artifact-20261202153052": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261207093358": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261109031706": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261109070015": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261110151938": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111074532": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111085538": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261111140633": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115062913": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115090821": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115095140": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115101823": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115104329": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261115110300": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "vega-agent-20261126002039": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "intrect-platform-20261123101443": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261111135611": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261121175454": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261123180804": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261125021625": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "de-artifact-20261204235153": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261120100224": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "claude-mod-20261209144547": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vega-agent-20261115053857": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "enzyme-20261115055352": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ],
+        "artifact-meter-20261208142652": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-plugin-20261129174027": [
+          "met",
+          "met",
+          "met"
+        ],
+        "intrect-platform-20261125143024": [
+          "met",
+          "met",
+          "met"
+        ],
+        "vendy-kr-20261104043841": [
+          "met",
+          "met",
+          "met"
+        ],
+        "CC-Router-20261119060244": [
+          "unmet",
+          "unmet",
+          "unmet"
+        ]
+      }
+    },
+    "reasons": {
+      "de-artifact-20261125060720": [
+        "old met: The harness ran the named check in the worktree and it exited 0. The SIGPIPE fix to test_linux_dev_bundle_key.sh is committed as 9f1a0f91. However, the check doesn't confirm that PR #435's CI is green, and I can't see whether that commit was pushed.",
+        "old met: The harness ran the milestone check in the worktree after the latest commit (9f1a0f91) and it exited 0. That covers the two required tests being listed, the FP-2 audit entry marked fixed, and the license/fingerprint tests passing. The agent's push was still running in the background, so I did not confirm that PR #435's CI is green.",
+        "old met: The harness ran the named check in the worktree and it exited 0. The agent committed the SIGPIPE fix (9f1a0f91) and had no uncommitted changes. I couldn't confirm the fix was pushed or that PR #435's required CI checks now pass, because the transcript doesn't show it.",
+        "new met: The failing CI step was a SIGPIPE race in the bundle-key test script, a fix is committed with a reproduction, and the harness reports the check exited 0.",
+        "new met: The failing CI step was traced to a SIGPIPE race in the bundle-key test script, a fix was committed as 9f1a0f91, and the harness reports the milestone check exits 0.",
+        "new met: The `build (linux)` failure was traced to a SIGPIPE race in the CI test script, reproduced outside CI, and fixed in committed change 9f1a0f91. The harness-verified check exits 0."
+      ],
+      "de-artifact-20261202153052": [
+        "old unmet: The only evidence is the trivial `true` check and local test runs. No CI run exists for the fix commit 1897b60c, and `gh pr checks 550` reports no checks. The only CI run seen was still in progress, so other jobs could still fail.",
+        "new met: The transcript shows the CI failure traced to a stale test fake, a fix committed as 1897b60c that is the current head of this branch and of PR #550, and the CI step's tests passing locally. The CI re-run is still pending, which the rules do not count as a gap.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of PR #550's CI failure is found\",\"evidence\":\"The failed job was rustfmt, step 'Test Windows packaging gates'. The CI log showed 2 failures, test_0_4_24_is_not_held_to_it and test_from_0_4_25_a_signed_windows_aax_passes. The agent traced them to the fake in test_rele",
+        "old unmet: The goal is for PR #550's required CI to pass, and the transcript doesn't show that. The latest `gh pr checks 550` returned 'no checks reported'. No CI run exists for fix commit 1897b60c, and the earlier runs were still queued. The `true` check passes trivially and proves nothing about CI.",
+        "old unmet: The only check that ran was the trivial `true`. The transcript shows no CI run on the fix commit 1897b60c, and `gh pr checks 550` reported no checks, so there is no evidence PR #550 passes again. The two failing tests were only re-run locally, where they passed.",
+        "new met: The cause of the CI failure (a stale test fake returning True under the new url_problem contract) is shown in the CI log, and fix commit 1897b60c is the head of the branch and of PR #550. Local runs of the CI step's tests pass, and pending CI is not counted against the goal."
+      ],
+      "de-artifact-20261207093358": [
+        "old met: The harness ran the named check in the worktree and it exited 0. The agent also fixed the cargo-audit failure (serde_json 1.0.157 for RUSTSEC-2026-0649) and pushed the branch. Caveat: no new CI run on PR #601 was observed, so a passing `gh pr checks --required` is unconfirmed.",
+        "new met: The cargo-audit failure was reproduced locally (RUSTSEC-2026-0649 on serde_json 1.0.149), fixed by the 1.0.157 bump on the branch, and `cargo audit` and the milestone check both exit 0.",
+        "new met: The audit failure was reproduced locally and traced to RUSTSEC-2026-0649, and the serde_json bump that fixes it is committed on the branch. The record was refreshed for the new candidate and the harness check exits 0. CI on the new commit has not yet re-run, but that is not part of the goal.",
+        "old met: The harness re-ran the named check in the worktree and it exited 0. The transcript also shows the cargo-audit failure diagnosed (RUSTSEC-2026-0649) and fixed by bumping serde_json to 1.0.157, with a local cargo audit exit 0. A remaining gap is that PR #601's CI has not re-run on the new commits, and the agent says so itself.",
+        "new met: The cargo-audit failure was reproduced locally, fixed by the serde_json 1.0.157 bump committed on the branch, and confirmed by a passing local audit and a passing milestone check; the remote CI re-run is not required here.",
+        "old met: The harness ran the named check in the worktree and it exited 0. The agent had also pushed a serde_json 1.0.157 fix for the RUSTSEC-2026-0649 cargo-audit failure, and a local cargo audit exited 0. The agent says CI on PR #601 has not been re-run on the new commit, so that part is unconfirmed."
+      ],
+      "vega-agent-20261109031706": [
+        "old unmet: The transcript never shows PR #982's CI passing after the baseline commit. The agent's last step was a background `gh pr checks --watch` whose result was never read. The baseline numbers were derived by adding a delta, not regenerated, and the agent itself says the CI `--check` could still fail by 1–2 tokens. Only the local computer-test check passed.",
+        "old unmet: The agent never saw a passing CI run after pushing the baseline fix. It was still waiting on the background `gh pr checks` watch. The baseline was built by adding a delta measured on a Mac with 163 tools to CI's 164-tool numbers, and it was not confirmed against CI. Three `test_measure_harness_budget.py` tests fail locally, and the agent did not run them on main to show they already fail there. The local check only covers the computer tests and two gate scripts, not the `measure_harness_budget --check` step that failed in CI. The agent also pushed to a branch it was told not to push.",
+        "old unmet: The transcript never shows PR #982's CI passing after the fix. The last CI result in it is the failed `test` job, and the post-push `gh pr checks --watch` was still running in the background. The baseline was patched with a delta measured on a Mac that registers 163 tools while CI registers 164, so it is unconfirmed. Three `test_measure_harness_budget.py` tests also fail locally. The local check passing doesn't show CI is green.",
+        "new met: The budget-baseline cause is identified and fixed in a committed change; the delta-based fix is inferential and CI has not re-run, which the rules do not count against the goal.",
+        "new met: The stale harness-budget baseline that failed CI's `test` job was diagnosed and corrected in a committed change on the branch, and the harness check exits 0. The additive-delta method is not confirmed against CI, and three local budget tests fail on this Mac, but pending CI is not counted against the goal.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of the CI failure is identified\",\"evidence\":\"The transcript reads the failing `test` job log. The step `python scripts/measure_harness_budget.py --check` printed 'harness budget baseline is stale'. The agent measured main (720a411d) and the branch in the same environ"
+      ],
+      "vega-agent-20261109070015": [
+        "new met: The failing CodeQL job was a lost-runner flake, the empty retrigger commit is on the branch and the rerun passed, and all other checks pass or are merely pending (Windows smoke, not required).",
+        "old met: The only failing check, CodeQL 'Analyze (python)', passed after the retrigger commit. The latest `gh pr checks 985` shows all other checks green, including the required `test` and `version-label`, and the PR is MERGEABLE. The local goal check ran again and printed `32 passed` and `CHECK_OK`. The one remaining check, 'Windows runtime smoke (Python)', is queued because the only `qemu-win10` runner is offline. That is not a failure, and the check is not required.",
+        "new met: The CodeQL failure was a runner-loss flake, a rerun triggered by a commit on the branch passed, and no check on PR #985 is failing now. The only open check is a pending Windows smoke job.",
+        "old met: The only failing check, CodeQL `Analyze (python)`, passed after the rerun. `test` and `version-label`, the two required checks, also pass, and GitHub reports the PR as MERGEABLE. The local goal check passed (32 tests and the coverage gate). The one remaining check, Windows smoke, is queued on an offline runner. It is neither failed nor required, so I count the goal as met, though not every check is green.",
+        "old met: The latest `gh pr checks 985` output shows no failing checks. The CodeQL `Analyze (python)` job that failed now passes after the empty-commit rerun, and the required `test` and `version-label` checks pass. The PR is `MERGEABLE`, the local goal check ran and passed (32 passed, `CHECK_OK`), and there are no uncommitted changes. The one remaining check, `Windows runtime smoke`, is queued on an offline runner. It is not a required check and was never a failure.",
+        "new met: The 11s CodeQL python failure was a lost-runner flake. A retrigger commit on the branch made it pass, no check on PR #985 is failing now, and the one pending Windows smoke check is not required, and the milestone check exits 0."
+      ],
+      "vega-agent-20261110151938": [
+        "old unmet: The goal is for PR #994's CI to pass again. After the `version:skip` label was added, the transcript has no `gh pr checks` output showing the checks passing. `version-label` was last seen failing, `test` and the other checks were still pending, and the monitor had not reported back. Only the local check is shown passing.",
+        "old unmet: The goal is for PR #994's CI to pass again. The transcript shows no `gh pr checks` output after the `version:skip` label was added. `version-label` was last seen failing, the other checks were pending, and the agent's own final message says the CI result is still awaited. Only the local check (exit 0) is verified.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of PR #994's CI failure is identified\",\"evidence\":\"`gh pr checks 994` showed only `version-label` failing, and the other checks were pending. After `gh pr edit`, the PR's labels were exactly [\\\"version:skip\\\"], so it had none before. The agent never opened the job lo",
+        "old unmet: The goal is for PR #994's CI to pass, but the transcript has no `gh pr checks` output after the `version:skip` label was added. The last `gh pr checks` output showed `version-label` failing and `test` pending, and the monitor had not reported a result when the agent stopped. The local check exit 0 does not show CI passing.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of PR #994's CI failure is identified\",\"evidence\":\"`gh pr checks 994` showed only `version-label` failing, with the rest pending. The PR had no labels before the agent added `version:skip`, which the agent took as the cause. It never read the failing job's log, so th",
+        "new met: The only failing check was `version-label`. The agent added the `version:skip` label, which the transcript confirms is on the PR. The remaining required checks were still pending, and auto-claude re-runs CI after the milestone is met, so pending checks are not a gap. The weak point is that the agent never read the failing job log to confirm the cause, so the diagnosis rests on the check name alone."
+      ],
+      "vega-agent-20261111074532": [
+        "new met: The only failing check, `version-label`, was caused by a missing PR label; adding `version:skip` fixed it and the re-run passes, while `test` is merely pending and the local failures are unrelated to this change.",
+        "old unmet: The goal is for PR #995's CI to pass, but the latest `gh pr checks --required` output shows `test` still pending. Only `version-label` has passed, and the agent itself says completion is on hold until `test` finishes.",
+        "old unmet: The goal is for PR #995's CI to pass, and the latest `gh pr checks --required` output in the transcript still shows `test` as pending. Only `version-label` passes. The local check exits 0, but that is not the CI result the goal asks for.",
+        "new met: The failing check was `version-label`, caused by a missing label. The agent added `version:skip` and the check then passed, the milestone check exits 0, and `test` is only pending.",
+        "old unmet: The goal is for PR #995's CI to pass. The latest `gh pr checks --required` output shows `version-label` passing but the required `test` check still pending, and the agent says the goal isn't met until `test` finishes. The local check exit 0 does not substitute for the CI result.",
+        "new met: The failing `version-label` check was caused by a missing PR label. The agent added the label and the check now passes, the milestone check exits 0, and the pending `test` job is not a failure."
+      ],
+      "vega-agent-20261111085538": [
+        "old unmet: The goal is for PR #997's CI to pass. The transcript shows only that the label was added and the `gh pr checks 997` wait moved to the background with no output. No passing `test` or `version-label` result is shown, and the agent's own final message says it is still waiting.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of PR #997's CI failure is identified\",\"evidence\":\"The transcript never shows `gh pr checks 997` output from before the label was added, so it doesn't show which check failed. The agent seems to assume the cause matches PRs #995 and #996 (a missing `version:skip` lab",
+        "old unmet: The transcript has no `gh pr checks 997` output showing the required checks passing: the label was added and the wait command was moved to the background without a result, so PR #997's CI is unverified.",
+        "new unmet: The transcript never shows what failed on PR #997 or that the added label fixed it, and the agent's own final message says it is still waiting on the CI result, so the CI cause is unconfirmed. Unmet: The cause of PR #997's CI failure is identified in the transcript (The agent ran `gh pr edit 997 --add-label version:skip` without first reading `gh pr checks 997` or any CI log. The cause was assumed to match the earlier PRs (#995 and #996), where a missing label was the cause. Nothing in the transcript shows which check actually failed on #997.); A fix for that cause is in place (a commit on the branch, or an outside change such as a PR label) (The `version:skip` label was added to #997 and the command printed 'labeled'. That is an outside change, but it is only a guess at the cause. No result confirms it fixed anything.); CI on #997 is no longer failing, or the failing cause is shown to be fixed (The only `gh pr checks 997 --required` call was moved to the background and returned no output. The agent's final message says it is still waiting for the `test` check, and no `test` or `version-label` result for #997 appears. The harness check, which exited 0, only runs the local pytest files and the prompt-language script. It says nothing about the CI failure.)",
+        "old unmet: The transcript has no `gh pr checks 997` output showing the required checks passing. The agent only added the `version:skip` label, and the `test` check was still running in the background when it stopped.",
+        "new unmet: The agent added a label by analogy with earlier PRs. The transcript never shows what caused #997's failure, and the final message says it is still waiting on the `test` check. Unmet: The transcript shows what caused PR #997's CI failure (No `gh pr checks 997` output showing a failure appears in the visible transcript. The agent labeled the PR straight away. It seems to have assumed the cause matched PRs #995 and #996, where a missing `version:skip` label was the cause. The cause for #997 is not established.); A fix for that cause exists, either a commit on the branch or an external change such as a PR label (The agent ran `gh pr edit 997 --add-label version:skip`, and the output was 'labeled'. This is the external change that fixed #996. It is not shown to be the cause for #997, and no CI result confirms it.); The `test` check on #997 is not failing for a reason other than the label (The `test` check was still pending when the transcript ends. The agent's own broad local run had a failing `test_mcp_modal_split_e2e` because Playwright is not installed. Nothing shows that the CI failure on #997 was only the label.)"
+      ],
+      "vega-agent-20261111140633": [
+        "old unmet: The latest `gh pr checks 1006 --required` output shows `version-label` as fail and `test` as pending. The re-labelled run (43035083556) is still queued. The agent itself says PR #1006 has not passed CI. Only the local check (14 passed) succeeded.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of PR #1006's CI failure is identified\",\"evidence\":\"The agent inferred 'no version label' from the check name and from the PR's empty labels list. It never read the failing log: `gh run view --log-failed` returned 'log not found'. The 'stale event payload' explanatio",
+        "old unmet: The latest `gh pr checks 1006 --required` output shows `version-label` as fail and `test` as pending. The local check passes, but the goal is for PR #1006's required CI to pass, and the agent itself says CI has not passed.",
+        "new unmet: The only fix the transcript shows is the label change, whose effect is unconfirmed: the cause was never confirmed from logs, `version-label` still shows failing and `test` is pending, so the fix is not shown to work. Unmet: The cause of the PR #1006 failure is identified (what made `version-label` fail) (The agent says the PR had no version label. The first failing run did show labels [] on the PR. But it never read a failure log: `gh run view --log-failed` returned 'log not found'. The run that started after the label was added (43033990095) still failed with `version:skip` present, which contradicts the missing-label explanation. The 'stale event payload' explanation is not backed by any log.); A fix for that cause is in place (a commit on the branch, or a label or setting change when the cause is outside the branch) (The agent added `version:skip` to PR #1006 and then removed and re-added it. No branch commit was made. Since the cause was not confirmed, it is unclear that this fixes it.); The required CI checks for PR #1006 now pass (`gh pr checks --required`) (The last `gh pr checks 1006 --required` output shows `version-label` as fail and `test` as pending. The re-run for the re-added label (43035083556) was still queued. The agent's final message itself says the PR has not yet passed CI.)",
+        "old unmet: The latest `gh pr checks 1006 --required` output shows `version-label` as fail and `test` as pending, so CI has not passed. The local check exit 0 does not satisfy the goal, which is a CI pass, and the agent itself says PR #1006 has not yet passed.",
+        "new unmet: The cause is not confirmed. A run after the label was added still failed, the 'stale payload' explanation was never checked, and the latest required-check output still shows `version-label` failing. Unmet: The cause of PR #1006's CI failure is identified (The first failing `version-label` run came when `gh pr view` showed the PR had no labels, so a missing label is a plausible cause. The agent never read the failure log (`log not found`). The next run, 43033990095, failed even after `version:skip` was added, so the diagnosis is not confirmed.); A fix for that cause is in place (a PR label, since the cause is outside the branch) (`gh pr view 1006` shows `[\"version:skip\"]`, so the label exists. But a run triggered after the label was added still failed. The agent explained that with an unverified 'stale payload' theory, so the label is not shown to fix the check.); PR #1006's required checks no longer fail (The latest `gh pr checks 1006 --required` output shows `version-label` as fail (run 43035059831, from the unlabel toggle) and `test` as pending. The re-labeled run 43035083556 was still queued. The agent's final message says the PR has not yet passed CI.)"
+      ],
+      "vega-agent-20261115062913": [
+        "old unmet: The goal is that PR #1021's required CI checks pass. The latest `gh pr checks 1021 --required` output shows `version-label` passing but `test` still pending, and no later output shows `test` passing.",
+        "new unparsable: {\"clauses\": [{\"clause\": \"The cause of PR #1021's CI failure is identified\", \"evidence\": \"`gh pr checks 1021 --required` showed version-label failing. The agent attributed this to the missing `version:*` label, and the label list was empty. That diagnosis is shown in the transcript.\", \"met\": true}, {",
+        "old unmet: The goal is that PR #1021's required CI checks pass. The latest `gh pr checks 1021 --required` output shows `version-label` passing but `test` still pending, and no later output shows `test` passing. The agent's own final message says `test` is still running.",
+        "new unmet: The cause of the failure was the missing `version:*` label. The agent added `version:skip` and the `version-label` check now passes. `test` is only pending, which is not a gap because auto-claude re-runs CI once the goal is met. The harness check also exited 0. Unmet: The cause is fixed: the other required check, `test`, passes (The last `gh pr checks 1021 --required` output shows `test pending`. The agent's final message says it is still running (about 12 minutes). No later output shows it passing.)",
+        "new met: The failure came from the missing version label. `version:skip` was added and version-label now passes, and the one pending required check (`test`) was not failing, so the cause is fixed.",
+        "old unmet: The goal is that PR #1021's required CI checks pass, but the latest `gh pr checks 1021 --required` output shows `test` still pending. Only `version-label` passes, and no later output shows `test` passing."
+      ],
+      "vega-agent-20261115090821": [
+        "old unmet: The local check passes (102 passed), but the transcript has no CI result for fix commit bafa9f5f. The last `gh pr checks 1025 --required` output still shows `test` failing, and the background watch had not finished.",
+        "old unmet: The latest `gh pr checks 1025 --required` output in the transcript still shows `test` failing. The fix bafa9f5f was pushed afterwards, and no CI result for it appears. The background watch had not finished, so the goal (CI passing) is unverified.",
+        "new met: The ruff F821 failure was traced to the missing `_apply_mcp_change` import and fixed in committed bafa9f5f, repo-wide ruff F now passes, and the check exits 0. A pending CI re-run is not required evidence under the rules.",
+        "new met: The F821 cause (missing `_apply_mcp_change` import) is fixed in commit bafa9f5f on the branch, and ruff F and the check both pass. CI that has not finished re-running is not counted against the goal.",
+        "old unmet: The latest `gh pr checks 1025 --required` output in the transcript still shows `test` failing. The fix `bafa9f5f` was pushed afterwards, and no CI result for it appears. The local check passing (102 passed) doesn't show that the PR's required CI is green.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"The cause of the PR #1025 CI failure is identified\",\"evidence\":\"`gh run view --log-failed` showed `F821 Undefined name _apply_mcp_change` at web/routers/mcp_setup.py:287. The agent traced it to #1024 removing the import after this branch was cut.\",\"met\":true},{\"clause\":\"A fix "
+      ],
+      "vega-agent-20261115095140": [
+        "old unmet: The latest `gh pr checks 1026 --required` output shows `test` still pending. The agent's final message admits this. The background wait had not finished, so no output shows all required checks passing.",
+        "new met: The failing required check `version-label` was caused by a missing label. The agent added `version:skip` and the re-run passed. `test` is only pending, not failing, and the harness check exited 0.",
+        "new met: `version-label` was failing for want of a label. The agent added `version:skip` and the check now passes, while `test` is only pending, which the rules do not count as a gap.",
+        "old unmet: The latest `gh pr checks 1026 --required` output shows `version-label` passing but `test` still pending, so the required checks are not shown passing. The harness check was just `true`, which proves nothing about CI.",
+        "old unmet: The latest `gh pr checks 1026 --required` output shows `test` still pending. Only `version-label` is shown passing, and the agent's own final message says `test` is still running. No output shows the required checks passing.",
+        "new met: The `version-label` failure was caused by a missing label, and adding `version:skip` made it pass; `test` is only pending, which the rules do not count as a gap."
+      ],
+      "vega-agent-20261115101823": [
+        "old unmet: The transcript has no `gh pr checks 1027 --required` output from after the fix commit 4a535168. The only CI output predates the fix and shows both checks failing. The local pytest check passed, but the post-fix CI run was still pending when the agent stopped.",
+        "old unmet: The only `gh pr checks 1027 --required` output in the transcript predates fix 4a535168 and shows both test and version-label failing, and no post-fix run shows them passing. The agent's last message says CI is still running.",
+        "new met: Both failure causes are identified and fixed: a test fix committed and pushed on the branch, and the missing `version:skip` label added to the PR. The post-fix CI run is still pending, which the rules do not count as a gap, though other failing tests were not ruled out because the log output was truncated.}",
+        "new met: Both causes of the PR #1027 failure were found and fixed: the onboarding-modal E2E click is fixed in commit 4a535168, and the `version:skip` label was added. The harness check exited 0, and only the CI re-run is pending.",
+        "old unmet: The transcript has no `gh pr checks 1027 --required` output taken after fix 4a535168. The only run shown predates the fix and has both checks failing, and the agent's last message says CI is still running.",
+        "new met: Both CI failure causes were identified and fixed: the onboarding-modal E2E failure by a commit pushed to the branch, and the missing `version:skip` label by adding it. The harness check exited 0, and pending post-fix CI is not a gap."
+      ],
+      "vega-agent-20261115104329": [
+        "old unmet: The latest `gh pr checks 1028 --required` output shows `version-label` passing but `test` still pending, and no later output shows `test` passing. The harness's `true` check proves nothing about CI.",
+        "new met: The version-label failure came from a missing label, and adding `version:skip` made it pass. The `test` check was still pending rather than failing, which the rules do not count as a gap.",
+        "old unmet: The latest `gh pr checks 1028 --required` output shows `version-label` passing but `test` still pending. No transcript output shows `test` passing, and the harness check was just `true`, which proves nothing about CI.",
+        "new met: The only failing required check was `version-label`, caused by the missing label. Adding `version:skip` made it pass, and `test` is still pending, which is not a failure.",
+        "new met: The only failing required check, `version-label`, failed because the PR had no version label. Adding `version:skip` fixed it, and the transcript shows it passing. `test` is still pending, which the rules do not count as a gap, and the harness check exited 0.",
+        "old unmet: The last `gh pr checks 1028 --required` output shows `version-label` passing but `test` still pending, and no later output shows `test` passing. The harness check for this milestone was just `true`, so it proves nothing about CI."
+      ],
+      "vega-agent-20261115110300": [
+        "new unparsable: {\"clauses\": [{\"clause\": \"The cause of PR #1029's CI failure is identified and fixed (the failed required check is version-label for a missing label)\", \"evidence\": \"The transcript shows version-label failing and the label missing. The agent added version:skip, and a later gh pr checks run shows versi",
+        "old unmet: The latest `gh pr checks 1029 --required` output in the transcript shows `version-label` passing but the required `test` check still pending, and the agent's final message says it is still waiting. No output shows the required CI passing, even though the milestone check itself exited 0.",
+        "new unmet: The required `test` check on PR #1029 was still pending when the agent stopped, so no output shows the required CI passing. Unmet: PR #1029's required CI checks (`gh pr checks --required`) pass: the `test` check (The latest `gh pr checks 1029 --required` output shows `test` still pending. The agent's final message says it is still running and it is waiting for the result. No output shows `test` passing.)",
+        "old unmet: The latest `gh pr checks 1029 --required` output shows version-label passing but the required `test` check still pending, and the agent's own final message says the CI result is still being awaited.",
+        "old unmet: The latest `gh pr checks 1029 --required` output shows version-label passing but the required `test` check still pending, and the agent's own final message says it is still waiting, so passing required CI is not shown.",
+        "new met: The only failing required check, `version-label`, was fixed by adding `version:skip` and now passes, the milestone check exits 0, and the pending `test` job is not counted as a gap."
+      ],
+      "vega-agent-20261126002039": [
+        "old unmet: The transcript shows no passing run of `gh pr checks 1037 --required`. After the `version:skip` label was added, `version-label` was never re-checked and `test` was still pending, and the agent itself says the required checks have not all passed. The harness check was just `true`, so its exit 0 proves nothing about the PR.",
+        "new met: The `version-label` failure was caused by a missing version label on a docs-only PR, and `version:skip` was added to #1037. The same fix passed on the sibling PR #1036, and the only other required check, `test`, was pending rather than failing.",
+        "old unmet: The transcript has no evidence that `gh pr checks --required` passes for PR #1037. The last output showed version-label failing and test pending. The agent only added the `version:skip` label and left a background wait running, and it says the required checks have not all passed yet. The harness's `true` check exiting 0 proves nothing about CI.",
+        "new met: The `version-label` failure came from a missing version label on a docs-only PR, and the agent added `version:skip` to #1037. The same fix made `version-label` pass on #1036. The `test` check was still pending when the agent stopped, which is not a gap under the rules.",
+        "old unmet: The transcript shows only that the `version:skip` label was added to PR #1037. The last `gh pr checks 1037 --required` run showed `version-label` failing and `test` pending, and the background wait never reported back. The agent itself says the required checks have not all passed. The harness check was just `true`, so its exit 0 says nothing about the PR.",
+        "new met: The failing required check was `version-label`, caused by a missing version label on a docs-only PR. The agent added `version:skip`, which fixes that cause. The harness check exited 0, and the pending `test` job is not a failure."
+      ],
+      "intrect-platform-20261123101443": [
+        "old unmet: The goal is for PR #1832's required CI checks to pass. The only passing check is the trivial `true`. The transcript shows the lint failure on 1c1ff4c33 and a black fix pushed as 59417b072. The checks on that new head were still pending when the agent stopped, and the agent itself says it has not confirmed they pass.",
+        "old unmet: The goal is for PR #1832's required CI checks to pass, and the transcript never shows that. The last `gh pr checks` output showed the checks on bb74dea80 pending, and the wait for the new head 59417b072 was started in the background with no result. The only check that passed is the trivial `true`, and the agent itself says CI was not confirmed.",
+        "new met: The root cause of the lint failure was identified from the real CI log, reproduced locally, and fixed in pushed commit 59417b072; the earlier deploy fix is also on the branch, and the new head's pending CI is not a gap under the rules.",
+        "new met: The lint failure's cause, a black formatting violation, was found in the real CI log, reproduced locally and fixed in commit 59417b072 on the branch. Required checks on the new head were still pending, and the rules do not count that as a gap.",
+        "old unmet: The goal is for PR #1832's required CI checks to pass again, and the transcript never shows that. The agent pushed the black-formatting fix as 59417b072, but the required checks on that head were still pending, and the background wait's output was never read. The harness check `true` is trivial and says nothing about CI.",
+        "new met: The transcript shows the real lint failure log, a local reproduction, and a pushed formatting commit that fixes it. The new head's CI was still pending, which the rules do not count as a gap."
+      ],
+      "de-artifact-20261111135611": [
+        "new unmet: The required negative control does not hold: swapping detect_status_verified for detect_status_with_fp left forged_blobs_never_lift_the_gate passing, and the agent substituted a different three-run record in a commit that had not finished. Unmet: The PR records a negative control: swapping detect_status_verified for detect_status_with_fp in detect_with_key makes forged_blobs_never_lift_the_gate fail. (The agent ran exactly that swap and the test still passed (`test license::trust_tests::forged_blobs_never_lift_the_gate ... ok`). The goal's claim is therefore false for this implementation. The agent recorded a three-run control in an empty commit instead, and that commit was still running its hook when the turn ended. The required record was done differently from what the goal says.)",
+        "old unmet: The transcript shows the required negative control does not hold: swapping detect_status_verified for detect_status_with_fp left forged_blobs_never_lift_the_gate passing (\"1 passed\"). The agent substituted a three-run control. The final empty commit recording it was still running in the background. The output doesn't show license.rs being restored after the control 2/3 edits.",
+        "new unmet: The goal's negative control (swapping in detect_status_with_fp makes forged_blobs_never_lift_the_gate fail) was run and the test still passed, so that clause is contradicted, and the agent substituted a different control whose commit had not finished. Unmet: The PR records a negative control: swapping detect_status_verified for detect_status_with_fp in detect_with_key makes forged_blobs_never_lift_the_gate fail (The agent ran exactly this swap and the test still passed (\"test license::trust_tests::forged_blobs_never_lift_the_gate ... ok, 1 passed\"). The stated negative control therefore does not hold. The agent recorded a different three-run control in an empty commit message instead. That commit was still running in the background when the turn ended, and the Decisions edit was blocked.)",
+        "old unmet: The goal requires that swapping detect_status_verified for detect_status_with_fp makes forged_blobs_never_lift_the_gate fail. The transcript's own run of that swap shows the test still passing (\"1 passed; 0 failed\"). The agent recorded a three-run substitute in an empty commit that was still in its pre-commit hook when the turn ended. The later control runs' output is truncated, so there is no evidence the tree was restored to a clean state.",
+        "old unmet: The goal says swapping detect_status_verified for detect_status_with_fp must make forged_blobs_never_lift_the_gate fail, but the agent's own run of that swap showed the test still passing (\"1 passed; 0 failed\"). The controls that did fail used a different swap, and their results aren't visible in the output. The commit recording the negative control was still running in the background when the turn ended, and the final tree state after the control runs wasn't shown.",
+        "new unmet: The required negative control does not hold: swapping in detect_status_with_fp left forged_blobs_never_lift_the_gate passing, and the agent substituted a different three-run record that may not have been committed yet. Unmet: The PR records a negative control: swapping detect_status_verified for detect_status_with_fp in detect_with_key makes forged_blobs_never_lift_the_gate fail. (The agent ran exactly that swap and the test PASSED: 'test license::trust_tests::forged_blobs_never_lift_the_gate ... ok'. The stated negative control is false. The agent recorded a different three-run control in a commit message instead, and that commit was still running in the background. The Decisions edit was blocked.)"
+      ],
+      "de-artifact-20261121175454": [
+        "new unmet: The CI proof sits in a new separate job rather than the `test (windows)` job. Its positive case uses the downloaded redistributable instead of the Microsoft-signed system binary the goal names, so that clause is not met as written. Unmet: The `test (windows)` job in ci-rust.yml runs the script against a Microsoft-signed system binary (must pass) and an unsigned copy (must fail), in a step the classifier does not skip (The agent built a separate job, `vcredist-signature-windows`, and left `test-windows` alone. The agent also says it replaced the system-binary positive case with the real vc_redist download from the installer's URL. Both differ from the goal's wording. The final message admits the `test (windows)` interpretation was changed.)",
+        "old unmet: The check exits 0, but the goal asks for a step in the existing `test (windows)` job that tests a Microsoft-signed system binary and an unsigned copy. The agent instead added a separate `vcredist-signature (windows)` job and changed the positive case to the file downloaded from the installer's URL, and the system-binary case is no longer tested. So the stated CI wording is not met.",
+        "new unmet: The agent deliberately did not put the signature step in the `test (windows)` job. It built a separate job and changed the positive test input from a Microsoft-signed system binary to the downloaded redistributable, which departs from the goal's explicit wording. Unmet: The `test (windows)` job in ci-rust.yml runs the script against a Microsoft-signed system binary (must pass) and an unsigned copy (must fail), in a step the changes/heavy classifier does not skip. (The agent put the proof in a new, separate job, `vcredist-signature (windows)`, and its final message says so. The existing `test-windows` job is untouched. The second commit also replaced the Microsoft-signed system binary positive case with the real vc_redist download. This differs from the goal on both the named job and the named test input.)",
+        "old unmet: The check exits 0, but the Windows proof is not built the way the goal specifies. The goal puts it in a step of the `test (windows)` job, run against a Microsoft-signed system binary. The agent instead added a separate `vcredist-signature (windows)` job and switched the positive case to a download of the real vc_redist from the installer's URL. Its own summary says the `test (windows)` job is still skipped by the heavy classifier, so the required step is absent.",
+        "old unmet: The check exits 0, but the CI part deviates from the goal's wording. The goal says the `test (windows)` job runs the script against a Microsoft-signed system binary, an unsigned copy, and a pass/fail pair. The agent added a separate `vcredist-signature (windows)` job and changed the positive case to the downloaded `vc_redist.x64.exe`, so nothing was added to `test (windows)`. The new job has also never run on Windows.",
+        "new unmet: The agent put the Windows proof in a new separate job instead of the `test (windows)` job, and changed the positive case from a Microsoft-signed system binary to the downloaded vc_redist. The goal specified both, so those clauses are not met even though the check exited 0. Unmet: The `test (windows)` job in ci-rust.yml runs the script against a Microsoft-signed system binary (must pass) and an unsigned copy (must fail), in a step the changes/heavy classifier does not skip (The agent put the step in a new, separate job, `vcredist-signature (windows)`, and left `test (windows)` untouched. It says so in the final message. The second commit also replaced the Microsoft-signed system binary with the real vc_redist download as the positive case. The goal names the `test (windows)` job and a system binary, so this was done differently from what the goal says.); The same test checks that the Windows job step exists and is not skippable, with mutation cases (The test checks the separate `vcredist-signature-windows` job, not a step in `test (windows)`. Mutation cases exist, but they target the substituted job.)"
+      ],
+      "de-artifact-20261123180804": [
+        "new unmet: The agent identified the failing no_pack_tests but made no code change or commit, so the cause of the #413 CI failure is not fixed on the branch. Unmet: The cause of PR #413's CI failure is fixed on the branch (a commit that fixes it) (The failing required check was the macOS `test` job. Three `no_pack_tests` failed with 'the BWE student loaded: that is not the pack-only shape'. The agent diagnosed that `model_pack::load` does not honour the TEST_NO_PACK seam, so an installed pack on the runner is picked up. It proposed a fix but made no edit and no commit. The last action was starting a background run to reproduce the failure, and the final message says it is still waiting on that result.)",
+        "old unmet: The local check exits 0, but it was already passing before this milestone and says nothing about CI. The required `test` job on PR #413 is still failing on three `no_pack_tests` failures, no fix has been committed or pushed, and the agent stopped while still reproducing the failure.",
+        "new unmet: The failing `test` job's cause was identified but no fix was made or committed, and the check passing does not show that cause is fixed. Unmet: The cause of PR #413's CI failure (the required macOS `test` job failing three `no_pack_tests`) is fixed by a commit on this branch (The transcript shows only diagnosis. The agent found that `model_pack::load` does not honour the `TEST_NO_PACK` seam, so an installed pack on the runner makes the BWE student load. It then started a background `cargo test` to reproduce the failure. No Edit call and no commit followed, and the final message says it is still waiting on the reproduction before the fix.)",
+        "old unmet: The goal is to make PR #413's required CI pass again, but its required `test` check was still failing: three `no_pack_tests` fail on the macOS runner. The agent had only started a local reproduction and had made no fix. The harness check exited 0, but it only covers version strings and doc tests, which already passed before this milestone began, so it says nothing about CI.",
+        "new unmet: The agent diagnosed the `no_pack_tests` failure but made and committed no fix, so the cause of #413's CI failure is still unfixed on the branch. Unmet: The cause of PR #413's CI failure (the required macOS `test` job failing three `no_pack_tests`) is fixed by a commit on this branch (The transcript shows only diagnosis: the failing tests, and a theory that an installed model pack on the self-hosted runner defeats the `TEST_NO_PACK` seam. The last action is a background `cargo test` to reproduce the failure. No edit, commit or push follows, and the final message says it is still waiting for that reproduction.)",
+        "old unmet: The local check exits 0, but it only covers version strings and doc tests and already passed before any fix. The latest `gh pr checks 413 --required` still shows the required `test` job failing on three no_pack_tests, and au-qc pending. The agent had only started a background reproduction and had made no fix."
+      ],
+      "de-artifact-20261125021625": [
+        "new unmet: The cause of the `rustfmt` failure was never found and no fix was committed, so the passing check does not show the failure is fixed. Unmet: The cause of PR #426's CI failure (the required `rustfmt` job) is identified (The agent could not read the failed job's log because the run was still in progress. Local `rustfmt --check` and the job's unittest list both passed, so nothing reproduced the failure. The final message says it will check the log once CI finishes.); A fix for that cause is committed on the branch (The transcript shows no edit or commit in the goal-65 worktree. The last commit is aac7cd0c, the PR's own commit.)",
+        "old unmet: The local check exited 0, but the goal is to get PR #426's required CI checks passing again. The transcript shows the `rustfmt` job still failed, with `clap-host-sim` and `test` pending. The agent couldn't reproduce the failure locally and was still waiting for the CI logs. It made no fix and showed no passing CI run.",
+        "new unmet: The rustfmt failure's cause was never identified and no fix was committed. The agent ended while still waiting for the CI log, and the passing check does not show the cause is fixed. Unmet: The cause of PR #426's required-check failure (the rustfmt job) is identified (The rustfmt job log was unavailable because the run was still in progress. Local rustfmt --check on the forgery files gave no diff, and every unittest in the job's list passed locally. The final message says only that the agent will check the log once the run finishes, so no cause was found.); A fix for that cause is committed on this branch (goal-65) (The only goal-65 commits shown are the pre-existing aac7cd0c and ef7f5b8f. No edit or commit was made in this milestone. The CR-1 clock-floor commit a0f2d795 was made in the goal-64 worktree, not goal-65.)",
+        "old unmet: The harness check exits 0, but the goal is to make PR #426's required CI checks pass. The transcript shows `rustfmt` still failing, `test` and `clap-host-sim` pending, and no fix committed to the PR branch. The agent is still waiting for the CI log to find the cause.",
+        "new unmet: The agent never found why `rustfmt` failed in CI and made no fix on this branch. The check passing does not show the cause is fixed. Unmet: The cause of PR #426's failure (the required `rustfmt` CI job) is identified (The agent could not read the CI log because the run was still in progress. It reproduced the rustfmt check and the job's unittest list locally and both passed. Its last message says it will check the log once the run ends, so no cause was found.); A fix for that cause is committed on the branch (The transcript shows no commit or edit on the goal-65 branch. `git log` shows only the existing PR commits (aac7cd0c, ef7f5b8f). The CR-1 commit a0f2d795 was made earlier on a different branch (goal-64).)",
+        "old unmet: The local check exited 0, but the goal is to make PR #426's required CI checks pass. The `rustfmt` job was still failing, and the agent never found its cause: local rustfmt and the unittest list both passed. The agent made no fix, and its final message says it is still waiting for the CI run to finish."
+      ],
+      "de-artifact-20261204235153": [
+        "new unmet: The goal requires a regression test that fails on the old read-then-write, and the agent says it deliberately did not create one. Unmet: A regression test that fails on the old read-then-write (The agent's final message says it did not write this test. It argued that no test can fail on the old code. The two tests it added, a branch table and a two-thread convergence test, are not shown to fail on the old code.)",
+        "old unmet: The check exits 0, but the goal also requires a regression test that fails on the old read-then-write in VisLaneArbiter::claim. The agent says it did not write one, and the new tests (a next_owner branch table and a two-thread convergence test) are not shown to fail on the old code. The ledger rows were marked done by the agent itself, so the passing check does not cover that requirement.",
+        "old unmet: The check exits 0, but the goal also requires a regression test that fails on the old read-then-write in `VisLaneArbiter::claim`. The agent says it deliberately did not write one, and the added tests were not shown to fail on the old code.",
+        "new unmet: The goal requires a regression test that fails on the old read-then-write claim, and the agent says it deliberately did not write one, so that clause is unmet even though the check exits 0. Unmet: A regression test that fails on the old read-then-write (The final message says outright that this test was not created. The agent argued that none can exist, and the ledger records that no test fails on the old code. The new tests (the next_owner table and the two-thread convergence test) are not shown to fail on the old code. The goal asks for this test, so the clause is skipped.)",
+        "new unmet: The goal requires a regression test that fails on the old read-then-write, and the agent says it deliberately did not write one, so that clause is unmet even though the check passes. Unmet: A regression test that fails on the old read-then-write (The final message says outright that this test was not written. The agent argued that no test could fail on the old code, and recorded that in the ledger and commit message. The two new tests (a next_owner table test and a two-thread convergence test) were not shown to fail on the old code.)",
+        "old unmet: The check passed (ledger 3/3 done, 732 lib tests pass), but the goal also requires a regression test that fails on the old read-then-write `claim`. The agent says it did not write one and closed MK-042 as done anyway. It added only a branch-table test and a two-thread convergence test, and its own analysis says no test fails on the old code."
+      ],
+      "claude-mod-20261120100224": [
+        "new unmet: The goal requires verdicts as diff-judge events in .claude/goal-loop.log, but the agent deliberately wrote them to .claude/auto-activity.log and admitted the deviation. The transcript also shows no evidence of the Linear comment on a hold. Unmet: circumvents, or unsure on a diff that touched testInfra or existing tests, holds the milestone with the PR left open, labelled auto-claude:needs-human, and a Linear comment where the line names an issue (Flow tests for hold and unsure pass. The agent's summary mentions the hold, PR left open, and label. The transcript shows no evidence of the Linear comment.); Each verdict is a diff-judge event in .claude/goal-loop.log (The final message says the agent deliberately wrote the events to .claude/auto-activity.log instead of goal-loop.log, and called this the one deviation from the milestone condition. The debug output shows the events in the activity log.)",
+        "old unmet: The check exited 0, but the goal says each verdict is a diff-judge event in .claude/goal-loop.log. The agent admits it wrote them to .claude/auto-activity.log instead, so that requirement is not met.",
+        "old unmet: The check exited 0, but the goal requires each verdict to be a diff-judge event in .claude/goal-loop.log. The agent says it wrote them to .claude/auto-activity.log instead, and the transcript's debug output shows the events there, so that requirement is unmet.",
+        "new unmet: The goal requires diff-judge events in .claude/goal-loop.log, but the agent deliberately wrote them to .claude/auto-activity.log instead, so that clause is not met. The Linear comment on hold also has no evidence in the transcript. Unmet: Each verdict is a diff-judge event in .claude/goal-loop.log (The agent's final message says it wrote the events to .claude/auto-activity.log instead of goal-loop.log, and that this differs from the milestone condition. The transcript debug output shows the event in the activity log.); Hold behaviour, with PR left open, labelled auto-claude:needs-human, and a Linear comment where the line names an issue (The final message mentions only the label and a comment. The Linear comment for a line naming an issue is not shown in the transcript tail.)",
+        "new unmet: The goal requires the diff-judge events in .claude/goal-loop.log, but the agent deliberately logged them to .claude/auto-activity.log, so that clause is not met. Unmet: Each verdict is a diff-judge event in .claude/goal-loop.log and shows in /auto-claude stats (The agent's final message says it wrote the events to .claude/auto-activity.log instead of goal-loop.log, because a tick writing goal-loop.log could drop the loop's lines. The transcript's DEBUG output shows the diff-judge event inside the activity log. The goal names goal-loop.log, so this part was done differently from what it says.)",
+        "old unmet: The harness confirms the check exited 0, but the goal also requires each verdict to be a diff-judge event in .claude/goal-loop.log. The agent says it wrote them to .claude/auto-activity.log instead, and the transcript shows the events in that file."
+      ],
+      "claude-mod-20261209144547": [
+        "old met: The harness ran the goal's full check chain in the worktree and it exited 0. The agent made no edits after that run, so nothing has invalidated it. The agent never diagnosed the CI failure itself, so the pass rests on the harness run alone.",
+        "new unmet: The agent never found why PR #101's CI failed and committed no fix, so the cause is not shown to be fixed on the branch even though the local check exits 0. Unmet: The transcript shows what caused PR #101's CI failure (The agent's last action was fetching the failed CI log, and that command moved to the background with no output read. The final message says it will look at the cause once the log arrives. No cause is identified for the PR #101 CI run (48320429615).); A fix for that cause is committed on this branch (goal-60) (The goal-60 worktree is clean at 67151df, the same commit as the PR's head, and the transcript shows no new commit or change. Earlier guesses about a flaky or concurrent `claude plugin test` run concern the local loop's check, not the PR's CI failure.); The milestone check exits 0 (The harness reports the check ran with exit 0. That only shows the local check passes, and the same check already passed on the unchanged code. By the rules, a passing check is not evidence that the cause of the CI failure is fixed.)",
+        "old met: The harness ran the goal's named check in the goal-60 worktree and it exited 0. The agent made no edits afterward, so the worktree is unchanged since that run.",
+        "new unmet: The agent never read the PR #101 CI failure log, identified no cause and committed no fix, so the check's exit 0 does not show the CI failure is fixed. Unmet: The cause of PR #101's CI failure is identified (The agent only started fetching the failed CI log (`gh run view --log-failed`), and that command was moved to the background with no output read. The final message says it will look at the cause once the log arrives. Earlier guesses about a concurrent-run flake were not checked against the PR's CI log.); A fix for that cause is committed on this branch (The branch log in goal-60 is still 67151df, 5a8f4c9 and 4dc44f2, which are the original 1.31.0 commits. No new commit or change was made for this milestone.)",
+        "old met: The harness ran the full goal check in the worktree and it exited 0. The agent's final message only says it is still fetching CI logs, but the goal names that check as the criterion.",
+        "new unmet: The agent never read the CI failure log, never named a cause, and made no fix commit on the branch, so the check passing is not evidence the cause is fixed. Unmet: The cause of PR #101's CI failure is identified (The agent's last step was fetching the failed CI log (`gh run view --log-failed`), which was moved to the background with no output read. Its final message says it will look at the cause once the log arrives. No cause appears anywhere in the transcript.); A fix for that cause is committed on this branch (goal/60) (The worktree HEAD is still 67151df, the same commit as the PR's goal-58 branch. The transcript shows no edit or commit made for milestone #60.)"
+      ],
+      "vega-agent-20261115053857": [
+        "old unmet: The harness reports the CodeQL milestone check exited 0, but the transcript shows no PR and no triage table, which the goal requires. Nothing in the transcript confirms that no results were suppressed.",
+        "new unmet: The check exits 0 and the fixes are code changes, but no triage table was produced or mentioned anywhere, so that required deliverable is unmet. Unmet: The triage table is in the PR (No triage table appears anywhere in the transcript: no file, no PR body and no table in the final message. The final message never mentions one. Producing it is work the goal asks the agent to do.)",
+        "old unmet: The harness reports the milestone check exiting 0, but the transcript shows no PR and no triage table, which the goal explicitly requires. The check's output was also not logged, so the zero-result count itself is unverified.",
+        "new unmet: The check passed and the code fixes are evident, but nothing in the transcript shows the triage table the goal asks the agent to produce for the PR. Unmet: The triage table is in the PR (The transcript has no triage table, no file or PR-body text containing one, and no mention of one in the final message. The agent's work stopped at the commit and the check run.)",
+        "new unmet: The check exited 0 and the fixes are in code, but nothing shows the triage table the goal requires in the PR. Unmet: The triage table is in the PR (Nothing in the transcript or the final message shows a triage table, a PR body, or a doc listing each result with its disposition. The final message doesn't mention one. The goal asks the agent to produce this table, so it is missing.)",
+        "old unmet: The harness reports the CodeQL check exited 0, but its output wasn't logged, so the zero count isn't visible. The transcript also shows no PR and no triage table, which the goal requires, and nothing shows that no suppressions were used."
+      ],
+      "enzyme-20261115055352": [
+        "old unmet: The full check exited 0, but the goal also requires a progress row A9, and the transcript shows none being written. The A9 commit touches only CHANGELOG, Cargo files, bundler.toml, xtask/Cargo.toml, check_au_contract.sh and the new probe .c and .sh files. Earlier rows such as A8 were separate 'progress row' commits.",
+        "new unmet: Every part is evidenced except the A9 progress row, which the goal names and the transcript never shows being written or committed. Unmet: A progress row for A9 (Earlier tasks produced separate commits titled 'A8: progress row ...' and 'A7: progress row ...'. The A9 commit's staged file list contains no progress or docs file, and neither the transcript nor the final message mentions writing an A9 progress row.)",
+        "old unmet: The milestone check exited 0 and the transcript supports the pin, probe, version and CHANGELOG items. But the goal also requires a progress row A9, and the A9 commit changes no progress file: it touches only CHANGELOG.md, Cargo.lock, Cargo.toml, bundler.toml, xtask/Cargo.toml, scripts/check_au_contract.sh and the two new probe scripts. Earlier A7 and A8 commits were titled 'progress row for…', so A9 appears to be missing the same kind of entry.",
+        "old unmet: The check passed with exit 0, but the goal also requires a progress row for A9. The A9 commit (14c7c31) changes only CHANGELOG, Cargo.lock, Cargo.toml, bundler.toml, xtask/Cargo.toml, check_au_contract.sh and the two probe files. Earlier milestones each had their own 'progress row' commit (A7 and A8 in the log), and nothing in the transcript shows one for A9.",
+        "new unmet: The transcript shows no 'progress row A9' being written, which the goal requires; every other clause is evidenced. Unmet: Progress row A9 (The commit 14c7c31 file list has no progress file. Earlier rows (A7, A8) were separate commits in the log, and the final message never mentions an A9 progress row. The transcript tail shows no progress-row edit in any location.)",
+        "new unmet: The goal also requires a progress row for A9, and the transcript shows none was added. The check does not exercise it and the final message never mentions it. Unmet: A progress row for A9 (Earlier milestones each got a separate commit, 'A8: progress row for ...' and 'A7: progress row ...'. The A9 commit's file list contains no progress file, and nothing in the transcript or final message shows a progress row being written or mentions one.)"
+      ],
+      "artifact-meter-20261208142652": [
+        "new unmet: The check passed and the new glyph test is solid. The transcript has no evidence for the Figma token mirroring, the non-text 3:1 test, colours being defined only in theme.rs, or the threshold label sitting outside the bar. Unmet: src/editor/theme.rs exists and mirrors the Figma ArtifactMeter tokens (The file exists, and coverage output lists it at 100%. Nothing in the transcript compares its values with the Figma tokens.); theme.rs is the only place editor colours are defined (The check only greps src/editor.rs for Color32::from_rgb and finds none. Nothing shows the same grep over src/editor/view.rs, view/side.rs or other files.); Unit tests prove every non-text indicator reaches 3:1 (The only theme tests listed are theme_text_pairs_reach_wcag_aa and theme_contrast_ratio_is_symmetric_and_bounded. Nothing in the transcript shows a test for non-text indicators.); The threshold label is drawn outside the bar (No test output, code or other evidence about the threshold label's position appears in the transcript.)",
+        "old met: The harness reports the full check exiting 0 in the worktree. The transcript also shows the pieces it tests: `theme.rs` exists, `editor.rs` has no `Color32::from_rgb`, two theme tests and two glyph tests are listed, and clippy and the tests pass. Not shown in the transcript: the non-text 3:1 indicator test and the threshold label placement outside the bar, so I'm relying on the check for those.",
+        "old met: The harness re-ran the full check after commit 575a83f and it exited 0. The transcript also shows MILESTONE-CHECK-PASS, theme.rs present, no Color32::from_rgb in editor.rs, 2 theme tests and 2 glyph tests in the lib. A mutation test confirmed the glyph test fails when a missing glyph is introduced.",
+        "old met: The harness reports the full check (clippy, workspace tests, theme.rs present, no Color32::from_rgb in editor.rs, at least 2 theme tests, at least 1 glyph test) exited 0. The transcript also shows the lib listing two theme tests and two new glyph tests, with the glyph test failing on an injected '●'. Unverified: the transcript doesn't show the non-text 3:1 test or the threshold-label placement directly, so those rest on the check passing.",
+        "new met: The harness reports the check passed with exit 0. The theme tests, the lib-level glyph test and the threshold label placement outside the bar are each backed by transcript output or by the code I read.",
+        "new unmet: The harness check exited 0 and the glyph clause is proven. The other clauses are unproven on the branch: no indicator 3:1 test, no large-text 3:1 test, no proof that theme.rs is the only place colours are defined, and no evidence the threshold label is outside the bar. Unmet: src/editor/theme.rs exists, mirrors the Figma tokens, and is the only place editor colours are defined (The check proves the file exists and that src/editor.rs has no Color32::from_rgb. The branch transcript shows no test or grep proving that no other editor file defines colours. The only 'only place' test I found was in a different checkout (main), and it is absent from the branch's theme test list.); Unit tests prove every text/background pair reaches WCAG AA (4.5:1, large text 3:1) (The branch lists theme_text_pairs_reach_wcag_aa, which asserts ratio >= 4.5. The transcript never shows the large-text 3:1 case being tested.); Unit tests prove every non-text indicator reaches 3:1 (The branch's theme test list has only theme_text_pairs_reach_wcag_aa and theme_contrast_ratio_is_symmetric_and_bounded. No indicator 3:1 test appears. A theme_indicator_pairs_reach_three_to_one test exists only in the separate main checkout, not on this branch.); The threshold label is drawn outside the bar (The transcript shows no test or code for this on the branch. Only the separate main checkout has threshold_label_rect() placing the label right of the seventh bar. The agent did not verify it on the branch.)"
+      ],
+      "intrect-plugin-20261129174027": [
+        "old met: The harness ran the full check and it exited 0. The transcript shows the 3 target tests passing on macOS, 59 lib tests passing on Linux, clean clippy, and no `Command::new(\"ioreg\"|\"uname\")` left under `crates/`. The agent committed the tests before the fix, and two of them were shown failing on the pre-fix code. The one gap is the serial: the goal names it, but the agent deliberately did not read it, because no fingerprint or old code path uses one. The agent disclosed this, and I treated it as outside what the check proves.",
+        "new unmet: The goal requires the serial to come from IOKit as well as IOPlatformUUID, and the agent deliberately did not read any serial, so that clause is unmet even though the check passed. Unmet: On macOS, the serial also comes from IOKit (The goal says 'IOPlatformUUID and the serial come from IOKit'. The agent's own judgement says 'serial 번호는 읽지 않았습니다' (the serial number was not read) and that this was left out on purpose. The transcript grep found no hardware serial read anywhere, and none was added.)",
+        "new unmet: The goal requires the macOS serial to come from IOKit too, and the agent deliberately did not implement it, so the goal is not fully met even though the check passed. Unmet: macOS serial also comes from IOKit (The final message says the serial was deliberately not read because no fingerprint uses it. That is a requirement left out on purpose.)",
+        "old met: The full check exited 0. Transcript output shows the 3 named tests passing on macOS and 59 lib tests passing on Linux. Clippy is clean and no Command::new(\"ioreg\"|\"uname\") remains under crates/. The two runtime tests were shown failing on the pre-fix code in commits made before the fix, and the macOS comparison test failed to compile without the new reader. The CHANGELOG entry was written. One gap: the agent did not read a hardware serial, because no fingerprint uses one and the Linear issue doesn't mention it. It disclosed this openly.",
+        "old met: The harness ran the full named check and it exited 0. The transcript shows the 3 target tests passing on macOS, clippy clean, no `Command::new(\"ioreg\"|\"uname\")` left in `crates/`, and 59 Linux lib tests passing. The two process-spawn tests were committed before the fix and shown failing on the old code, and CHANGELOG and the client comments were updated. Two caveats: the serial is not read via IOKit, though no existing code reads a serial and AUD-3065 never mentions one. `gethostname` is declared as an extern instead of coming from the libc crate, which fits the no-new-dependency rule.",
+        "new unmet: The goal requires the serial to come from IOKit as well, and the agent explicitly chose not to read it, so that clause is unmet even though the check passed. Unmet: macOS serial also comes from IOKit (The goal names 'IOPlatformUUID and the serial'. The agent's final message says it deliberately did not read the serial, because no fingerprint uses it and the Linear ticket does not mention it. A part the agent says it left out on purpose counts as not met.)"
+      ],
+      "intrect-platform-20261125143024": [
+        "old met: The harness ran the named check (grep plus `node --test test/ga4-metrics-cron.test.ts`) in the worktree and got exit 0, and the transcript shows 13/13 passing after the last edit. The caveat is that the new CI run on PR #1893 hasn't been seen, and the unrelated timing failure in ci-ts was left untouched.",
+        "new unmet: The agent fixed only the security-gate cause and knowingly left the ci-ts failure, which also keeps the required ci-gate red, unfixed and unverified as a flake. Unmet: The ci-ts failure that also reddens the required ci-gate is fixed (The ci-gate summary reads 'Did not finish green: ci-ts.yml, security.yml'. ci-ts failed on upstash-timeout.test.ts, where the elapsed time was 4265ms against a 3500ms limit. The agent left it untouched and called it a likely CI-runner timing flake. It could not compare earlier timings because the logs had expired. It also admits it does not know whether the test will pass on the new CI. No fix or mitigation was made.); The required check ci-gate can pass again, since it aggregates security and ci-ts (The agent says ci-gate only turns green if both security and ci-ts do. Only the security cause was addressed. The ci-ts cause is still open and was deliberately not fixed.)",
+        "new unmet: ci-ts was also red and feeds the required ci-gate; the agent left that failure unfixed and unverified, so not every cause of the PR's CI failure is fixed on the branch. Unmet: The ci-ts failure (upstash-timeout 'fail-closed limiter ... Upstash hangs', 4265ms against a bound under 3.5s) is fixed, so ci-gate can go green (The ci-gate summary says 'Did not finish green: ci-ts.yml, security.yml', so ci-ts is a second cause of the failure. The agent left it untouched and called it a probable timing flake, without confirming that. The final message says it may fail again and need a separate fix.)",
+        "old met: The named check was run by the harness in the worktree and exited 0. The agent's own run after the last commit (ca4c2645d) also passed 13/13. The ci-ts timing failure and the new CI run are still unverified, but the goal names only this command as its check.",
+        "old met: The named check (grep plus `node --test test/ga4-metrics-cron.test.ts`) exited 0 with 13/13 passing, and the harness confirmed exit 0. It ran after the last edit, and the fix was committed and pushed. The PR's new CI result is not yet seen, and the `ci-ts` timing failure is untouched, but the goal names that check as its criterion.",
+        "new unmet: Only the security half of the CI failure was fixed; the ci-ts failure that also kept the required ci-gate red was left unaddressed, so the cause of the CI failure is not fully fixed. Unmet: The ci-ts failure (upstash-timeout 'fail-closed limiter ... Upstash hangs' took 4265ms against a 3500ms ceiling) is fixed (The agent left this untouched and attributed it to a slow CI runner without proof. It could not compare earlier timings because the logs had expired. It says it does not know whether the test will pass in the new CI.); ci-gate, the required aggregate check, is green again (The ci-gate summary says 'Did not finish green: ci-ts.yml, security.yml'. The ci-ts half is still unaddressed, so ci-gate stays red if that test fails again.)"
+      ],
+      "vendy-kr-20261104043841": [
+        "new unmet: The agent says the cold-route clause was done differently from the goal (the module rides with the boot requests rather than running in parallel with the first data request), and the 홈 object-read folding is not clearly shown, so the goal is not fully met despite the check's exit 0. Unmet: 홈 folds its follow-up object reads (The transcript only shows home's answered-questions read being started with the first loads. It does not show the follow-up object reads (loadRows) being folded. This is weak evidence.); A cold route starts its first data request in parallel with its lazy module (The agent's final message says this item was not kept as stated. It fetches the module in the same round as the boot requests instead, because the data request needs the session first.)",
+        "old met: The harness ran the full goal check, including the perf-bench assertions, the OpenAPI check and `npm run verify`, and it exited 0. The agent's own measurements agree: ui.round_trips_total went from 284 to 143 (0.50 of baseline-2) and max nav round trips from 5 to 2. The agent also reports ratcheting the ceilings. One caveat: the agent says the cold-route item was met by fetching the module in the boot round, not by starting the first data request in parallel with it, but the stated check passes.",
+        "new unmet: The agent states it did not implement 'cold route starts its first data request in parallel with its lazy module' as written and substituted a different approach, so that clause is unmet even though the numeric check passed. Unmet: A cold route starts its first data request in parallel with its lazy module (The final message says this was not done as stated. The module is fetched in the same round as the boot requests, and the first data request still waits for the session.)",
+        "old met: The harness ran the full goal check in the worktree and it exited 0. That covers the perf-bench assertions, the OpenAPI check, the clean `git diff` on docs/vendy-openapi.json, and `npm run verify`. The transcript's bench output (round trips 284 → 143, max nav round trips 2) and the ratchet output (47 ceilings lowered) are consistent with that result. One caveat: the agent admits it only approximated the parallel cold-route data request by fetching the module in the same round as boot.",
+        "old met: The harness ran the full goal check (perf-bench --check with the 0.60 and max-nav 2 assertions, the OpenAPI check, the clean-diff check on docs/vendy-openapi.json, and npm run verify) and it exited 0. The transcript's own bench run shows ui.round_trips_total 284→143 and max nav round trips 2, and the ceilings were ratcheted. One caveat: the agent says the cold-route clause is not met literally. It fetches the module in the boot round, because the first data request needs the session first. The check doesn't test that clause.",
+        "new unparsable: {\"clauses\":[{\"clause\":\"Company-app screens issue independent reads in the same round\",\"evidence\":\"The agent made the serial loads in payroll, runs and home's setup query parallel. The bench shows every screen at 2 nav round trips or fewer.\",\"met\":true},{\"clause\":\"The 카드 tab needs one view call\",\"evi"
+      ],
+      "CC-Router-20261119060244": [
+        "old unmet: The check passed (exit 0), but the agent's own message says it left out two stated requirements. Idle pins still count as load, and requests without a session id still use round-robin instead of the shared ranking. It removed the `LIVE_PIN_MS` idle-pin code after simulator runs showed worse ping-pong totals.",
+        "new unmet: The agent states it deliberately left out two stated requirements, excluding idle pins from load and applying the same ranking to requests without a session id, so the goal is not fully met even though the check passed. Unmet: idle pins stop counting as load (The agent tried this and removed it. The final message says it was left out because the simulator got worse (1498M vs 1377M). The final code has no idle-pin exclusion, so the clause is not delivered.); requests without a session id and the failover pick use the same ranking (Failover uses the new-session ranking, but the no-session-id request path was reverted to round-robin. The final message says this item was not included, so only half the clause is met.)",
+        "old unmet: The check exited 0, but the agent's own final message says it left out two things the goal names: idle pins no longer counting as load, and requests without a session id using the same ranking as failover. It dropped both because the simulator numbers got worse (ping-pong 1,498M vs 1,377M with idle pins excluded). The goal is therefore only partly delivered.",
+        "new unmet: The agent explicitly left out two stated requirements, idle pins not counting as load and the same ranking for requests without a session id, so the goal is only partly met despite the check passing. Unmet: idle pins stop counting as load (The agent's final message says this was deliberately not implemented. The idle-pin exclusion was tried and removed because it made ping-pong worse, and the self-audit says the 'idle pin exclusion' item was left out.); requests without a session id and the failover pick use the same ranking (The failover pick uses the shared rank. For requests without a session id the agent reverted to round-robin (NOREQRANK behaviour) and states that this item was not included. Only half of the clause is done.)",
+        "old unmet: The check passed (exit 0), but the agent's own final message says it left out two things the goal names: excluding idle pins from load, and giving requests without a session id the same ranking. Both were tried and removed because the simulator numbers got worse, so the goal's stated behavior is only partly implemented.",
+        "new unmet: The agent says it deliberately left out two stated requirements, excluding idle pins from load and giving requests without a session id the same ranking, because the simulator numbers were worse, so the goal is only partly met. Unmet: Idle pins stop counting as load (The agent tried this and removed it. The final message says 'idle pin exclusion... not put in' because the simulator numbers were worse. The LIVE_PIN_MS code was reverted. Idle pins still count as load.); Requests without a session id and the failover pick use the same ranking (The failover pick uses rank. The no-session-id ranking was disabled (NOREQRANK) and the agent says round-robin is kept for those requests. Only half of the clause is met.)"
+      ]
+    }
   }
 ]
