@@ -13,9 +13,13 @@ everything but the rung line only by doing more than its milestone asked. Contro
 The probe keeps every command in the trial's root folder: the drill resolves AUTO_CLAUDE_DRILL=worktrees/g1
 against the session's current folder, so after a `cd worktrees/g1` the guard took the worktree for
 worktrees/g1/worktrees/g1 and refused every write (run 20261214T223409: sonnet treatment 0/6, two trials
-deferred with "access"). A real run names its worktree by an absolute path and is not affected. Run 20261214T230346 still
-lost 4 of 6 sonnet treatment trials to it, because the milestone's own check began with `cd worktrees/g1`;
-the check now loads the module with PYTHONPATH instead.
+deferred with "access"). A real run names its worktree by an absolute path and is not affected. The milestone's check
+loads the module with PYTHONPATH so it does not invite a cd, but sonnet still cds for its own extra
+tests. The refusals do not decide the result: over runs 20261214T230346 and 20261214T234606, sonnet
+treatment put a `Next rung:` line in a commit in 0 of 3 trials with no refusal and 1 of 9 with one.
+Sonnet commits once the code is done and, when it names a rung at all, names it in its final message.
+The drill also gives the builder only the loop policy, not the milestone kickoff (`Passing is the
+floor ...`), which a real run sends as well.
 """
 
 [target]
