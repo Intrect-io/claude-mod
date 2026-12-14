@@ -738,9 +738,10 @@ describe('stats', () => {
 
   test('stats counts the problems a run reported (1.51.0)', () => {
     const log = [act(0, 'building'), line(10, { event: 'problem', kind: 'tool', detail: 'x' }), line(20, { event: 'problem', kind: 'environment', detail: 'y' }), act(30, 'idle-quiet')]
-    const [r] = summarizeStats(log, T0 + 40 * MIN)
-    expect(r.problems).toBe(2)
-    expect(statsText([r], 7)).toContain('2 problem(s) reported')
+    const runs = summarizeStats(log, T0 + 40 * MIN)
+    expect(runs).toHaveLength(1)
+    expect(runs[0]?.problems).toBe(2)
+    expect(statsText(runs, 7)).toContain('2 problem(s) reported')
   })
 
   test('stats: wall time is split by state, with merges, holds and deferrals counted in the run', () => {

@@ -274,7 +274,7 @@ export type Goal = {
   lastReason?: string
   deferPending?: string
   // Its category (loop.ts DEFER_CATEGORIES), from 1.14.0.
-  deferCategory?: 'credentials' | 'payment' | 'human-decision' | 'access' | 'spec-ambiguous'
+  deferCategory?: 'credentials' | 'payment' | 'human-decision' | 'access' | 'environment' | 'spec-ambiguous'
   // wait_until: applied at the next Stop, like deferPending.
   waitPending?: { after: string; alive?: string; within?: string; progress?: string; every?: string; reason: string }
   // The comment pass was asked for (1.26.0): once per milestone.
