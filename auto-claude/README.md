@@ -161,6 +161,16 @@ Ported from pstack's `no-comments` skill and its Comment Sicko agent (MIT, Laure
 - `commentPass: false` turns the pass off, and the policy then does not announce it. Milestones started before 1.26.0 have no `baseSha` and get no pass.
 - **Measured.** `AUTO_CLAUDE_DRILL_LOOP=1 bash auto-claude/eval/inkblot-eval.sh comment-pass-cuts-narration` (the drill then gets the loop policy and the pass at its first Stop): see `eval/inkblot-runs.json`.
 
+## The builder paces itself and reports (1.51.0)
+
+A builder used to be told what to build, but not how much time the run had left, how many failed checks it had left before the milestone was held, or what to do with a problem that did not block it. Without the time, it either rushed or ignored the cap. Without the count, it could not tell a first failure from its last chance. And the only way to raise a problem was `defer_goal`, so a broken tool was either kept quiet or cost the whole milestone. From 1.51.0:
+
+- **Time against the cap.** The milestone kickoff (a new milestone and a resumed one) says how many hours the run has used of its `maxHours` cap and how long this milestone has run. It also says that caps are backstops, not a budget: take the time and tokens the milestone needs. The run's hours are the same worked time the cap counts (`workedMs` in `ship.ts`, shared by `capReached`), so time spent waiting on compute within `maxWaitHours` does not count.
+- **Failed checks against the limit.** A failed check now reads `Milestone not met (failed check N of 30; at 30 the milestone is held)`, counting the check that just failed.
+- **`report_problem`.** A new tool for a problem the builder cannot fix but can work around: an environment problem, a harness problem, a tool or check that exits 0 without doing its work, or a task problem. It logs a `problem` event, tells the person at the `attention` level, and answers "keep working". The milestone goes on. `/auto-claude stats` counts the problems reported. The defer rule says to report and go on when the problem does not block the milestone, and to defer only when it does. `environment` joins the defer categories for an environment that does stop the work.
+- **Clearer rules.** The kickoff says why edits outside the worktree are refused (so the merge stays one reviewable branch). The workflow rule says when subagents are worth their cost: parts that each need their own context. A retry after repeated failures asks the builder to test the premise its attempts shared before it tries something new.
+- **Measured.** RATES_TBD
+
 ## Plans climb above the aim (1.48.0)
 
 Until 1.47.0 every prompt asked for the adequate answer at the adequate level: the builder made "the smallest change that meets the milestone", a continued run planned "the next most valuable step", and a replan looked for "what is still missing". Each stage settled at the bar it was handed, so a run never aimed higher than its first guess. From 1.48.0 every stage climbs instead:
