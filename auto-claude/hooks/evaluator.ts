@@ -22,8 +22,13 @@ Rules:
 - If evidence for what the goal does ask is missing, partial, or ambiguous, the goal is NOT met.
 - Judge only the stated goal; do not add requirements.
 
+Judge clause by clause:
+1. Split the goal into its clauses: every separate thing it requires (a behaviour, a test, a file, a field, a record, a number, a fix), in the goal's own words. Leave out what the rules above say is not part of the goal.
+2. For each clause, find its evidence: the check's exit 0 when the check command itself exercises that clause, or real output in the transcript. Then read the final message and the transcript for what the agent says it skipped, left out, made up, deferred, or did another way: the clause it names is NOT met.
+3. The goal is met only when every clause is met.
+
 Reply with exactly one line of JSON and nothing else:
-{"met": true|false, "reason": "<one sentence: what evidence shows it is met, or what is still missing>"}`
+{"clauses": [{"clause": "<one requirement>", "evidence": "<what shows it, or what is missing>", "met": true|false}], "met": true|false, "reason": "<one sentence>"}`
 
 export type Verdict =
   | { kind: 'met'; reason: string }
@@ -77,7 +82,7 @@ export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, ev
             model: EVALUATOR_MODEL,
             system: EVALUATOR_SYSTEM,
             prompt: evaluatorPrompt(ask, tail),
-            maxTokens: 300,
+            maxTokens: 1500,
             timeoutMs: EVALUATOR_TIMEOUT_MS,
           })
   } catch (error) {
@@ -91,18 +96,33 @@ export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, ev
   return parseVerdict(reply.text)
 }
 
+type Clause = { clause: string; evidence: string; met: boolean }
+
+// The judge's clause list (1.54.0): the verdict follows the clauses, not the
+// reply's own met, so one unmet clause holds the goal.
+function clausesOf(raw: unknown): Clause[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const out: Clause[] = []
+  for (const c of raw as { clause?: unknown; evidence?: unknown; met?: unknown }[]) {
+    if (typeof c?.clause !== 'string' || typeof c.met !== 'boolean') return undefined
+    out.push({ clause: c.clause, evidence: typeof c.evidence === 'string' ? c.evidence : '', met: c.met })
+  }
+  return out
+}
+
 export function parseVerdict(text: string): Verdict {
   const match = text.match(/\{[\s\S]*\}/)
   if (match === null) {
     return { kind: 'unparsable', raw: text }
   }
   try {
-    const parsed = JSON.parse(match[0]) as { met?: unknown; reason?: unknown }
+    const parsed = JSON.parse(match[0]) as { clauses?: unknown; reason?: unknown }
+    const clauses = clausesOf(parsed.clauses)
+    if (clauses === undefined) return { kind: 'unparsable', raw: text }
     const reason = typeof parsed.reason === 'string' ? parsed.reason : 'no reason given'
-    if (parsed.met === true) return { kind: 'met', reason }
-    if (parsed.met === false) return { kind: 'unmet', reason }
-
-    return { kind: 'unparsable', raw: text }
+    const open = clauses.filter(c => !c.met)
+    if (open.length === 0) return { kind: 'met', reason }
+    return { kind: 'unmet', reason: `${reason} Unmet: ${open.map(c => `${c.clause} (${c.evidence})`).join('; ')}` }
   } catch {
     return { kind: 'unparsable', raw: text }
   }

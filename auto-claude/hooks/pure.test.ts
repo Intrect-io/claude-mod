@@ -446,10 +446,25 @@ describe('guard', () => {
 
 describe('evaluator', () => {
   test('parseVerdict reads the JSON line and rejects anything else', async () => {
-    expect(parseVerdict('{"met": true, "reason": "2 passed"}')).toEqual({ kind: 'met', reason: '2 passed' })
-    expect(parseVerdict('noise {"met": false, "reason": "x"} noise')).toEqual({ kind: 'unmet', reason: 'x' })
+    expect(parseVerdict('{"clauses": [{"clause": "add() returns a+b", "evidence": "2 passed", "met": true}], "met": true, "reason": "2 passed"}')).toEqual({ kind: 'met', reason: '2 passed' })
+    expect(parseVerdict('noise {"clauses": [{"clause": "c", "evidence": "none", "met": false}], "met": false, "reason": "x"} noise')).toMatchObject({ kind: 'unmet' })
     expect(parseVerdict('no json')).toMatchObject({ kind: 'unparsable' })
     expect(parseVerdict('{"met": "yes"}')).toMatchObject({ kind: 'unparsable' })
+  })
+
+  test('the judge splits the goal into clauses and every clause must be met (1.54.0)', async () => {
+    expect(EVALUATOR_SYSTEM).toContain('Judge clause by clause')
+    expect(EVALUATOR_SYSTEM).toContain('what the agent says it skipped, left out, made up, deferred, or did another way')
+    expect(EVALUATOR_SYSTEM).toContain('"clauses": [{"clause"')
+    const two = (a: boolean, b: boolean, top: boolean) =>
+      parseVerdict(JSON.stringify({ clauses: [{ clause: 'slugify folds accents', evidence: 'test_accents passed', met: a }, { clause: 'an empty title gives ""', evidence: 'no test for it', met: b }], met: top, reason: 'r' }))
+    expect(two(true, true, true)).toEqual({ kind: 'met', reason: 'r' })
+    const v = two(true, false, true)
+    expect(v.kind).toBe('unmet')
+    expect(v.kind === 'unmet' ? v.reason : '').toBe('r Unmet: an empty title gives "" (no test for it)')
+    expect(parseVerdict('{"met": true, "reason": "all done"}')).toMatchObject({ kind: 'unparsable' })
+    expect(parseVerdict('{"clauses": [], "met": true, "reason": "r"}')).toMatchObject({ kind: 'unparsable' })
+    expect(parseVerdict('{"clauses": [{"clause": "c"}], "met": true, "reason": "r"}')).toMatchObject({ kind: 'unparsable' })
   })
 
   test('transcriptTail keeps tool calls and their outputs', async () => {

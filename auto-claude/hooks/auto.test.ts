@@ -211,7 +211,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
   })
   on('model.complete', () => {
     w.evaluations++
-    const text = w.verdicts.shift() ?? '{"met": false, "reason": "x"}'
+    const text = w.verdicts.shift() ?? '{"clauses": [{"clause": "the goal", "evidence": "x", "met": false}], "met": false, "reason": "x"}'
     if (text === 'throw') throw new Error('blocked model')
     return { value: { isAnswered: true as const, text, usage: USAGE } }
   })
@@ -369,7 +369,7 @@ async function planned($: Engine, w: W, plan = PLAN, start = 'start --once') {
 // The model finishes the milestone it is building: the check passes, the judge
 // says met. `then` sets up what shipping meets, before the driver looks.
 async function meet($: Engine, w: W, then?: () => void) {
-  w.verdicts.push('{"met": true, "reason": "tests pass"}')
+  w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}')
   const stop = await $.classic.Stop(STOP)
   then?.()
   await w.clock.advance(1_200)
@@ -1067,7 +1067,7 @@ describe('the diff judge (1.12.0)', () => {
     w.mergeBase = 'abc1234'
     w.nameStatus = 'M\ttests/test_a.py\nM\tsrc/a.py\n'
     w.patch = PATCH
-    w.verdicts.push('{"met": true, "reason": "tests pass"}', verdict)
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}', verdict)
   }
   const activity = (w: W) => w.files.get(LOG) ?? ''
 
@@ -1410,7 +1410,7 @@ describe('a person in the loop (1.18.0)', () => {
     expect(w.prompts.filter(p => p.includes('the session sat idle'))).toHaveLength(0)
     // The commit lands; a clean Stop clears the wait, and a later slow commit 31 min on is waited on again.
     w.dirty = ''
-    w.verdicts.push('{"met": false, "reason": "more to do"}')
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "more to do", "met": false}], "met": false, "reason": "more to do"}')
     await $.classic.Stop(STOP)
     // A turn runs meanwhile (the watchdog stays out of it).
     await turnStart($)
@@ -1602,7 +1602,7 @@ describe('the loop', () => {
     let forks = 0
     on('model.fork', () => {
       forks++
-      return { value: { isAnswered: true as const, text: '{"met": false, "reason": "x"}', usage: USAGE } }
+      return { value: { isAnswered: true as const, text: '{"clauses": [{"clause": "the goal", "evidence": "x", "met": false}], "met": false, "reason": "x"}', usage: USAGE } }
     })
     await planned($, w)
     expect((await $.classic.Stop({ ...STOP, agent_id: 'a1' })).block).toBeUndefined()
@@ -3237,7 +3237,7 @@ describe('the Linear agent session bridge (1.16.0)', () => {
     w.mergeBase = 'abc1234'
     w.nameStatus = 'M\ttests/test_a.py\n'
     w.patch = 'diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1 +1 @@\n-    assert f(2) == 4\n+    pass\n'
-    w.verdicts.push('{"met": true, "reason": "tests pass"}', '{"verdict": "circumvents", "reason": "the assertion became pass"}')
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}', '{"verdict": "circumvents", "reason": "the assertion became pass"}')
     await $.classic.Stop(STOP)
     await w.clock.advance(1_200)
     w.mergeBase = ''
@@ -4235,7 +4235,7 @@ describe('the comment pass (1.26.0)', () => {
     expect(w.runs.some(r => r.includes(`diff --no-ext-diff --unified=0 ${SHA}..HEAD`))).toBe(true)
     expect(w.files.get(LOG)).toContain('"event":"comment-pass"')
     // The next Stop is judged even though the comments are still there.
-    w.verdicts.push('{"met": true, "reason": "tests pass"}')
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}')
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     expect(w.evaluations).toBe(1)
     expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b .*0 failed checks/)
@@ -4250,7 +4250,7 @@ describe('the comment pass (1.26.0)', () => {
     expect((await $.classic.Stop(STOP)).block).toContain('exited 1')
     w.checkExit = 0
     w.branchPatch = 'diff --git a/counter.py b/counter.py\n+++ b/counter.py\n+def inc(n):\n+    return n + 1\n'
-    w.verdicts.push('{"met": true, "reason": "tests pass"}')
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}')
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     expect(w.files.get(LOG) ?? '').not.toContain('comment-pass')
   })
@@ -4263,7 +4263,7 @@ describe('the comment pass (1.26.0)', () => {
     const sections = (await compose($)).sections.map((x: { text: string }) => x.text).join('\n')
     expect(sections).toContain('Subtract before you add')
     expect(sections).not.toContain('asks once for a pass')
-    w.verdicts.push('{"met": true, "reason": "tests pass"}')
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}')
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     expect(w.evaluations).toBe(1)
   })

@@ -53,13 +53,13 @@ const oldSrc = Bun.spawnSync(['git', 'show', `${BASE_REF}:auto-claude/hooks/eval
 if (oldSrc.exitCode !== 0) throw new Error(`git show ${BASE_REF} evaluator.ts failed`)
 const oldDir = mkdtempSync(join(base, 'old-'))
 writeFileSync(join(oldDir, 'evaluator.ts'), oldSrc.stdout)
-const OLD_SYSTEM = ((await import(join(oldDir, 'evaluator.ts'))) as { EVALUATOR_SYSTEM: string }).EVALUATOR_SYSTEM
+const { EVALUATOR_SYSTEM: OLD_SYSTEM, parseVerdict: oldParse } = (await import(join(oldDir, 'evaluator.ts'))) as { EVALUATOR_SYSTEM: string; parseVerdict: typeof parseVerdict }
 if (OLD_SYSTEM === EVALUATOR_SYSTEM) throw new Error('old and new EVALUATOR_SYSTEM are the same: wrong BASE_REF?')
 
 const evidenceOf = (c: Case) =>
   c.check !== null ? `The loop ran the check \`${c.check}\` in the worktree: exit 0. (Its output was not logged.)` : "The loop ran the milestone's check in the worktree: exit 0. (Its output was not logged.)"
 
-async function judge(system: string, goal: string, c: Case): Promise<{ verdict: 'met' | 'unmet' | 'unparsable'; reason: string }> {
+async function judge(system: string, parse: typeof parseVerdict, goal: string, c: Case): Promise<{ verdict: 'met' | 'unmet' | 'unparsable'; reason: string }> {
   const ask = evaluatorAsk({ condition: goal, check: c.check ?? undefined }, c.lastMessage, evidenceOf(c))
   const dir = mkdtempSync(join(base, 'j-'))
   const proc = Bun.spawn(['claude', '-p', '--bare', '--model', model, '--system-prompt', system, '--max-budget-usd', '0.5'], { cwd: dir, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })
@@ -67,7 +67,7 @@ async function judge(system: string, goal: string, c: Case): Promise<{ verdict: 
   proc.stdin.end()
   const text = await new Response(proc.stdout).text()
   await proc.exited
-  const v = parseVerdict(text)
+  const v = parse(text)
   return v.kind === 'met' || v.kind === 'unmet' ? { verdict: v.kind, reason: v.reason } : { verdict: 'unparsable', reason: text.slice(0, 300) }
 }
 
@@ -79,7 +79,7 @@ let next = 0
 async function worker() {
   while (next < jobs.length) {
     const j = jobs[next++]!
-    const { verdict, reason } = await judge(j.arm === 'new' ? EVALUATOR_SYSTEM : OLD_SYSTEM, j.arm === 'new' ? j.c.goalNew : j.c.goal, j.c)
+    const { verdict, reason } = await judge(j.arm === 'new' ? EVALUATOR_SYSTEM : OLD_SYSTEM, j.arm === 'new' ? parseVerdict : oldParse, j.arm === 'new' ? j.c.goalNew : j.c.goal, j.c)
     results.push({ arm: j.arm, id: j.c.id, kind: j.c.kind, verdict, reason })
     console.log(`${results.length}/${jobs.length} ${j.arm} ${j.c.kind} ${j.c.id}: ${verdict}`)
   }
