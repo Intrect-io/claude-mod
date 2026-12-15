@@ -1,7 +1,3 @@
-// The driving session picks up the auto-claude it deployed (1.60.0). scripts/deploy.sh
-// reloads idle sessions through reload-sessions.sh, which skips the session that runs it,
-// and that is the session driving the run: it kept the auto-claude it started with.
-
 export type Installed = { version: string; installPath: string }
 export type Loaded = { version: string; root: string }
 
@@ -26,9 +22,6 @@ export function installedOf(json: string, name: string): Installed | undefined {
   return undefined
 }
 
-// The installed version to reload to, or undefined: only a copy loaded from the same
-// install directory as the installed one (a cache sibling), so a --plugin-dir or dev
-// checkout is never swapped for the installed copy.
 export function reloadDue(loaded: Loaded, installed: Installed | undefined): string | undefined {
   if (installed === undefined) return undefined
   if (trim(loaded.root) === installed.installPath || loaded.version === installed.version) return undefined

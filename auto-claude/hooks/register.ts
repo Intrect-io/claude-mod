@@ -2893,11 +2893,7 @@ async function noteLoaded($: EngineInterface): Promise<void> {
   loadedSelf = version === undefined ? undefined : { version, root: $.plugin.root }
 }
 
-// The session driving a run reloads auto-claude once the installed copy is newer than
-// the one it loaded (1.60.0). A reload cancels the old module's timers, and every
-// kickoff goes out through one, so it runs only at the top of a tick (no other tick
-// runs) after the session has been quiet for a whole poll. The new code's
-// session.start re-arms the tick and carries the run on from its record.
+// The engine cancels a plugin's pending timers when it reloads (measured: eval/reload-probe.json).
 async function selfReload($: EngineInterface, r: AutoRecord, pollMs: number): Promise<boolean> {
   if (loadedSelf === undefined) return false
   const quiet = quietFor(await $.clock.now(), 0)
