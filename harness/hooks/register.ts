@@ -33,6 +33,8 @@ const togglesAtom = atom({ plugin: 'harness', key: 'toggles' } as const, DEFAULT
 let ticker: Timer | undefined
 // The repo-size status piece, set once the background measurement is in.
 let repoPiece: string | undefined
+let measuresStarted = 0
+let measureShown = 0
 // repo-size: the pending measurement (one at a time, a later request moves it)
 // and the periodic one that catches a long session's growth and cleanup.
 let measureTimer: Timer | undefined
@@ -120,8 +122,9 @@ function scheduleMeasure($: EngineInterface, delayMs = MEASURE_DELAY_MS) {
       const root = await devRepoRoot($, home)
       if (root === undefined) return
       const before = await cachedReport($, root)
+      const started = ++measuresStarted
       const report = await measureRepo($, root, Date.now())
-      if (report !== undefined) showMeasured($, before, report)
+      if (report !== undefined) showMeasured($, before, report, started)
     })().catch(error => $.ui.log(`harness: repo-size measure failed: ${String(error).slice(0, 200)}`, { to: 'debug' }))
   })
 }
@@ -147,7 +150,9 @@ function scheduleSweep($: EngineInterface) {
 
 // The status follows every measurement; a toast only when the verdict or the
 // size moved, including the way back under budget after a cleanup.
-function showMeasured($: EngineInterface, before: SizeReport | undefined, report: SizeReport) {
+function showMeasured($: EngineInterface, before: SizeReport | undefined, report: SizeReport, started: number) {
+  if (started < measureShown) return
+  measureShown = started
   repoPiece = statusText(report)
   void read($, togglesAtom).then(toggles => showStatus($, toggles))
   if (before !== undefined && sizeSignature(before) === sizeSignature(report)) return
@@ -268,9 +273,9 @@ export const register: Register = (on, options) => {
     const home = (await read($, envAtom)).home ?? (await $.env.get('HOME'))
     const root = await devRepoRoot($, home)
     const before = root === undefined ? undefined : await cachedReport($, root)
-    const text = await repoSizeCommand($, home, Date.now())
-    const after = root === undefined ? undefined : await cachedReport($, root)
-    if (after !== undefined && after.at !== before?.at) showMeasured($, before, after)
+    const started = ++measuresStarted
+    const { text, report } = await repoSizeCommand($, home, Date.now())
+    if (report !== undefined) showMeasured($, before, report, started)
 
     return { text }
   })
