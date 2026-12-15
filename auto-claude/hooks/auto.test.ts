@@ -1043,11 +1043,13 @@ describe('a run, github CI', () => {
     expect(w.notifies.some(n => n.includes('held: add() returns a+b'))).toBe(true)
   })
 
-  // de-artifact PR #646, 2026-12-15 (~/.cache/auto-claude/problems-20261215/): the line was held at 10:26Z as
-  // "the same error 102 checks in a row", every merge refused with "the base branch policy prohibits the merge".
-  // Measured on de-artifact #648 (2026-12-16): `gh pr checks --required` lists only the required checks already
-  // created on the head; the main-merge-gate ruleset also requires test (windows), test (macos), au-qc and
-  // clap-host-sim, which start later. So the listing read green while GitHub refused the merge.
+  // de-artifact PR #646, 2026-12-15 (~/.cache/auto-claude/problems-20261215/): one diff judge (10:11:45Z), so
+  // one merge was tried and refused ("the base branch policy prohibits the merge"); CI then ran again on the
+  // pushed head, and each 10 s look that found it pending carried the refusal's note on, counted as the same
+  // error, so the line was asked about and held at 10:26:52Z (HOLD_MIN_MS after the refusal) as "the same
+  // error 102 checks in a row". Measured on de-artifact #648 (2026-12-16): `gh pr checks --required` lists only
+  // the required checks already created on the head; its main-merge-gate ruleset also requires test (windows),
+  // test (macos), au-qc and clap-host-sim, which start later, which is how the listing read green at all.
   const POLICY = 'GraphQL: Pull request is not mergeable: the base branch policy prohibits the merge. (mergePullRequest)'
   const ruleset = (names: string[]) => JSON.stringify([{ type: 'deletion' }, { type: 'required_status_checks', parameters: { required_status_checks: names.map(context => ({ context })) } }])
   const run_ = (name: string, status = 'COMPLETED', conclusion = 'SUCCESS') => ({ __typename: 'CheckRun', name, status, conclusion })
@@ -1067,6 +1069,36 @@ describe('a run, github CI', () => {
     await turnStart($)
     await meet($, w)
   }
+
+  test('de-artifact #646 as logged: one refused merge, then CI pending for 35 min, is not asked about or held, and lands once CI is green (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.required = '[{"bucket":"pass"}]'
+    // Nothing the driver can read says a check is missing or running when it tries.
+    w.rules = '[]'
+    w.rollup = [run_('rustfmt')]
+    w.mergeRefused = true
+    w.refusal = POLICY
+    // Right after the refused merge, CI runs again on the head (#646's second push).
+    w.midRun = { match: 'gh pr merge', go: () => { w.required = '[{"bucket":"pending"}]' } }
+    await planned($, w)
+    await meet($, w)
+    await turnStart($)
+    await meet($, w)
+    expect(mergeTries(w)).toBe(1)
+    for (let i = 0; i < 70; i++) await w.clock.advance(TICK)
+    expect(w.prompts.filter(p => p.includes('[auto-claude] Shipping is stuck'))).toHaveLength(0)
+    expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
+    expect(mergeTries(w)).toBe(1)
+    const judged = verifies(w)
+    // CI finishes green and GitHub lets it merge: the head is judged once more and lands.
+    w.required = '[{"bucket":"pass"}]'
+    w.mergeRefused = false
+    await w.clock.advance(TICK)
+    expect(w.merged[0]).toContain('gh pr merge 7')
+    expect(verifies(w)).toBe(judged + 1)
+    expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b/)
+  })
 
   test('a required check the --required listing does not show yet is CI not done: de-artifact #646 is waited for, not judged, tried, asked about or held (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {
     const w = world(on)
