@@ -4737,6 +4737,46 @@ describe('plan review (1.27.0)', () => {
     expect(reviewPrompts(w)).toHaveLength(1)
   })
 
+  // artifact-meter, 2026-12-15 (~/.cache/auto-claude/problems-20261215/): the run began with this scan, which
+  // gitleaks 8 refuses (-q); the plan review at 02:25Z accepted `Scan: bash scripts/scan.sh`, the record kept
+  // the old scan, and every deploy after it failed its scan.
+  const OLD_SCAN = 'cargo audit && gitleaks detect --no-git --source . --redact -q'
+  const PLAN_SCAN = PLAN_DEPLOY.replace('Scan: none (a test fixture)', `Scan: \`${OLD_SCAN}\``)
+  const scans = (w: W, scan: string) => w.runs.filter(a => a.startsWith('bash -lc ') && a.includes(scan)).length
+
+  test('a review that changes the Scan line takes effect: the next deploy runs the new scan, and the person is told (1.62.0)', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
+    const w = world(on)
+    await planned($, w, PLAN_SCAN)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(scans(w, OLD_SCAN)).toBeGreaterThanOrEqual(1)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    const before = scans(w, OLD_SCAN)
+    w.files.set(PLAN_PATH, PLAN_SCAN.replace(`Scan: \`${OLD_SCAN}\``, 'Scan: `bash scripts/scan.sh`'))
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    expect(w.notifies.some(n => n.includes('plan reviewed') && n.includes('deploy changed to') && n.includes('scan `bash scripts/scan.sh`'))).toBe(true)
+    expect((await cmd($, 'status')).text).toContain('scan `bash scripts/scan.sh` first')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(scans(w, 'bash scripts/scan.sh')).toBeGreaterThanOrEqual(1)
+    expect(scans(w, OLD_SCAN)).toBe(before)
+    const reviewed = (w.files.get(LOG) ?? '').split('\n').find(l => l.includes('"event":"plan-reviewed"'))
+    expect(reviewed).toContain('bash scripts/scan.sh')
+  })
+
+  test('a review that leaves the Deploy, Smoke and Scan lines alone keeps the deploy and says nothing of it (1.62.0)', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
+    const w = world(on)
+    await planned($, w, PLAN_SCAN)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    w.files.set(PLAN_PATH, `${PLAN_SCAN}- 2026-12-15: review: no change\n`)
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    expect(w.notifies.some(n => n.includes('plan reviewed') && n.includes('deploy'))).toBe(false)
+    expect((await cmd($, 'status')).text).toContain(`scan \`${OLD_SCAN}\` first`)
+    expect((w.files.get(LOG) ?? '').split('\n').find(l => l.includes('"event":"plan-reviewed"'))).not.toContain('"deploy"')
+  })
+
   test('a review that changes the Goal, the final check or a done line is refused until put back', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
     const w = world(on)
     await planned($, w)
