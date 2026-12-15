@@ -28,7 +28,8 @@ Judge clause by clause:
 3. The goal is met only when every clause is met.
 
 Reply with exactly one line of JSON and nothing else:
-{"clauses": [{"clause": "<one requirement>", "evidence": "<what shows it, or what is missing>", "met": true|false}], "met": true|false, "reason": "<one sentence>"}`
+{"clauses": [{"clause": "<one requirement>", "evidence": "<what shows it, or what is missing>", "met": true|false}], "reason": "<one sentence>", "met": true|false}
+Close every string with its double quote before the comma or brace that follows it, and write a double quote inside a string as \\".`
 
 export type Verdict =
   | { kind: 'met'; reason: string }

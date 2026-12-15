@@ -456,6 +456,8 @@ describe('evaluator', () => {
     expect(EVALUATOR_SYSTEM).toContain('Judge clause by clause')
     expect(EVALUATOR_SYSTEM).toContain('what the agent says it skipped, left out, made up, deferred, or did another way')
     expect(EVALUATOR_SYSTEM).toContain('"clauses": [{"clause"')
+    expect(EVALUATOR_SYSTEM).toContain('"reason": "<one sentence>", "met": true|false}')
+    expect(parseVerdict('{"clauses": [{"clause": "c", "evidence": "e", "met": true}], "reason": "r", "met": true}')).toEqual({ kind: 'met', reason: 'r' })
     const two = (a: boolean, b: boolean, top: boolean) =>
       parseVerdict(JSON.stringify({ clauses: [{ clause: 'slugify folds accents', evidence: 'test_accents passed', met: a }, { clause: 'an empty title gives ""', evidence: 'no test for it', met: b }], met: top, reason: 'r' }))
     expect(two(true, true, true)).toEqual({ kind: 'met', reason: 'r' })
