@@ -47,6 +47,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // This plugin's own manifest as the session reads it at load, and the paths it was read at.
     manifest: undefined as string | undefined,
     manifestReads: [] as string[],
+    // What /reload-plugins answers (an interactive session's reply; a headless one refuses).
+    reloadReply: 'Reloaded: 4 plugins · 0 skills · 0 agents · 6 hooks · 0 plugin MCP servers · 0 plugin LSP servers',
     // Commands the engine has (/goal where it exists).
     commandNames: [] as string[],
     runs: [] as string[],
@@ -220,6 +222,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (e.command === 'effort' && w.effortFails) throw new Error('refused past a host limit')
     w.commands.push(`${e.command} ${e.args ?? ''}`.trim())
     w.order.push(`/${e.command} ${e.args ?? ''}`.trim())
+    if (e.command === 'reload-plugins') return { text: w.reloadReply }
     return { text: 'ok' }
   })
   on('model.complete', () => {
@@ -2589,10 +2592,26 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await planned($, w)
     const root = loadedAt(w)
     w.files.set(INSTALLED, installed(sibling(root, '1.60.0'), '1.60.0'))
-    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    await turnStart($)
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.commands).not.toContain('reload-plugins')
+    await turnEnd($)
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
     expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
     expect(w.files.get(LOG)).toContain('"event":"self-reload","from":"1.58.0","to":"1.60.0"')
+    expect(w.files.get(LOG)).not.toContain('self-reload-failed')
+  })
+
+  test('a session that cannot reload itself (headless) says so once and keeps its version (1.60.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    w.reloadReply = "/reload-plugins isn't available over a remote connection in this session."
+    await planned($, w)
+    w.files.set(INSTALLED, installed(sibling(loadedAt(w), '1.60.0'), '1.60.0'))
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
     expect(w.files.get(LOG)).toContain('"event":"self-reload-failed"')
+    expect(w.notifies.filter(n => n.includes('could not reload itself to auto-claude 1.60.0'))).toHaveLength(1)
   })
 
   test('an installed auto-claude that is the one loaded, or a checkout loaded with --plugin-dir, asks no reload (1.60.0)', { timeoutMs: 180_000 }, async ($, on) => {

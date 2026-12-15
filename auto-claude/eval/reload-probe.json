@@ -20,6 +20,7 @@
       "session": "claude -p --plugin-dir, haiku",
       "commandText": "/reload-plugins isn't available over a remote connection in this session.",
       "promptSubmit": "HooksError: g129-reload-probe: $.prompt.submit is not available in this mode: no session is bound in this process (the REPL has not mounted and no headless session is built); catch it and carry on"
-    }
+    },
+    "versionsFrom": "the interactive run; the headless run (claude -p, as the milestone first asked) was refused before any reload"
   }
 ]

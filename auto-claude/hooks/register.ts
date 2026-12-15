@@ -2144,6 +2144,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
     if (!got.on) return
     noteRunClock(got)
     if (!(await drives($, got))) return
+    if (await selfReload($, got, pollMs)) return
     tickLost = false
     let r: AutoRecord = { ...got, beatAt: await $.clock.now() }
     await logActivity($, r)
@@ -2884,7 +2885,7 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
 
 let advisorSeen = false
 let loadedSelf: Loaded | undefined
-let reloadAsked: string | undefined
+const RELOAD_ASKED = (sessionId: string) => `self-reload:${sessionId}`
 
 async function noteLoaded($: EngineInterface): Promise<void> {
   const json = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => undefined)
@@ -2892,24 +2893,27 @@ async function noteLoaded($: EngineInterface): Promise<void> {
   loadedSelf = version === undefined ? undefined : { version, root: $.plugin.root }
 }
 
-// Between turns, the session driving a run reloads auto-claude once the installed copy
-// is newer than the one it loaded (1.60.0). The reload re-runs session.start in the
-// new code, which re-arms the tick and carries the run on from its record.
-async function selfReload($: EngineInterface): Promise<void> {
-  if (loadedSelf === undefined || activeRoot === undefined) return
-  if (watch.turnActive || watch.judging || backgroundBusy(await $.clock.now())) return
-  const r = await readRecord($, activeRoot)
-  if (r?.on !== true || r.sessionId !== (await $.session.id())) return
+// The session driving a run reloads auto-claude once the installed copy is newer than
+// the one it loaded (1.60.0). A reload cancels the old module's timers, and every
+// kickoff goes out through one, so it runs only at the top of a tick (no other tick
+// runs) after the session has been quiet for a whole poll. The new code's
+// session.start re-arms the tick and carries the run on from its record.
+async function selfReload($: EngineInterface, r: AutoRecord, pollMs: number): Promise<boolean> {
+  if (loadedSelf === undefined) return false
+  const quiet = quietFor(await $.clock.now(), 0)
+  if (quiet === undefined || quiet < pollMs) return false
   const json = await $.fs.read(`${(await $.env.get('HOME')) ?? ''}/.claude/plugins/installed_plugins.json`).catch(() => undefined)
   const to = reloadDue(loadedSelf, typeof json === 'string' ? installedOf(json, $.plugin.name) : undefined)
-  if (to === undefined || to === reloadAsked) return
-  reloadAsked = to
+  if (to === undefined) return false
+  const key = RELOAD_ASKED(await $.session.id())
+  if ((await $.store.get(key).catch(() => undefined)) === to) return false
+  await $.store.set(key, to)
   await appendLog($, r.root, { event: 'self-reload', from: loadedSelf.version, to })
   const res = await $.command.run({ command: 'reload-plugins' }).catch((err: unknown) => ({ text: String(err) }))
-  if (!/^Reloaded/.test(res.text ?? '')) {
-    await appendLog($, r.root, { event: 'self-reload-failed', from: loadedSelf.version, to, result: res.text })
-    await tell($, r, `could not reload itself to auto-claude ${to} (still ${loadedSelf.version}): ${res.text}`)
-  }
+  if (/^Reloaded/.test(res.text ?? '')) return true
+  await appendLog($, r.root, { event: 'self-reload-failed', from: loadedSelf.version, to, result: res.text })
+  await tell($, r, `could not reload itself to auto-claude ${to} (still ${loadedSelf.version}): ${res.text}`)
+  return false
 }
 
 async function noteAdvisor($: EngineInterface): Promise<void> {
@@ -3040,7 +3044,6 @@ export const register: Register = (on, options) => {
     ticker = $.clock.every(pollMs, () => {
       void pulse($)
       void tick($, caps, pollMs)
-      void selfReload($)
     })
     return started
   })
