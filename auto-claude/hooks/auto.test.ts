@@ -73,6 +73,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     sessionId: 'me',
     // `gh pr merge` refused outright (a conflict, a required review): the PR stays open.
     mergeRefused: false,
+    // What GitHub says when it refuses the merge, and the PR head's statusCheckRollup (1.61.0).
+    refusal: 'GraphQL: Pull request is not mergeable: review required',
+    rollup: [] as Array<Record<string, string>>,
+    // `gh api repos/o/r/rules/branches/main` (the default branch's rulesets); protection answers 404.
+    rules: '[]',
     prState: 'OPEN',
     // `gh run list` for a PR's branch.
     runList: '[]',
@@ -312,9 +317,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
       return ok(w.checks)
     }
     if (a.startsWith('gh pr view') && a.includes('headRefName')) return ok(JSON.stringify({ state: w.extState, headRefName: 'feat/x', headRefOid: 'abc', isCrossRepository: false, title: 'Feat X' }))
-    if (a.startsWith('gh pr view')) return ok(`{"state":"${w.prState}","mergeable":"MERGEABLE"}`)
+    if (a.startsWith('gh pr view')) return ok(JSON.stringify({ state: w.prState, mergeable: 'MERGEABLE', ...(a.includes('statusCheckRollup') ? { mergeStateStatus: w.mergeRefused ? 'BLOCKED' : 'CLEAN', statusCheckRollup: w.rollup } : {}) }))
+    if (a.startsWith('gh api repos/o/r/rules/branches/')) return ok(w.rules)
+    if (a.startsWith('gh api repos/o/r/branches/') && a.endsWith('/protection/required_status_checks')) return ok('{"message":"Not Found"}', 1)
     if (a.startsWith('gh pr merge')) {
-      if (w.mergeRefused) return ok('', 1, 'GraphQL: Pull request is not mergeable: review required')
+      if (w.mergeRefused) return ok('', 1, w.refusal)
       w.merged.push(a)
       if (w.mergeFails) {
         w.prState = 'MERGED'
@@ -1036,6 +1043,139 @@ describe('a run, github CI', () => {
     expect(w.notifies.some(n => n.includes('held: add() returns a+b'))).toBe(true)
   })
 
+  // de-artifact PR #646, 2026-12-15 (~/.cache/auto-claude/problems-20261215/): one diff judge (10:11:45Z), so
+  // one merge was tried and refused ("the base branch policy prohibits the merge"); CI then ran again on the
+  // pushed head, and each 10 s look that found it pending carried the refusal's note on, counted as the same
+  // error, so the line was asked about and held at 10:26:52Z (HOLD_MIN_MS after the refusal) as "the same
+  // error 102 checks in a row". Measured on de-artifact #648 (2026-12-16): `gh pr checks --required` lists only
+  // the required checks already created on the head; its main-merge-gate ruleset also requires test (windows),
+  // test (macos), au-qc and clap-host-sim, which start later, which is how the listing read green at all.
+  const POLICY = 'GraphQL: Pull request is not mergeable: the base branch policy prohibits the merge. (mergePullRequest)'
+  const ruleset = (names: string[]) => JSON.stringify([{ type: 'deletion' }, { type: 'required_status_checks', parameters: { required_status_checks: names.map(context => ({ context })) } }])
+  const run_ = (name: string, status = 'COMPLETED', conclusion = 'SUCCESS') => ({ __typename: 'CheckRun', name, status, conclusion })
+  const verifies = (w: W) => w.runs.filter(a => a.includes('worktree add --detach /repo/worktrees/auto-verify')).length
+  const mergeTries = (w: W) => w.runs.filter(a => a.startsWith('gh pr merge 7')).length
+  async function requiredNotStarted($: Engine, w: W) {
+    w.github = true
+    // The listing shows only the required checks created so far, all green.
+    w.required = '[{"bucket":"pass"},{"bucket":"pass"}]'
+    w.rules = ruleset(['rustfmt', 'test', 'test (windows)'])
+    w.rollup = [run_('rustfmt'), run_('test')]
+    w.mergeRefused = true
+    w.refusal = POLICY
+    await planned($, w)
+    await meet($, w)
+    // Milestone 2 is built meanwhile and met: the session is free to be asked.
+    await turnStart($)
+    await meet($, w)
+  }
+
+  test('de-artifact #646 as logged: one refused merge, then CI pending for 35 min, is not asked about or held, and lands once CI is green (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.required = '[{"bucket":"pass"}]'
+    // Nothing the driver can read says a check is missing or running when it tries.
+    w.rules = '[]'
+    w.rollup = [run_('rustfmt')]
+    w.mergeRefused = true
+    w.refusal = POLICY
+    // Right after the refused merge, CI runs again on the head (#646's second push).
+    w.midRun = { match: 'gh pr merge', go: () => { w.required = '[{"bucket":"pending"}]' } }
+    await planned($, w)
+    await meet($, w)
+    await turnStart($)
+    await meet($, w)
+    expect(mergeTries(w)).toBe(1)
+    for (let i = 0; i < 70; i++) await w.clock.advance(TICK)
+    expect(w.prompts.filter(p => p.includes('[auto-claude] Shipping is stuck'))).toHaveLength(0)
+    expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
+    expect(mergeTries(w)).toBe(1)
+    const first = () => w.runs.filter(a => a.includes('worktree add --detach /repo/worktrees/auto-verify origin/goal/01-')).length
+    expect(first()).toBe(1)
+    // CI finishes green and GitHub lets it merge: milestone 1's head is judged once more and lands.
+    w.required = '[{"bucket":"pass"}]'
+    w.mergeRefused = false
+    await w.clock.advance(TICK)
+    expect(w.merged[0]).toContain('gh pr merge 7')
+    expect(first()).toBe(2)
+    expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b/)
+  })
+
+  test('a required check the --required listing does not show yet is CI not done: de-artifact #646 is waited for, not judged, tried, asked about or held (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await requiredNotStarted($, w)
+    // 35 min: past DIAGNOSE_AT, HOLD_AT and HOLD_MIN_MS.
+    for (let i = 0; i < 70; i++) await w.clock.advance(TICK)
+    expect(w.prompts.filter(p => p.includes('[auto-claude] Shipping is stuck'))).toHaveLength(0)
+    expect(w.notifies.some(n => n.includes('held: add() returns a+b'))).toBe(false)
+    expect(w.files.get(LOG) ?? '').not.toContain('"event":"held"')
+    expect(mergeTries(w)).toBe(0)
+    expect(verifies(w)).toBe(0)
+    // The rulesets are read once per 10 min, not every tick.
+    expect(w.runs.filter(a => a.startsWith('gh api repos/o/r/rules/branches/main')).length).toBeLessThanOrEqual(5)
+    expect((await cmd($, 'status')).text).toContain('PR #7')
+  })
+
+  test('a PR waiting on required checks lands once they finish, and the wait is logged and told once (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await requiredNotStarted($, w)
+    for (let i = 0; i < 10; i++) await w.clock.advance(TICK)
+    const log = (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"event":"merge-waits"'))
+    expect(log).toHaveLength(1)
+    expect(log[0]).toContain('test (windows)')
+    expect(w.notifies.filter(n => n.includes('PR #7 waits for 1 check(s) not done yet (test (windows))'))).toHaveLength(1)
+    // The check starts: still not done.
+    w.rollup = [run_('rustfmt'), run_('test'), run_('test (windows)', 'IN_PROGRESS', '')]
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(mergeTries(w)).toBe(0)
+    // It finishes; GitHub lets it merge.
+    w.rollup = [run_('rustfmt'), run_('test'), run_('test (windows)')]
+    w.mergeRefused = false
+    await w.clock.advance(TICK)
+    expect(w.merged[0]).toContain('gh pr merge 7')
+    expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b/)
+    expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
+  })
+
+  test('a merge refused with no check still running or missing is asked about and held as before (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await requiredNotStarted($, w)
+    // A required review, not a check: every required check is there and finished.
+    w.rollup = [run_('rustfmt'), run_('test'), run_('test (windows)')]
+    w.refusal = 'GraphQL: Pull request is not mergeable: review required'
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.prompts.filter(p => p.includes('[auto-claude] Shipping is stuck'))).toHaveLength(1)
+    for (let i = 0; i < 40; i++) await w.clock.advance(TICK)
+    expect(w.notifies.some(n => n.includes('held: add() returns a+b'))).toBe(true)
+    expect(w.merged).toHaveLength(0)
+  })
+
+  test('a merge GitHub refuses while a check runs waits without judging the same head again; a new head is judged again (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.required = '[{"bucket":"pass"}]'
+    // No ruleset the driver can read: only the refusal tells it.
+    w.rules = '[]'
+    w.rollup = [run_('rustfmt'), run_('lint', 'IN_PROGRESS', '')]
+    w.mergeRefused = true
+    w.refusal = POLICY
+    await planned($, w)
+    await meet($, w)
+    await turnStart($)
+    await meet($, w)
+    for (let i = 0; i < 40; i++) await w.clock.advance(TICK)
+    expect(w.prompts.filter(p => p.includes('[auto-claude] Shipping is stuck'))).toHaveLength(0)
+    expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
+    expect(verifies(w)).toBe(1)
+    expect(mergeTries(w)).toBe(1)
+    expect(w.notifies.filter(n => n.includes('PR #7 waits for 1 check(s) not done yet (lint); GitHub refused the merge until they finish'))).toHaveLength(1)
+    // A new head is pushed to the PR: it is judged before any merge.
+    w.prHead = 'moved123456'
+    await w.clock.advance(TICK)
+    expect(verifies(w)).toBe(2)
+    expect(w.merged).toHaveLength(0)
+  })
+
   test('only required checks decide: a red check that is not required does not block the merge (P1)', async ($, on) => {
     const w = world(on)
     w.github = true
@@ -1406,6 +1546,24 @@ describe('a person in the loop (1.18.0)', () => {
     expect(w.notifies.filter(n => n.includes('the approved merge failed'))).toHaveLength(1)
     expect(w.runs.filter(r => r.startsWith('gh pr merge 7')).length).toBe(1)
     expect((await cmd($, 'status')).text).toContain('PR #7 waits for the person')
+  })
+
+  test('approve: a merge GitHub refuses while checks run keeps the approval, is told once, and lands once they finish (1.61.0)', async ($, on) => {
+    const w = world(on)
+    await awaiting($, w)
+    w.mergeRefused = true
+    w.refusal = 'GraphQL: Pull request is not mergeable: the base branch policy prohibits the merge. (mergePullRequest)'
+    w.rollup = [{ __typename: 'CheckRun', name: 'test (windows)', status: 'IN_PROGRESS', conclusion: '' }]
+    await cmd($, 'approve 7')
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.notifies.some(n => n.includes('the approved merge failed'))).toBe(false)
+    expect(w.notifies.filter(n => n.includes('GitHub refused the approved merge until they finish, and the approval stands'))).toHaveLength(1)
+    // Tried once, then only looked at while the check runs.
+    expect(w.runs.filter(a => a.startsWith('gh pr merge 7')).length).toBe(1)
+    w.rollup = [{ __typename: 'CheckRun', name: 'test (windows)', status: 'COMPLETED', conclusion: 'SUCCESS' }]
+    w.mergeRefused = false
+    await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(1)
   })
 
   test('a tick already past its reads when the run is stopped under it neither merges nor writes the run back on', async ($, on) => {

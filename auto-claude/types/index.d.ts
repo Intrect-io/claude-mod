@@ -33,6 +33,12 @@ export type ShipItem = {
   // Rebased by the driver after it was built: pushed with --force-with-lease
   // (the session may have pushed the branch before the rebase).
   rebased?: boolean
+  // When it first waited on checks not done (1.61.0).
+  mergeWaitAt?: number
+  // The head judged before a merge refused for running checks.
+  mergeWaitHead?: string
+  // The default branch's required checks and when they were read.
+  required?: { at: number; names: string[] }
   // When the session model was given this item's repeating error (shipRemedy).
   askedAt?: number
   // The repair of a broken deploy: it ships ahead of every stacked milestone.
