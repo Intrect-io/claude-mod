@@ -4754,15 +4754,51 @@ describe('plan review (1.27.0)', () => {
     const before = scans(w, OLD_SCAN)
     w.files.set(PLAN_PATH, PLAN_SCAN.replace(`Scan: \`${OLD_SCAN}\``, 'Scan: `bash scripts/scan.sh`'))
     expect(String((await ready($)).result)).toContain('Plan review accepted')
-    expect(w.notifies.some(n => n.includes('plan reviewed') && n.includes('deploy changed to') && n.includes('scan `bash scripts/scan.sh`'))).toBe(true)
-    expect((await cmd($, 'status')).text).toContain('scan `bash scripts/scan.sh` first')
     await w.clock.advance(1_200)
     await meet($, w)
     for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
-    expect(scans(w, 'bash scripts/scan.sh')).toBeGreaterThanOrEqual(1)
     expect(scans(w, OLD_SCAN)).toBe(before)
+    expect(scans(w, 'bash scripts/scan.sh')).toBeGreaterThanOrEqual(1)
+    expect(w.notifies.some(n => n.includes('plan reviewed') && n.includes('deploy changed to') && n.includes('scan `bash scripts/scan.sh`'))).toBe(true)
+    expect((await cmd($, 'status')).text).toContain('scan `bash scripts/scan.sh` first')
     const reviewed = (w.files.get(LOG) ?? '').split('\n').find(l => l.includes('"event":"plan-reviewed"'))
     expect(reviewed).toContain('bash scripts/scan.sh')
+  })
+
+  test('a scan changed by a review is told from before the run by its own scan of the start commit, not by what the old scan printed (1.62.0)', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
+    const w = world(on)
+    // The old scan passes, so the run keeps an empty set of known findings for it.
+    const plan = PLAN_DEPLOY.replace('Scan: none (a test fixture)', 'Scan: `scan-tool --old`')
+    await planned($, w, plan)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    const deploys = deployRuns(w).length
+    expect(deploys).toBeGreaterThanOrEqual(1)
+    // The new scan prints a finding that was already there where the run started.
+    w.scanHead = { code: 1, out: 'B105 mon.py:193 hardcoded password\n' }
+    w.scanBase = { code: 1, out: 'B105 mon.py:193 hardcoded password\n' }
+    w.files.set(PLAN_PATH, plan.replace('scan-tool --old', 'scan-tool --new'))
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.runs.some(a => a.includes('worktree add --detach /repo/worktrees/auto-scan-base'))).toBe(true)
+    expect(w.files.get(GOALS) ?? '').not.toContain('did not print before the run')
+    expect(deployRuns(w).length).toBeGreaterThan(deploys)
+  })
+
+  test('under a committed .claude/auto-deploy.json a review that edits the Scan line changes nothing and tells nothing (1.62.0)', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
+    const w = world(on)
+    w.files.set('/repo/.claude/auto-deploy.json', '{"command": "bash scripts/deploy.sh"}')
+    await planned($, w, PLAN)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    w.files.set(PLAN_PATH, PLAN_SCAN)
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    expect(w.notifies.some(n => n.includes('plan reviewed') && n.includes('deploy'))).toBe(false)
+    expect((await cmd($, 'status')).text).toContain('deploys after each merge: `bash scripts/deploy.sh`')
+    expect((await cmd($, 'status')).text).not.toContain('gitleaks')
   })
 
   test('a review that leaves the Deploy, Smoke and Scan lines alone keeps the deploy and says nothing of it (1.62.0)', { options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {

@@ -955,17 +955,16 @@ async function waitOnChecks($: EngineInterface, r: AutoRecord, item: ShipItem, r
   return { r, item: { ...item, note: undefined, mergeWaitAt: item.mergeWaitAt ?? now, ...(judged !== '' ? { mergeWaitHead: judged } : {}) } }
 }
 
-// What the accepted plan deploys, scans and smoke-checks, into the record: the first plan, a replan and
-// a plan review alike (1.62.0); a deploy fixed by .claude/auto-deploy.json is left as it is.
 function applyDeploy(r: AutoRecord, next: AutoRecord, fixed: boolean, deploy: PlanDeploy | undefined): { next: AutoRecord; note: string; changed: boolean } {
   if (fixed || deploy === undefined) return { next, note: '', changed: false }
   if (deploy.kind === 'command') {
     const spec = specOfPlan(deploy)
     const changed = r.deploy === undefined || r.deploy.command !== spec.command || r.deploy.smoke !== spec.smoke || r.deploy.scan !== spec.scan
     const note = `; ${r.deploy !== undefined && changed ? 'deploy changed to' : 'deploys with'} \`${spec.command}\`, smoke \`${spec.smoke}\`${spec.scan !== undefined ? `, scan \`${spec.scan}\`` : ''}`
-    return { next: { ...next, deploy: spec, deployNone: undefined, deploys: r.deploys ?? 0 }, note, changed }
+    const rescan = r.deploy?.scan !== spec.scan ? { scanKnown: undefined } : {}
+    return { next: { ...next, deploy: spec, deployNone: undefined, deploys: r.deploys ?? 0, ...rescan }, note, changed }
   }
-  return { next: { ...next, deploy: undefined, deployNone: deploy.reason }, note: `; deploys nothing (${deploy.reason})`, changed: r.deploy !== undefined || r.deployNone !== deploy.reason }
+  return { next: { ...next, deploy: undefined, deployNone: deploy.reason, scanKnown: undefined }, note: `; deploys nothing (${deploy.reason})`, changed: r.deploy !== undefined || r.deployNone !== deploy.reason }
 }
 
 async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promise<{ r: AutoRecord; item: ShipItem }> {
