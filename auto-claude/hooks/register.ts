@@ -868,7 +868,6 @@ async function prHead($: EngineInterface, r: AutoRecord, headRef: string): Promi
 // since (`--match-head-commit`). Like a merge by hand, it skips the fresh-checkout
 // check and the diff judge: the person's review of the protected files stands
 // in for them. 'none' while no approval is in force.
-// Approved merges told as waiting on running checks, once per run, PR and head.
 const approvedWaits = new Set<string>()
 async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, repo: string[], wt: string): Promise<'none' | 'merged' | { note: string }> {
   if (item.pr === undefined) return 'none'
@@ -881,7 +880,6 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
     return 'none'
   }
   if (await superseded($, r)) return 'none'
-  // Refused before for running checks: tried again only once none runs.
   const waitKey = `${r.startedAt}#${item.pr}@${approval.sha}`
   if (approvedWaits.has(waitKey) && (unfinishedChecks((await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'statusCheckRollup'], wt)).stdout) ?? ['?']).length > 0) return 'none'
   const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', ...(item.adopted === undefined ? ['--delete-branch'] : []), '--match-head-commit', approval.sha], wt)
@@ -890,7 +888,6 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
     const viewed = (await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt)).stdout
     const again = mergeable(viewed)
     if (!again.merged) {
-      // Refused while checks of the head still run: the approval stands and the merge is tried again (1.61.0).
       const running = unfinishedChecks(viewed) ?? []
       if (running.length > 0) {
         if (!approvedWaits.has(waitKey)) {
@@ -940,7 +937,6 @@ async function landedElsewhere($: EngineInterface, r: AutoRecord, item: ShipItem
 }
 
 // One step of a milestone through push, CI and merge.
-// The checks the default branch requires, read at most every REQUIRED_TTL_MS per item (two gh api calls).
 const REQUIRED_TTL_MS = 10 * 60_000
 async function requiredChecks($: EngineInterface, r: AutoRecord, item: ShipItem, slug: string | undefined, wt: string, now: number): Promise<{ at: number; names: string[] }> {
   if (item.required !== undefined && now - item.required.at < REQUIRED_TTL_MS) return item.required
@@ -951,8 +947,6 @@ async function requiredChecks($: EngineInterface, r: AutoRecord, item: ShipItem,
   return { at: now, names: requiredOf(rules.exitCode === 0 ? rules.stdout : '', protection.exitCode === 0 ? protection.stdout : '') }
 }
 
-// A PR whose checks are not done waits on CI with no note, so nothing counts toward the stall
-// question or the hold; logged and told once. `refusal`: GitHub's answer to a merge tried anyway.
 async function waitOnChecks($: EngineInterface, r: AutoRecord, item: ShipItem, running: string[], refusal: string | undefined, now: number, judged = ''): Promise<{ r: AutoRecord; item: ShipItem }> {
   if (item.mergeWaitAt === undefined) {
     await appendLog($, r.root, { event: 'merge-waits', run: r.startedAt, goal: item.goal, pr: item.pr, running: running.slice(0, 10), ...(refusal !== undefined ? { refusal: refusal.slice(0, 200) } : {}) })
@@ -1061,8 +1055,6 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       let asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--required', '--json', 'bucket'], wt)
       if (noRequired(asked)) asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--json', 'bucket'], wt)
       const checks = parseChecks(asked.stdout)
-      // CI not done drops a refused merge's note: the refusal is not repeating while nothing is tried
-      // (de-artifact #646 was held on 102 pending looks after one refusal, 1.61.0).
       if (checks === 'pending') return { r, item: update({ note: undefined }) }
       // The runs the driver cancelled to re-run them read as cancelled for a while.
       if (checks === 'red' && item.rerunAt !== undefined && onlyCancelled(asked.stdout)) return { r, item: update({ note: undefined }) }
@@ -1071,7 +1063,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       if (checks === 'none' && now - item.since < NO_CI_GRACE_MS) return { r, item: update({ note: undefined }) }
       if (checks === 'red') failure = 'CI failed (gh pr checks --required)'
       if (failure === undefined) {
-        // Looked at again right before merging, with the head's checks.
+        // Looked at again right before merging.
         const viewed = (await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt)).stdout
         const state = mergeable(viewed)
         if (state.unknown) return { r, item }
@@ -1087,8 +1079,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
           return { r, item: update({ tried: [...(item.tried ?? []), 'reopen'], since: now }) }
         } else if (state.conflict) failure = `conflicts with ${r.defaultBranch}`
         else {
-          // Required checks not created on the head yet, or still running, are CI not done (1.61.0).
-          required = await requiredChecks($, r, item, slug, wt, now)
+            required = await requiredChecks($, r, item, slug, wt, now)
           const pending = requiredPending(viewed, required.names) ?? []
           if (pending.length > 0) return waitOnChecks($, r, { ...item, required }, pending, undefined, now)
           // CI judged the PR; the milestone's own check is judged on the pushed head too.
@@ -1101,7 +1092,6 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
           }
           // The head that is judged is the head that lands (--match-head-commit below).
           judged = (await run($, ['git', '-C', r.root, 'rev-parse', '--verify', '--quiet', `${r.remote}/${item.headRef}^{commit}`], r.root, 15_000)).stdout.trim()
-          // A head judged before GitHub refused it for running checks is not judged again while they run.
           const rejudge = item.mergeWaitHead === undefined || item.mergeWaitHead !== judged || judged === ''
           if (!rejudge && (unfinishedChecks(viewed) ?? ['?']).length > 0) return { r, item: update({ required }) }
           if (rejudge) failure = await verifyFresh($, r, item, `${r.remote}/${item.headRef}`)
@@ -1121,7 +1111,6 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
             // The reply may be lost after GitHub merged it (measured: a 502): asked again before it counts as a failure.
             const after = (await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt)).stdout
             if (!mergeable(after).merged) {
-              // Refused while checks of the head still run: CI is not done, so it waits (1.61.0).
               const running = [...new Set([...(unfinishedChecks(after) ?? []), ...(requiredPending(after, required?.names ?? []) ?? [])])]
               if (running.length > 0) return waitOnChecks($, r, { ...item, ...(required !== undefined ? { required } : {}) }, running, out(merged), now, judged)
               return { r, item: update({ note: `merge failed: ${out(merged)}`, ...(required !== undefined ? { required } : {}) }) }

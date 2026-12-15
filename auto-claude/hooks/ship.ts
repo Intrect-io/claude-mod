@@ -135,15 +135,10 @@ function rollupOf(json: string): RollupRow[] | undefined {
 const rowName = (c: RollupRow) => c.name ?? c.context ?? '?'
 const rowUnfinished = (c: RollupRow) => (c.status !== undefined && c.status !== '' ? c.status !== 'COMPLETED' : c.state === 'PENDING' || c.state === 'EXPECTED')
 
-// The checks of a PR's head that have not finished, by name, from `gh pr view --json statusCheckRollup`;
-// undefined when the reply does not parse.
 export function unfinishedChecks(json: string): string[] | undefined {
   return rollupOf(json)?.filter(rowUnfinished).map(rowName)
 }
 
-// The check names the default branch requires, from its rulesets (`gh api repos/{o}/{r}/rules/branches/<b>`)
-// and its classic protection (`…/branches/<b>/protection/required_status_checks`); a reply that is an
-// error or does not parse adds nothing.
 export function requiredOf(rulesJson: string, protectionJson: string): string[] {
   const names = new Set<string>()
   try {
@@ -158,11 +153,8 @@ export function requiredOf(rulesJson: string, protectionJson: string): string[] 
   return [...names]
 }
 
-// Required checks of the head that have not finished: running ones, and ones not created yet.
-// `gh pr checks --required` lists only the required checks already created on the head, so a
-// workflow whose later jobs (test (windows), test (macos)) start after the first ones pass reads
-// green there while GitHub still refuses the merge (de-artifact #648, measured 2026-12-16; #646
-// was held on it at 2026-12-15T10:26Z, 1.61.0). undefined when the rollup does not parse.
+// `gh pr checks --required` lists only the required checks already created on the head, so it reads
+// green while later required jobs have not started (de-artifact #648, measured 2026-12-16).
 export function requiredPending(viewJson: string, required: readonly string[]): string[] | undefined {
   const rows = rollupOf(viewJson)
   if (rows === undefined) return undefined
