@@ -284,6 +284,7 @@ A run plans once, then builds for up to `maxHours`. Started with a short aim (`/
 - **What it may not change.** `auto_plan_ready` compares the files with a snapshot taken when the review started. A changed `## Goal` (its command lines aside), a changed final check, or a done or blocked line changed or removed is refused until put back. A review needs no pending line: it may find the aim met.
 - **What it costs.** One planning turn per review. Shipping waits during it, as in a replan. The round is not spent, and `maxRounds` does not move. A review never accepted after the planning reminders goes on with the plan it had, and its clock starts again. A review cut short by a stop resumes as building, and is due again before the next milestone. The log gets `plan-review` and `plan-reviewed` events.
 - `planReviewHours: 0` and `planReviewMerges: 0` turn each trigger off.
+- **Deploy lines (1.62.0).** A review may change the plan's `Deploy:`, `Smoke check:` and `Scan:` lines, and an accepted review stores them as the first plan's acceptance does. Unless `.claude/auto-deploy.json` fixes the deploy, the next deploy runs the reviewed command, smoke and scan. The person is told `deploy changed to …` with the new commands, and `plan-reviewed` logs the new spec. A changed scan also drops the findings the old scan had printed. Its first failing deploy then scans the commit where the run started with the new command, to tell its own findings from before the run. A review that leaves those lines alone keeps the deploy and says nothing of it. Before 1.62.0 an accepted review kept the run-start spec. On 2026-12-15 artifact-meter's review accepted `Scan: bash scripts/scan.sh`, but every later deploy still ran `cargo audit && gitleaks detect … -q`, which gitleaks 8 refuses, and failed its scan.
 - **Measured.** `bun auto-claude/eval/plan-review-eval.ts 6 haiku,sonnet`: a plan with a line the Goal never asked for. The review prompt is compared with a plain "check the plan" prompt. See `eval/plan-review-runs.json`.
 
 ## The graph view (1.28.0 to 1.46.0)
@@ -871,6 +872,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.46.0**: a pane outside the session that drives the run says `drawn Nm ago` and `/auto-claude graph` names it a snapshot; the driving session renews the stamp each pulse; an orphaned run's pane carries `!stalled: orphaned <age>` and the piece `!auto·orphaned <age>`
 - **1.47.0**: auto-claude's own prompts are drawn folded to their first line in the transcript, with ctrl+o for the full text
 - **1.61.0**: required checks of the default branch (rulesets, protection) that the head has not created or finished are CI not done: the PR waits, logged once as `merge-waits`, and lands once they finish; a merge refused while a check runs waits too; a refusal with nothing missing or running still holds as before
+- **1.62.0**: an accepted plan review stores the reviewed plan's Deploy, Smoke check and Scan lines (unless .claude/auto-deploy.json fixes the deploy) and tells the person the change; a deploy change by a review used to be ignored
 
 ## The loop
 

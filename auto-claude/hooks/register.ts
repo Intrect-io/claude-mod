@@ -2,7 +2,7 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 
 import type { AutoPhase, AutoRecord, GraphDrawn, LoopView, ShipItem, WaitState } from '../types'
 import { deployFixLine, finalCheckOf, setAdvisor, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
-import type { ReviewCfg } from './plan'
+import type { PlanDeploy, ReviewCfg } from './plan'
 import { buildGraph, commandWidth, doneWord, finalStateOf, graphText, progressOf, shipWord } from './graph'
 import type { GraphNode, NodeCost } from './graph'
 import { registerPromptFold } from './fold'
@@ -953,6 +953,18 @@ async function waitOnChecks($: EngineInterface, r: AutoRecord, item: ShipItem, r
     await tell($, r, `PR #${item.pr ?? '?'} waits for ${running.length} check(s) not done yet (${running.slice(0, 3).join(', ')}${running.length > 3 ? ', …' : ''})${refusal !== undefined ? '; GitHub refused the merge until they finish' : ''}`)
   }
   return { r, item: { ...item, note: undefined, mergeWaitAt: item.mergeWaitAt ?? now, ...(judged !== '' ? { mergeWaitHead: judged } : {}) } }
+}
+
+function applyDeploy(r: AutoRecord, next: AutoRecord, fixed: boolean, deploy: PlanDeploy | undefined): { next: AutoRecord; note: string; changed: boolean } {
+  if (fixed || deploy === undefined) return { next, note: '', changed: false }
+  if (deploy.kind === 'command') {
+    const spec = specOfPlan(deploy)
+    const changed = r.deploy === undefined || r.deploy.command !== spec.command || r.deploy.smoke !== spec.smoke || r.deploy.scan !== spec.scan
+    const note = `; ${r.deploy !== undefined && changed ? 'deploy changed to' : 'deploys with'} \`${spec.command}\`, smoke \`${spec.smoke}\`${spec.scan !== undefined ? `, scan \`${spec.scan}\`` : ''}`
+    const rescan = r.deploy?.scan !== spec.scan ? { scanKnown: undefined } : {}
+    return { next: { ...next, deploy: spec, deployNone: undefined, deploys: r.deploys ?? 0, ...rescan }, note, changed }
+  }
+  return { next: { ...next, deploy: undefined, deployNone: deploy.reason, scanKnown: undefined }, note: `; deploys nothing (${deploy.reason})`, changed: r.deploy !== undefined || r.deployNone !== deploy.reason }
 }
 
 async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promise<{ r: AutoRecord; item: ShipItem }> {
@@ -3255,10 +3267,11 @@ export const register: Register = (on, options) => {
     if (!verdict.ok || errors.length > 0) return { result: `Not ready; fix and call ${READY_TOOL} again:\n- ${errors.join('\n- ')}` }
     const now = await $.clock.now()
     if (r.review !== undefined) {
-      const reviewed: AutoRecord = { ...r, phase: 'run', queueEmpty: false, review: undefined, kickoff: undefined, planAt: now, planMerges: r.merges }
+      const kept: AutoRecord = { ...r, phase: 'run', queueEmpty: false, review: undefined, kickoff: undefined, planAt: now, planMerges: r.merges }
+      const { next: reviewed, note, changed: redeployed } = applyDeploy(r, kept, fixed, verdict.deploy)
       await writeRecord($, reviewed)
-      await appendLog($, r.root, { event: 'plan-reviewed', run: r.startedAt, pending: verdict.pending.length })
-      await tell($, reviewed, `plan reviewed: ${verdict.pending.length} milestone(s) pending`)
+      await appendLog($, r.root, { event: 'plan-reviewed', run: r.startedAt, pending: verdict.pending.length, ...(redeployed ? { deploy: reviewed.deploy ?? { none: reviewed.deployNone } } : {}) })
+      await tell($, reviewed, `plan reviewed: ${verdict.pending.length} milestone(s) pending${redeployed ? note : ''}`)
       $.clock.after(100, () => void tick($, caps, pollMs))
       return { result: `Plan review accepted: ${verdict.pending.length} milestone(s) pending. The next milestone starts as this turn ends; tell the person in one or two lines what the review changed, and end the turn.` }
     }
@@ -3267,18 +3280,9 @@ export const register: Register = (on, options) => {
     let next: AutoRecord = (await readAgentConfig($)) !== undefined ? markPlanAccepted(accepted, verdict.pending.map(i => i.condition)) : accepted
     // The bridge's state, logged and told once per run (1.17.2), so a silent bridge says why.
     next = await noteBridge($, next, true)
-    let deployNote = ''
-    if (!fixed && verdict.deploy !== undefined) {
-      if (verdict.deploy.kind === 'command') {
-        const spec = specOfPlan(verdict.deploy)
-        const changed = r.deploy !== undefined && (r.deploy.command !== spec.command || r.deploy.smoke !== spec.smoke)
-        next = { ...next, deploy: spec, deployNone: undefined, deploys: r.deploys ?? 0 }
-        deployNote = `; ${changed ? 'deploy changed to' : 'deploys with'} \`${spec.command}\`, smoke \`${spec.smoke}\`${spec.scan !== undefined ? `, scan \`${spec.scan}\`` : ''}`
-      } else {
-        next = { ...next, deploy: undefined, deployNone: verdict.deploy.reason }
-        deployNote = `; deploys nothing (${verdict.deploy.reason})`
-      }
-    }
+    const applied = applyDeploy(r, next, fixed, verdict.deploy)
+    next = applied.next
+    const deployNote = applied.note
     // Split first (1.17.3): one bridge poll and the decomposition run here, before the first
     // milestone starts, so every planned line gets its sub-issue (a line being built is never split).
     // A Worker that fails leaves the split pending for later polls; the run starts as before.
