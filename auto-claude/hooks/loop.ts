@@ -257,11 +257,6 @@ export function setOnFinish(f: (() => void) | undefined): void {
   onFinish = f
 }
 
-// The milestone the turn's prompt was written for. The engine delivers a
-// plugin's prompt only once the session is idle, so a kickoff can arrive after
-// the driver has parked, deferred or finished its milestone and started the
-// next one (2026-12-15: #110, #111 and #112). A turn with no prompt (a hook's
-// continuation) belongs to the turn it continues; any other prompt to none.
 let turnMilestone: number | undefined
 
 // The engine joins the plugin prompts queued while the session was busy into
@@ -291,7 +286,6 @@ export function kickoffMilestone(text: string): number | undefined {
   return promptPieces(body).map(pieceMilestone).filter(n => n !== undefined).at(-1)
 }
 
-// A turn with no text (a continuation) keeps the milestone of the turn it continues.
 export function noteTurnPrompt(text: string): void {
   if (text !== '') turnMilestone = kickoffMilestone(text)
 }
@@ -300,8 +294,6 @@ export function forgetTurn(): void {
   turnMilestone = undefined
 }
 
-// At delivery: the kickoffs and retries of milestones that are no longer
-// current are taken out of a prompt of auto-claude's. Undefined: unchanged.
 export function currentPrompt(text: string, rec: LoopRecord | undefined): { text: string; dropped: number[] } | undefined {
   const pieces = promptPieces(text)
   const kept = pieces.filter(piece => {
@@ -313,7 +305,6 @@ export function currentPrompt(text: string, rec: LoopRecord | undefined): { text
   return { text: kept.join('\n'), dropped }
 }
 
-// Undefined when the turn may act on the loop's milestone; else why not.
 export function staleTurn(rec: LoopRecord | undefined): string | undefined {
   if (turnMilestone === undefined || rec === undefined) return undefined
   if (rec.current !== undefined && rec.seq === turnMilestone) return undefined
@@ -501,8 +492,6 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
     return below
   }
 
-  // A turn opened by an earlier milestone's late kickoff: its work is not this
-  // milestone's, so nothing is judged or counted; the turn is handed the current kickoff.
   const stale = staleTurn(rec)
   if (stale !== undefined && rec.current !== undefined) {
     await appendLog($, view.repoRoot, { event: 'stale-turn', goal: goal.condition.slice(0, 80), turn: turnMilestone })
