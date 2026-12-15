@@ -44,6 +44,9 @@ function world(on: On, store: Record<string, unknown> = {}) {
     env: {} as Record<string, string>,
     // The merged settings the session reads ($.settings.read).
     settings: {} as Record<string, unknown>,
+    // This plugin's own manifest as the session reads it at load, and the paths it was read at.
+    manifest: undefined as string | undefined,
+    manifestReads: [] as string[],
     // Commands the engine has (/goal where it exists).
     commandNames: [] as string[],
     runs: [] as string[],
@@ -190,6 +193,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
   })
   on('env.get', (_, e) => ({ value: e.name in w.env ? w.env[e.name] : e.name === 'AUTO_CLAUDE_PROCESS' ? w.proc : e.name.startsWith('AUTO_CLAUDE_') ? undefined : '/home' }) as never)
   on('fs.read', (_, e) => {
+    if (e.path.endsWith('/.claude-plugin/plugin.json') && w.manifest !== undefined) {
+      w.manifestReads.push(e.path)
+      return { value: w.manifest }
+    }
     const t = w.files.get(e.path)
     return t === undefined ? { deny: `ENOENT ${e.path}` } : { value: t }
   })
@@ -2569,6 +2576,54 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await meet($, w)
     expect(w.prompts.at(-1)).toContain('Milestone #2')
     expect(w.prompts.at(-1)).toContain('Advisor: this session has an advisor tool')
+  })
+
+  const INSTALLED = '/home/.claude/plugins/installed_plugins.json'
+  const installed = (installPath: string, version: string) => JSON.stringify({ version: 2, plugins: { 'auto-claude@claude-mod': [{ scope: 'user', installPath, version }] } })
+  const loadedAt = (w: { manifestReads: string[] }) => w.manifestReads[0]!.replace(/\/\.claude-plugin\/plugin\.json$/, '')
+  const sibling = (root: string, version: string) => `${root.replace(/\/[^/]*$/, '')}/${version}`
+
+  test('a driving session whose installed auto-claude is newer reloads itself once, between turns (1.60.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    await planned($, w)
+    const root = loadedAt(w)
+    w.files.set(INSTALLED, installed(sibling(root, '1.60.0'), '1.60.0'))
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
+    expect(w.files.get(LOG)).toContain('"event":"self-reload","from":"1.58.0","to":"1.60.0"')
+    expect(w.files.get(LOG)).toContain('"event":"self-reload-failed"')
+  })
+
+  test('an installed auto-claude that is the one loaded, or a checkout loaded with --plugin-dir, asks no reload (1.60.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.60.0" }'
+    await planned($, w)
+    const root = loadedAt(w)
+    w.files.set(INSTALLED, installed(sibling(root, '1.60.0'), '1.60.0'))
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    w.manifest = '{ "name": "auto-claude", "version": "1.61.0" }'
+    w.files.set(INSTALLED, installed('/elsewhere/plugins/cache/claude-mod/auto-claude/1.58.0', '1.58.0'))
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.commands).not.toContain('reload-plugins')
+    expect(w.files.get(LOG) ?? '').not.toContain('self-reload')
+  })
+
+  test('after the reload the loop goes on from its record: the next milestone starts (1.60.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    await planned($, w)
+    const root = loadedAt(w)
+    w.files.set(INSTALLED, installed(sibling(root, '1.60.0'), '1.60.0'))
+    await w.clock.advance(TICK)
+    expect(w.commands).toContain('reload-plugins')
+    w.manifest = '{ "name": "auto-claude", "version": "1.60.0" }'
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await meet($, w)
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
   })
 
   test('wait_until is only for a milestone being built', async ($, on) => {

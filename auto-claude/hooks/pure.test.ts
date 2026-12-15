@@ -18,6 +18,7 @@ import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
 import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, FIX_TITLE, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
+import { installedOf, reloadDue } from './self'
 import { ADVISOR_RULE, AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
@@ -1415,6 +1416,20 @@ describe('every planning round consults the advisor (1.59.0)', () => {
     expect(reviewText('6 h since the plan was last accepted', [], 'origin/main', true)).toContain(ADVISOR_RULE)
     expect(reviewText('6 h since the plan was last accepted', [], 'origin/main', false)).not.toContain('advisor')
     expect(reviewText('6 h since the plan was last accepted', [], 'origin/main')).not.toContain('advisor')
+  })
+})
+
+describe('the driving session reloads itself (1.60.0)', () => {
+  const CACHE = '/u/.claude/plugins/cache/claude-mod/auto-claude'
+  const json = (v: string) => JSON.stringify({ version: 2, plugins: { 'other@x': [{ scope: 'user', installPath: '/o', version: '9' }], 'auto-claude@claude-mod': [{ scope: 'user', installPath: `${CACHE}/${v}/`, version: v }] } })
+  test('the installed copy is read for this plugin only, and a newer sibling of the loaded copy is due (1.60.0)', () => {
+    expect(installedOf(json('1.60.0'), 'auto-claude')).toEqual({ version: '1.60.0', installPath: `${CACHE}/1.60.0` })
+    expect(installedOf('not json', 'auto-claude')).toBeUndefined()
+    expect(installedOf(json('1.60.0'), 'harness')).toBeUndefined()
+    expect(reloadDue({ version: '1.58.0', root: `${CACHE}/1.58.0` }, installedOf(json('1.60.0'), 'auto-claude'))).toBe('1.60.0')
+    expect(reloadDue({ version: '1.60.0', root: `${CACHE}/1.60.0` }, installedOf(json('1.60.0'), 'auto-claude'))).toBeUndefined()
+    expect(reloadDue({ version: '1.61.0', root: '/u/dev/claude-mod/auto-claude' }, installedOf(json('1.60.0'), 'auto-claude'))).toBeUndefined()
+    expect(reloadDue({ version: '1.58.0', root: `${CACHE}/1.58.0` }, undefined)).toBeUndefined()
   })
 })
 

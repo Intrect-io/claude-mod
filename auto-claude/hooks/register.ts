@@ -19,6 +19,8 @@ import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS
 import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
+import { installedOf, manifestVersion, reloadDue } from './self'
+import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, noteTurnPrompt, staleTurn, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
@@ -2881,6 +2883,35 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
 }
 
 let advisorSeen = false
+let loadedSelf: Loaded | undefined
+let reloadAsked: string | undefined
+
+async function noteLoaded($: EngineInterface): Promise<void> {
+  const json = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => undefined)
+  const version = typeof json === 'string' ? manifestVersion(json) : undefined
+  loadedSelf = version === undefined ? undefined : { version, root: $.plugin.root }
+}
+
+// Between turns, the session driving a run reloads auto-claude once the installed copy
+// is newer than the one it loaded (1.60.0). The reload re-runs session.start in the
+// new code, which re-arms the tick and carries the run on from its record.
+async function selfReload($: EngineInterface): Promise<void> {
+  if (loadedSelf === undefined || activeRoot === undefined) return
+  if (watch.turnActive || watch.judging || backgroundBusy(await $.clock.now())) return
+  const r = await readRecord($, activeRoot)
+  if (r?.on !== true || r.sessionId !== (await $.session.id())) return
+  const json = await $.fs.read(`${(await $.env.get('HOME')) ?? ''}/.claude/plugins/installed_plugins.json`).catch(() => undefined)
+  const to = reloadDue(loadedSelf, typeof json === 'string' ? installedOf(json, $.plugin.name) : undefined)
+  if (to === undefined || to === reloadAsked) return
+  reloadAsked = to
+  await appendLog($, r.root, { event: 'self-reload', from: loadedSelf.version, to })
+  const res = await $.command.run({ command: 'reload-plugins' }).catch((err: unknown) => ({ text: String(err) }))
+  if (!/^Reloaded/.test(res.text ?? '')) {
+    await appendLog($, r.root, { event: 'self-reload-failed', from: loadedSelf.version, to, result: res.text })
+    await tell($, r, `could not reload itself to auto-claude ${to} (still ${loadedSelf.version}): ${res.text}`)
+  }
+}
+
 async function noteAdvisor($: EngineInterface): Promise<void> {
   const model = await $.settings.read({ key: 'advisorModel' })
   setAdvisor(advisorSeen || (typeof model === 'string' && model !== ''))
@@ -2924,6 +2955,7 @@ export const register: Register = (on, options) => {
     startCwd = started.cwd
     advisorSeen = false
     await noteAdvisor($)
+    await noteLoaded($)
     await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | graph | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stop | resume' })
     await $.tool.register({
       name: READY_TOOL,
@@ -3008,6 +3040,7 @@ export const register: Register = (on, options) => {
     ticker = $.clock.every(pollMs, () => {
       void pulse($)
       void tick($, caps, pollMs)
+      void selfReload($)
     })
     return started
   })
