@@ -881,6 +881,9 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
     return 'none'
   }
   if (await superseded($, r)) return 'none'
+  // Refused before for running checks: tried again only once none runs.
+  const waitKey = `${r.startedAt}#${item.pr}@${approval.sha}`
+  if (approvedWaits.has(waitKey) && (unfinishedChecks((await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'statusCheckRollup'], wt)).stdout) ?? ['?']).length > 0) return 'none'
   const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', ...(item.adopted === undefined ? ['--delete-branch'] : []), '--match-head-commit', approval.sha], wt)
   if (merged.exitCode !== 0) {
     // A lost reply after GitHub merged it counts as merged, as for the driver's own merge.
@@ -890,9 +893,8 @@ async function mergeApproved($: EngineInterface, r: AutoRecord, item: ShipItem, 
       // Refused while checks of the head still run: the approval stands and the merge is tried again (1.61.0).
       const running = unfinishedChecks(viewed) ?? []
       if (running.length > 0) {
-        const key = `${r.startedAt}#${item.pr}@${approval.sha}`
-        if (!approvedWaits.has(key)) {
-          approvedWaits.add(key)
+        if (!approvedWaits.has(waitKey)) {
+          approvedWaits.add(waitKey)
           await appendLog($, r.root, { event: 'merge-waits', run: r.startedAt, goal: item.goal, pr: item.pr, running: running.slice(0, 10), refusal: out(merged).slice(0, 200), approved: true })
           await tell($, r, `PR #${item.pr} waits for ${running.length} check(s) not done yet (${running.slice(0, 3).join(', ')}${running.length > 3 ? ', …' : ''}); GitHub refused the approved merge until they finish, and the approval stands`)
         }
@@ -1059,12 +1061,14 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       let asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--required', '--json', 'bucket'], wt)
       if (noRequired(asked)) asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--json', 'bucket'], wt)
       const checks = parseChecks(asked.stdout)
-      if (checks === 'pending') return { r, item }
+      // CI not done drops a refused merge's note: the refusal is not repeating while nothing is tried
+      // (de-artifact #646 was held on 102 pending looks after one refusal, 1.61.0).
+      if (checks === 'pending') return { r, item: update({ note: undefined }) }
       // The runs the driver cancelled to re-run them read as cancelled for a while.
-      if (checks === 'red' && item.rerunAt !== undefined && onlyCancelled(asked.stdout)) return { r, item }
+      if (checks === 'red' && item.rerunAt !== undefined && onlyCancelled(asked.stdout)) return { r, item: update({ note: undefined }) }
       // Asked right after the PR was opened, GitHub has usually not registered
       // its checks yet: that is pending too, until the grace runs out.
-      if (checks === 'none' && now - item.since < NO_CI_GRACE_MS) return { r, item }
+      if (checks === 'none' && now - item.since < NO_CI_GRACE_MS) return { r, item: update({ note: undefined }) }
       if (checks === 'red') failure = 'CI failed (gh pr checks --required)'
       if (failure === undefined) {
         // Looked at again right before merging, with the head's checks.
@@ -1120,7 +1124,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
               // Refused while checks of the head still run: CI is not done, so it waits (1.61.0).
               const running = [...new Set([...(unfinishedChecks(after) ?? []), ...(requiredPending(after, required?.names ?? []) ?? [])])]
               if (running.length > 0) return waitOnChecks($, r, { ...item, ...(required !== undefined ? { required } : {}) }, running, out(merged), now, judged)
-              return { r, item: update({ note: `merge failed: ${out(merged)}` }) }
+              return { r, item: update({ note: `merge failed: ${out(merged)}`, ...(required !== undefined ? { required } : {}) }) }
             }
           }
         }

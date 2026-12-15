@@ -1090,13 +1090,14 @@ describe('a run, github CI', () => {
     expect(w.prompts.filter(p => p.includes('[auto-claude] Shipping is stuck'))).toHaveLength(0)
     expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
     expect(mergeTries(w)).toBe(1)
-    const judged = verifies(w)
-    // CI finishes green and GitHub lets it merge: the head is judged once more and lands.
+    const first = () => w.runs.filter(a => a.includes('worktree add --detach /repo/worktrees/auto-verify origin/goal/01-')).length
+    expect(first()).toBe(1)
+    // CI finishes green and GitHub lets it merge: milestone 1's head is judged once more and lands.
     w.required = '[{"bucket":"pass"}]'
     w.mergeRefused = false
     await w.clock.advance(TICK)
     expect(w.merged[0]).toContain('gh pr merge 7')
-    expect(verifies(w)).toBe(judged + 1)
+    expect(first()).toBe(2)
     expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b/)
   })
 
@@ -1557,6 +1558,8 @@ describe('a person in the loop (1.18.0)', () => {
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
     expect(w.notifies.some(n => n.includes('the approved merge failed'))).toBe(false)
     expect(w.notifies.filter(n => n.includes('GitHub refused the approved merge until they finish, and the approval stands'))).toHaveLength(1)
+    // Tried once, then only looked at while the check runs.
+    expect(w.runs.filter(a => a.startsWith('gh pr merge 7')).length).toBe(1)
     w.rollup = [{ __typename: 'CheckRun', name: 'test (windows)', status: 'COMPLETED', conclusion: 'SUCCESS' }]
     w.mergeRefused = false
     await w.clock.advance(TICK)
