@@ -19,7 +19,7 @@ import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS
 import type { Decision, WaitWhy } from './decide'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
-import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
+import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, noteTurnPrompt, staleTurn, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -2913,6 +2913,7 @@ export const register: Register = (on, options) => {
   setPaceCaps(caps)
 
   on('session.start', async ($, e, next) => {
+    forgetTurn()
     const started = await next(e)
     startCwd = started.cwd
     await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | graph | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stop | resume' })
@@ -3011,6 +3012,7 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     if ((e as { agentId?: string }).agentId === undefined) {
+      noteTurnPrompt(e.text)
       watch.turnActive = true
       watch.turnSince = await $.clock.now()
     }
@@ -3041,7 +3043,13 @@ export const register: Register = (on, options) => {
   // Who opened the turn (1.25.0): merge_pr counts only in one the person opened.
   on('prompt.submit', async ($, e, next) => {
     lastPromptOrigin = e.origin?.kind
-    return next(e)
+    if (e.origin?.kind !== 'plugin' || activeRoot === undefined) return next(e)
+    const root = activeRoot
+    const now = currentPrompt(e.text, await readLoop($, root))
+    if (now === undefined) return next(e)
+    await appendLog($, root, { event: 'stale-kickoff', dropped: now.dropped })
+    if (now.text.trim() === '') return { drop: `auto-claude: the kickoff of milestone ${now.dropped.map(n => `#${n}`).join(', ')} arrived after the loop moved on` }
+    return next({ ...e, text: now.text })
   })
 
   on('prompt.compose', async ($, e, next) => {
@@ -3055,6 +3063,7 @@ export const register: Register = (on, options) => {
     // Only the session running it is unattended; another one has a person in it.
     if (!owns(r) || r!.sessionId !== (await $.session.id())) return composed
     const building = (await loopView($)) !== null
+    const stale = staleTurn(await readLoop($, activeRoot!))
     const waiting = awaitingLines(r!)
     return {
       ...composed,
@@ -3062,6 +3071,7 @@ export const register: Register = (on, options) => {
         ...composed.sections,
         { id: 'auto-claude:policy', text: POLICY, scope: 'session' as const },
         ...(building ? [{ id: 'auto-claude:loop', text: loopPolicy(), scope: 'session' as const }] : []),
+        ...(stale !== undefined ? [{ id: 'auto-claude:stale-turn', text: `${stale} End this turn without changing anything: its Stop hands you the current milestone's kickoff.`, scope: 'session' as const }] : []),
         ...(waiting.length > 0 ? [{ id: 'auto-claude:awaiting', text: awaitingPolicy(waiting), scope: 'session' as const }] : []),
       ],
     }

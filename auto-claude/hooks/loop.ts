@@ -257,7 +257,62 @@ export function setOnFinish(f: (() => void) | undefined): void {
   onFinish = f
 }
 
-export type LogEvent = 'start' | 'resume' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
+let turnMilestone: number | undefined
+
+// The engine joins the plugin prompts queued while the session was busy into
+// one prompt (one per line block), and frames it as "The <plugin> plugin sent a
+// message:" in the turn's text (claude 2.1.347, measured 2026-12-15).
+const PLUGIN_FRAME = /^The [^\n]* plugin sent a message:\n/
+const KICKOFF = /^\[auto-claude loop\] (?:Continuing [^\n]*\n\n\[auto-claude loop\] )?(?:Milestone #(\d+):|Retry \d+\/\d+ for milestone #(\d+):)/
+
+function promptPieces(text: string): string[] {
+  const pieces: string[] = []
+  for (const piece of text.split(/\n(?=\[auto-claude)/)) {
+    const last = pieces.at(-1)
+    if (last !== undefined && /^\[auto-claude loop\] Continuing [^\n]*\n$/.test(last)) pieces[pieces.length - 1] = `${last}\n${piece}`
+    else pieces.push(piece)
+  }
+  return pieces
+}
+
+function pieceMilestone(piece: string): number | undefined {
+  const m = piece.match(KICKOFF)
+  return m === null ? undefined : Number(m[1] ?? m[2])
+}
+
+export function kickoffMilestone(text: string): number | undefined {
+  const body = text.replace(PLUGIN_FRAME, '')
+  if (!body.startsWith('[auto-claude')) return undefined
+  return promptPieces(body).map(pieceMilestone).filter(n => n !== undefined).at(-1)
+}
+
+export function noteTurnPrompt(text: string): void {
+  if (text !== '') turnMilestone = kickoffMilestone(text)
+}
+
+export function forgetTurn(): void {
+  turnMilestone = undefined
+}
+
+export function currentPrompt(text: string, rec: LoopRecord | undefined): { text: string; dropped: number[] } | undefined {
+  const pieces = promptPieces(text)
+  const kept = pieces.filter(piece => {
+    const n = pieceMilestone(piece)
+    return n === undefined || (rec?.current !== undefined && rec.seq === n)
+  })
+  if (kept.length === pieces.length) return undefined
+  const dropped = pieces.map(pieceMilestone).filter((n): n is number => n !== undefined && !(rec?.current !== undefined && rec.seq === n))
+  return { text: kept.join('\n'), dropped }
+}
+
+export function staleTurn(rec: LoopRecord | undefined): string | undefined {
+  if (turnMilestone === undefined || rec === undefined) return undefined
+  if (rec.current !== undefined && rec.seq === turnMilestone) return undefined
+  const now = rec.current === undefined ? 'no milestone is being built now (the loop is waiting or done)' : `the current one is #${rec.seq}: ${clip(rec.current.condition, 160)} (worktree ${rec.current.worktree})`
+  return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and ${now}. Do not act on #${turnMilestone}: nothing it asks applies now.`
+}
+
+export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -437,6 +492,13 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
     return below
   }
 
+  const stale = staleTurn(rec)
+  if (stale !== undefined && rec.current !== undefined) {
+    await appendLog($, view.repoRoot, { event: 'stale-turn', goal: goal.condition.slice(0, 80), turn: turnMilestone })
+    turnMilestone = rec.seq
+    return { ...below, block: `${stale} Nothing was judged or counted.\n\n${kickoffText(rec.current, rec.seq, await paceFor($, view.repoRoot, rec.current))}` }
+  }
+
   // 0. A commit still running in the background (commitInFlight) with the
   // worktree not yet clean: nothing is run or counted until it lands, so the
   // check does not race the commit's own hook either.
@@ -520,7 +582,7 @@ export async function loopStuck<R>($: EngineInterface, rec: LoopRecord, goal: Go
   await appendLog($, rec.repoRoot, { event: 'retry', goal: goal.condition, reason: because, retries })
   watch.retryUntil = (await $.clock.now()) + LOOP_RETRY_DELAY_MS + 5_000
   const reasons = (await read($, goalAtom))?.recentReasons ?? []
-  submitLater($, rec.repoRoot, retryText(rec.current, retries, reasons), LOOP_RETRY_DELAY_MS)
+  submitLater($, rec.repoRoot, retryText(rec.current, rec.seq, retries, reasons), LOOP_RETRY_DELAY_MS)
   return below
 }
 
@@ -580,6 +642,8 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
   const goal = await read($, goalAtom)
   const view = await read($, viewAtom)
   if (goal === null || view === null) return { deny: `${WAIT_TOOL_ID} is only for milestones of a running auto-claude loop.` }
+  const staleWait = staleTurn(await readLoop($, view.repoRoot))
+  if (staleWait !== undefined) return { deny: `${staleWait} Nothing was recorded: end this turn, and its Stop hands you the current milestone's kickoff.` }
   if (until === '') return { deny: 'until is required: a shell command that exits 0 once what you wait for is done (e.g. grep -q "DONE" ~/data/x/cache.log).' }
   if (reason === '') return { deny: 'reason is required.' }
   const refs = worktreeRefs(`${until} ${alive} ${progress}`)
@@ -603,7 +667,10 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
 export async function deferCall($: EngineInterface, reasonRaw: unknown, categoryRaw?: unknown): Promise<{ deny: string } | { result: string }> {
   const reason = typeof reasonRaw === 'string' ? reasonRaw.trim() : ''
   const goal = await read($, goalAtom)
-  if (goal === null || (await read($, viewAtom)) === null) return { deny: `${DEFER_TOOL_ID} is only for milestones of a running auto-claude loop.` }
+  const view = await read($, viewAtom)
+  if (goal === null || view === null) return { deny: `${DEFER_TOOL_ID} is only for milestones of a running auto-claude loop.` }
+  const staleDefer = staleTurn(await readLoop($, view.repoRoot))
+  if (staleDefer !== undefined) return { deny: `${staleDefer} Nothing was deferred: end this turn, and its Stop hands you the current milestone's kickoff.` }
   if (goal.checks < deferAfter) {
     return { deny: `Too early to defer: only ${goal.checks} failed check(s). Keep working; defer only an external blocker after ${deferAfter} failed checks.` }
   }
@@ -700,9 +767,9 @@ export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace): str
   ].join('\n')
 }
 
-function retryText(current: LoopCurrent, retries: number, reasons: readonly string[]): string {
+function retryText(current: LoopCurrent, seq: number, retries: number, reasons: readonly string[]): string {
   return [
-    `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for: ${current.condition}`,
+    `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for milestone #${seq}: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
     `The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one. Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
