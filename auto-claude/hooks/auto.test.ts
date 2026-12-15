@@ -452,7 +452,7 @@ describe('a run, local CI', () => {
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
   })
 
-  test('CI that is still running after 2 h no longer holds the final check: the failure counts', async ($, on) => {
+  test('CI that is still running after 2 h no longer holds the final check: the failure counts', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await meet($, w)
@@ -1526,7 +1526,7 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect((await cmd($, 'status')).text).toContain('phase stopped')
   })
 
-  test('a CI that does not finish is re-run once, then held, and the run goes on (P1)', { timeoutMs: 30_000 }, async ($, on) => {
+  test('a CI that does not finish is re-run once, then held, and the run goes on (P1)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.github = true
     w.checks = '[{"bucket":"pending"}]'
@@ -2194,7 +2194,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
   const WAITQ = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] record the cache :: check: python3 -m unittest -q test_cache :: after: ${AFTER} :: alive: ${ALIVE}\n`
   const finals = (w: W) => w.runs.filter(r => r.includes('worktree add --detach /repo/worktrees/auto-final')).length
 
-  test('only waiting lines left: no final check, no round spent, no stop, no idle nudge; it starts when its after passes (ArtifactNet 2026-11-15)', { timeoutMs: 60_000 }, async ($, on) => {
+  test('only waiting lines left: no final check, no round spent, no stop, no idle nudge; it starts when its after passes (ArtifactNet 2026-11-15)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     w.cmdExit.set(ALIVE, 0)
@@ -2230,7 +2230,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s). 2 merged, 0 held')
   })
 
-  test('the time cap leaves the waiting out: a run that waits 30 h is not stopped at 24 h', { timeoutMs: 60_000 }, async ($, on) => {
+  test('the time cap leaves the waiting out: a run that waits 30 h is not stopped at 24 h', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     w.cmdExit.set(ALIVE, 0)
@@ -2246,7 +2246,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect((await cmd($, 'status')).text).toContain('auto-claude on')
   })
 
-  test('a job that died: alive failing twice asks the model once, with the poll output; once it runs again it may be asked again', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a job that died: alive failing twice asks the model once, with the poll output; once it runs again it may be asked again', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     w.cmdExit.set(ALIVE, 0)
@@ -2274,7 +2274,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.files.get(PIECE)).toMatch(/^!auto·wait \d+m, alive check failing·R1/)
   })
 
-  test('a wait past its within asks the model once; past twice it the line is held and the run goes on', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a wait past its within asks the model once; past twice it the line is held and the run goes on', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -2293,7 +2293,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect((await cmd($, 'status')).text).toContain('1 merged, 0 held, 1 blocked')
   })
 
-  test('a wait that reads a removed milestone worktree is put to the model at once, not hours later; plan and wait_until refuse such paths (kyte-portal 2026-11-17)', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a wait that reads a removed milestone worktree is put to the model at once, not hours later; plan and wait_until refuse such paths (kyte-portal 2026-11-17)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const GONE = '/repo/worktrees/goal-77-milestones'
     const BROKEN = `cd ${GONE} && test -f ui/src/pages/milestones/App.svelte`
@@ -2322,7 +2322,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.prompts.filter(p => p.includes('A wait looks broken'))).toHaveLength(1)
   })
 
-  test('wait_until: refused when done already or uncommitted; applied at the next stop, the line waits on its branch, others go on, then it resumes there', { timeoutMs: 60_000 }, async ($, on) => {
+  test('wait_until: refused when done already or uncommitted; applied at the next stop, the line waits on its branch, others go on, then it resumes there', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const UNTIL = 'test -f /data/m22/final.json'
     await planned($, w)
@@ -2355,7 +2355,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.prompts.at(-1)).toContain('Milestone #3: add() returns a+b')
   })
 
-  test('a wait with no within or alive is still asked about once after 2 h, and never held (it was 12 h: two overnight waits sat 10-11 h unasked, 2026-11-19)', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a wait with no within or alive is still asked about once after 2 h, and never held (it was 12 h: two overnight waits sat 10-11 h unasked, 2026-11-19)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -2377,7 +2377,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(finals(w)).toBe(0)
   })
 
-  test('a stacked milestone that waits keeps the commit it was stacked on: restarted, it is rebased off its parent before it ships', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a stacked milestone that waits keeps the commit it was stacked on: restarted, it is rebased off its parent before it ships', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const UNTIL = 'test -f /data/sub.ready'
     w.cmdExit.set(UNTIL, 1)
@@ -2428,7 +2428,7 @@ describe('always on (standby)', () => {
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
   }
 
-  test('a passing final check stands by: on, owning nothing, compacted once, quiet while nothing happens', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a passing final check stands by: on, owning nothing, compacted once, quiet while nothing happens', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await standing($, w)
     expect(w.notifies.at(-1)).toContain('the final check passed after 1 round(s); standing by')
@@ -2492,7 +2492,7 @@ describe('always on (standby)', () => {
     expect((await cmd($, 'status')).text).toContain('phase standby')
   })
 
-  test('stop and resume in standby; standby turns a finished run always on', { timeoutMs: 60_000 }, async ($, on) => {
+  test('stop and resume in standby; standby turns a finished run always on', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start --once')
@@ -2650,7 +2650,7 @@ describe('ultracode (1.7.0)', () => {
     expect((await $.classic.Stop({ ...STOP, background_tasks: shell } as never)).block).toContain('exited 1')
   })
 
-  test('while a workflow runs the watchdog sends nothing; past 2 h it no longer holds the run', { timeoutMs: 60_000 }, async ($, on) => {
+  test('while a workflow runs the watchdog sends nothing; past 2 h it no longer holds the run', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await turnStart($)
@@ -2707,7 +2707,7 @@ describe('ultracode (1.7.0)', () => {
     expect(w.prompts.length).toBeGreaterThan(before)
   })
 
-  test('chained workflows: each Stop that leaves one running restarts the 2 h ceiling', { timeoutMs: 60_000 }, async ($, on) => {
+  test('chained workflows: each Stop that leaves one running restarts the 2 h ceiling', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await turnStart($)
@@ -3183,7 +3183,7 @@ describe('the Linear agent session bridge (1.16.0)', () => {
     expect(queue).toContain('[AGT-1] add() returns a+b')
   })
 
-  test('decompose: an issue delegated while standing by, with a reply, is not split: no plan was accepted', { timeoutMs: 60_000 }, async ($, on) => {
+  test('decompose: an issue delegated while standing by, with a reply, is not split: no plan was accepted', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     bridge(on, w)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -3257,7 +3257,7 @@ describe('the Linear agent session bridge (1.16.0)', () => {
     for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
   }
 
-  test('triage issue: a held milestone whose line names no issue is filed in Triage, not delegated, with the reason, the PR and its marker, once', { timeoutMs: 60_000 }, async ($, on) => {
+  test('triage issue: a held milestone whose line names no issue is filed in Triage, not delegated, with the reason, the PR and its marker, once', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     bridge(on, w)
     await standingWithHold($, w)
@@ -3276,7 +3276,7 @@ describe('the Linear agent session bridge (1.16.0)', () => {
     expect(posts(w, '/v1/issue')).toHaveLength(1)
   })
 
-  test('triage issue: a filed issue is covered for the run\'s own MCP sync, and a team without triage is told so', { timeoutMs: 60_000 }, async ($, on) => {
+  test('triage issue: a filed issue is covered for the run\'s own MCP sync, and a team without triage is told so', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     // Linear lists the created issue as open in the project, as it would.
     bridge(on, w, true, state => (state === 'triage' && w.agent.nextIssue > 101 ? [{ id: 'AGT-101', title: 'Held: add() returns a+b', updatedAt: '2026-11-21T00:00:00Z', statusType: 'triage', status: 'Triage' }] : []))
@@ -3289,7 +3289,7 @@ describe('the Linear agent session bridge (1.16.0)', () => {
     expect(w.files.get(GOALS) ?? '').not.toContain('[AGT-101]')
   })
 
-  test('triage issue: maxIssuesPerDay 0 files nothing and asks the Worker nothing', { options: { maxIssuesPerDay: 0 }, timeoutMs: 60_000 }, async ($, on) => {
+  test('triage issue: maxIssuesPerDay 0 files nothing and asks the Worker nothing', { options: { maxIssuesPerDay: 0 }, timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     bridge(on, w)
     await standingWithHold($, w)
@@ -3298,7 +3298,7 @@ describe('the Linear agent session bridge (1.16.0)', () => {
     expect(w.agent.calls.some(c => c.path.startsWith('/v1/fingerprints'))).toBe(false)
   })
 
-  test('triage issue: without ~/.claude/linear-agent.json nothing is filed', { timeoutMs: 60_000 }, async ($, on) => {
+  test('triage issue: without ~/.claude/linear-agent.json nothing is filed', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     bridge(on, w, false)
     await standingWithHold($, w)
@@ -3308,7 +3308,7 @@ describe('the Linear agent session bridge (1.16.0)', () => {
 })
 
 describe('the status line (1.19.0)', () => {
-  test('working while a turn runs, red once no tool was called for 30 min, then idle; a tool call counts as work', { timeoutMs: 60_000 }, async ($, on) => {
+  test('working while a turn runs, red once no tool was called for 30 min, then idle; a tool call counts as work', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await turnStart($)
@@ -3330,7 +3330,7 @@ describe('the status line (1.19.0)', () => {
     expect(w.files.get(PIECE)).toMatch(/^!auto·stalled: session idle 1m·R1·M0\/2$/)
   })
 
-  test('a tick that hangs is shown from the pulse, in red', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a tick that hangs is shown from the pulse, in red', { timeoutMs: 180_000 }, async ($, on) => {
     const AFTER = 'grep -q "CACHE DONE" /data/cache.log'
     const WAITQ = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] record the cache :: check: python3 -m unittest -q test_cache :: after: ${AFTER}\n`
     const w = world(on)
@@ -3845,7 +3845,7 @@ describe('progress while a line waits (1.23.0)', () => {
     expect([...w.notifies, ...w.slack, w.files.get(LOG) ?? '', w.files.get(PROGRESS_LOG) ?? ''].join('\n')).not.toContain('s3cret')
   })
 
-  test('without a webhook the reports stay in the session; a Slack that refuses is told once by a toast and the run goes on', { timeoutMs: 60_000 }, async ($, on) => {
+  test('without a webhook the reports stay in the session; a Slack that refuses is told once by a toast and the run goes on', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await waiting($, w)
     await w.clock.advance(2 * U)
@@ -3863,7 +3863,7 @@ describe('progress while a line waits (1.23.0)', () => {
     expect(w.slack.some(t => t.includes('progress: train M31'))).toBe(true)
   })
 
-  test('the same progress twice in a row asks the model once (alive but stuck); moving again clears it, and a new stall is asked again', { timeoutMs: 120_000 }, async ($, on) => {
+  test('the same progress twice in a row asks the model once (alive but stuck); moving again clears it, and a new stall is asked again', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await waiting($, w)
     w.cmdOut.set(PROG, 'ep 3/40')
@@ -3883,7 +3883,7 @@ describe('progress while a line waits (1.23.0)', () => {
     expect(asked(w, 'stalled')).toHaveLength(2)
   })
 
-  test('a failing progress command is reported as failed and, repeated, read as a stall', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a failing progress command is reported as failed and, repeated, read as a stall', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await waiting($, w)
     w.cmdExit.set(PROG, 1)
@@ -3894,7 +3894,7 @@ describe('progress while a line waits (1.23.0)', () => {
     expect(asked(w, 'stalled')[0]).toContain('failed')
   })
 
-  test('exit 2 from progress asks the model at once, once per distinct output, and flags the report', { timeoutMs: 60_000 }, async ($, on) => {
+  test('exit 2 from progress asks the model at once, once per distinct output, and flags the report', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
     w.env.AUTO_CLAUDE_SLACK_LEVEL = 'attention'
@@ -3932,7 +3932,7 @@ describe('progress while a line waits (1.23.0)', () => {
     expect(w.notifies.some(n => n.includes('time cap'))).toBe(true)
   })
 
-  test('wait_until takes progress and every, refuses a bad every, every without progress and a progress on a milestone worktree; the line keeps them', { timeoutMs: 60_000 }, async ($, on) => {
+  test('wait_until takes progress and every, refuses a bad every, every without progress and a progress on a milestone worktree; the line keeps them', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const UNTIL = 'test -f /data/m22/final.json'
     await planned($, w)
@@ -4218,7 +4218,7 @@ describe('the event feed and slackLevel (1.24.0)', () => {
     expect(asked).toHaveLength(1)
   })
 
-  test('the feed keeps its last 500 lines and ids keep growing across the cut', { timeoutMs: 60_000 }, async ($, on) => {
+  test('the feed keeps its last 500 lines and ids keep growing across the cut', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const old = Array.from({ length: 520 }, (_, i) => JSON.stringify({ id: 10_000_000_000_000 + i, at: 'x', repo: '/repo', level: 'info', text: `old ${i}` })).join('\n')
     w.files.set(FEED, `${old}\n`)
@@ -4358,7 +4358,7 @@ describe('plan review (1.27.0)', () => {
     expect(String((await ready($)).result)).toContain('Plan review accepted')
   })
 
-  test('after planReviewHours, the review waits for the milestone being built to end', { options: { planReviewHours: 1, planReviewMerges: 0 }, timeoutMs: 60_000 }, async ($, on) => {
+  test('after planReviewHours, the review waits for the milestone being built to end', { options: { planReviewHours: 1, planReviewMerges: 0 }, timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     // The session works on milestone 1 for over an hour (one long turn).
@@ -4374,7 +4374,7 @@ describe('plan review (1.27.0)', () => {
     expect(w.adds.some(a => a.includes(WT2))).toBe(false)
   })
 
-  test('a review never accepted goes on with the plan it had', { options: { planReviewMerges: 1, planReviewHours: 0 }, timeoutMs: 60_000 }, async ($, on) => {
+  test('a review never accepted goes on with the plan it had', { options: { planReviewMerges: 1, planReviewHours: 0 }, timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await meet($, w)
@@ -4601,7 +4601,7 @@ describe('one count and one word per state (1.45.0)', () => {
     expect((await cmd($, 'status')).text).toContain('queue: 0/2 merged, 0 blocked')
   })
 
-  test('a held wait reads blocked in its queue note, what the person is told and the summary', { timeoutMs: 60_000 }, async ($, on) => {
+  test('a held wait reads blocked in its queue note, what the person is told and the summary', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })

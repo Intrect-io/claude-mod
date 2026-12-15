@@ -418,7 +418,8 @@ describe('guard', () => {
     [`git commit -m "ok" && git push origin main`, false],
   ]
   for (const [command, allowed] of cases) {
-    test(`${allowed ? 'allows' : 'refuses'}: ${command}`, async () => {
+    const shown = command.length > 120 ? `${command.slice(0, 60)}… (${command.length} chars)` : command
+    test(`${allowed ? 'allows' : 'refuses'}: ${shown}`, async () => {
       expect(checkBash(command, CTX) === undefined).toBe(allowed)
     })
   }

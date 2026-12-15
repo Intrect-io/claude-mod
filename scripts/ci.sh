@@ -17,6 +17,11 @@ failed=()
 
 plain() { perl -pe 's/\e\[[0-9;]*[A-Za-z]//g'; }
 
+# `claude plugin test` loses what it wrote past about 64 KB when its stdout is a pipe the reader
+# drains slower than it writes (measured with 2.1.347), so its output goes to a file.
+runlog=$(mktemp)
+trap 'rm -f "$runlog"' EXIT
+
 mods=()
 for dir in */; do
   dir=${dir%/}
@@ -40,13 +45,18 @@ for mod in "${mods[@]}"; do
     failed+=("$mod validate")
   fi
   echo "== $mod: test"
-  out=$(claude plugin test "$mod" 2>&1 | plain)
+  claude plugin test "$mod" > "$runlog" 2>&1
+  rc=$?
+  out=$(plain < "$runlog")
   passes=$(printf '%s\n' "$out" | sed -n 's/^ *\([0-9][0-9]*\) pass *$/\1/p' | tail -1)
   fails=$(printf '%s\n' "$out" | sed -n 's/^ *\([0-9][0-9]*\) fail *$/\1/p' | tail -1)
   printf '%s\n' "$out" | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail) *$' || true
-  if [ -z "$passes" ] || [ -z "$fails" ] || [ "$passes" -lt 1 ] || [ "$fails" -ne 0 ]; then
+  if [ -z "$passes" ] || [ -z "$fails" ]; then
     printf '%s\n' "$out" | tail -30
-    failed+=("$mod test (pass=${passes:-?} fail=${fails:-?})")
+    failed+=("$mod test ended without its pass/fail summary (runner exit $rc; last line: $(printf '%s\n' "$out" | tail -1 | cut -c1-160))")
+  elif [ "$passes" -lt 1 ] || [ "$fails" -ne 0 ]; then
+    printf '%s\n' "$out" | tail -30
+    failed+=("$mod test ($passes pass, $fails fail)")
   fi
 done
 
