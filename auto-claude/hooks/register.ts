@@ -1056,9 +1056,16 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
           }
           // The head that is judged is the head that lands (--match-head-commit below).
           judged = (await run($, ['git', '-C', r.root, 'rev-parse', '--verify', '--quiet', `${r.remote}/${item.headRef}^{commit}`], r.root, 15_000)).stdout.trim()
-          failure = await verifyFresh($, r, item, `${r.remote}/${item.headRef}`)
+          // A head already judged and refused only for running checks is not judged again each tick (1.61.0):
+          // the rollup is read, and the merge is tried once nothing runs.
+          const rejudge = item.mergeWaitHead === undefined || item.mergeWaitHead !== judged || judged === ''
+          if (!rejudge) {
+            const running = unfinishedChecks((await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'statusCheckRollup'], wt)).stdout)
+            if (running === undefined || running.length > 0) return { r, item }
+          }
+          if (rejudge) failure = await verifyFresh($, r, item, `${r.remote}/${item.headRef}`)
           // A PR the person asked to merge is theirs to judge, as a merge by hand would be.
-          if (failure === undefined && item.adopted !== 'person') {
+          if (rejudge && failure === undefined && item.adopted !== 'person') {
             const gate = await diffGate($, r, item, `${r.remote}/${item.headRef}`)
             if (gate.hold !== undefined) return item.adopted !== undefined ? dropAdopted($, r, item, gate.hold, repo) : hold($, r, item, gate.hold)
             if (gate.note !== undefined) await tell($, r, gate.note)
@@ -1081,7 +1088,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
                   await appendLog($, r.root, { event: 'merge-waits', run: r.startedAt, goal: item.goal, pr: item.pr, running: running.slice(0, 10), refusal: out(merged).slice(0, 200) })
                   await tell($, r, `PR #${item.pr ?? '?'}: GitHub refused the merge while ${running.length} check(s) still run (${running.slice(0, 3).join(', ')}${running.length > 3 ? ', …' : ''}); it waits for them`)
                 }
-                return { r, item: update({ note: undefined, mergeWaitAt: item.mergeWaitAt ?? now }) }
+                return { r, item: update({ note: undefined, mergeWaitAt: item.mergeWaitAt ?? now, ...(judged !== '' ? { mergeWaitHead: judged } : {}) }) }
               }
               return { r, item: update({ note: `merge failed: ${out(merged)}` }) }
             }

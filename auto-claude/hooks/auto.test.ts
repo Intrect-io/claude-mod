@@ -1073,6 +1073,9 @@ describe('a run, github CI', () => {
     expect(w.files.get(LOG) ?? '').not.toContain('"event":"held"')
     expect(w.merged).toHaveLength(0)
     expect((await cmd($, 'status')).text).toContain('PR #7')
+    // The head was judged once (fresh check, diff judge), not again on every refused tick.
+    expect(w.runs.filter(a => a.includes('worktree add --detach /repo/worktrees/auto-verify')).length).toBe(1)
+    expect(w.runs.filter(a => a.startsWith('gh pr merge 7')).length).toBe(1)
   })
 
   test('a PR GitHub refused while its checks ran lands once they finish, and the wait is logged and told once (1.61.0)', { timeoutMs: 60_000 }, async ($, on) => {

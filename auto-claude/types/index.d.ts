@@ -35,6 +35,8 @@ export type ShipItem = {
   rebased?: boolean
   // When GitHub first refused its merge while checks of its head still ran (1.61.0): waited for, not a note.
   mergeWaitAt?: number
+  // The head that was judged (fresh check, diff judge) before that refusal: not judged again while it waits.
+  mergeWaitHead?: string
   // When the session model was given this item's repeating error (shipRemedy).
   askedAt?: number
   // The repair of a broken deploy: it ships ahead of every stacked milestone.
