@@ -1404,6 +1404,20 @@ describe('the builder consults the advisor (1.58.0)', () => {
   })
 })
 
+describe('every planning round consults the advisor (1.59.0)', () => {
+  test('the replan of round 2 and later carries the advisor rule only when the session has the tool (1.59.0)', () => {
+    expect(replanText(2, 'pytest -q', 'FAILED', undefined, true)).toContain(ADVISOR_RULE)
+    expect(replanText(3, 'pytest -q', 'FAILED', 'brief', true)).toContain(ADVISOR_RULE)
+    expect(replanText(2, 'pytest -q', 'FAILED', undefined, false)).not.toContain('advisor')
+    expect(replanText(2, 'pytest -q', 'FAILED')).not.toContain('advisor')
+  })
+  test('the plan review carries the advisor rule only when the session has the tool (1.59.0)', () => {
+    expect(reviewText('6 h since the plan was last accepted', [], 'origin/main', true)).toContain(ADVISOR_RULE)
+    expect(reviewText('6 h since the plan was last accepted', [], 'origin/main', false)).not.toContain('advisor')
+    expect(reviewText('6 h since the plan was last accepted', [], 'origin/main')).not.toContain('advisor')
+  })
+})
+
 describe('the builder can pace itself and report (1.51.0)', () => {
   test('the pace line gives the run and milestone time against the cap, and caps are backstops without one (1.51.0)', () => {
     expect(paceLine({ runMs: 2.5 * 3_600_000, maxHours: 24, milestoneMs: 0.25 * 3_600_000 })).toBe('Time: the run has used 2.5 h of its 24 h cap; this milestone has run 0.3 h. Caps are backstops, not a budget: take the time and tokens the milestone needs, and do not stop early to save them.')
