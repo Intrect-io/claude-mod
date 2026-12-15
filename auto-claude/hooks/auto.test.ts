@@ -2480,6 +2480,35 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
   })
 
+  // claude 2.1.347 (probe, 2026-12-15): plugin prompts queued while a turn runs reach prompt.submit
+  // once it ends, joined into one text, and the turn's text carries "The <plugin> plugin sent a message:".
+  test('at delivery a kickoff or retry of a milestone that is no longer current is taken out, and a prompt of nothing else is dropped (1.56.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const kickoff1 = w.prompts.at(-1)!
+    await $.turn.start({ text: kickoff1, turnId: 't1' } as never)
+    await meet($, w)
+    const kickoff2 = w.prompts.at(-1)!
+    const delivered = (text: string) => $.prompt.submit({ text, origin: { kind: 'plugin', name: 'auto-claude' } } as never) as Promise<{ text?: string; drop?: string }>
+    expect((await delivered(`${kickoff1}\n${kickoff2}`)).text).toBe(kickoff2)
+    expect(w.prompts.at(-1)).toBe(kickoff2)
+    const before = w.prompts.length
+    expect((await delivered(kickoff1)).drop).toContain('#1')
+    const retry1 = '[auto-claude loop] Retry 1/2 for milestone #1: add() returns a+b\nThe last checks found it unmet:\n- x'
+    expect((await delivered(retry1)).drop).toContain('#1')
+    expect(w.prompts.length).toBe(before)
+    const continuing2 = `[auto-claude loop] Continuing (resumed).\n\n${kickoff2}`
+    expect((await delivered(`${retry1}\n${continuing2}`)).text).toBe(continuing2)
+    expect(w.files.get(LOG)).toContain('"event":"stale-kickoff"')
+    // A person's prompt is never rewritten, whatever it quotes.
+    expect((await $.prompt.submit({ text: kickoff1, origin: { kind: 'composer' } } as never) as { text?: string }).text).toBe(kickoff1)
+    // The turn's text, framed by the engine, still names its milestone.
+    await $.turn.start({ text: `The auto-claude plugin sent a message:\n${kickoff1}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.`, turnId: 't1-framed' } as never)
+    expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
+    await $.turn.start({ text: `The auto-claude plugin sent a message:\n${continuing2}`, turnId: 't2-framed' } as never)
+    expect(JSON.stringify(await compose($))).not.toContain('no longer current')
+  })
+
   test('wait_until is only for a milestone being built', async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })

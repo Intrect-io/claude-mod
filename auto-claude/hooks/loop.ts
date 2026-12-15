@@ -263,14 +263,54 @@ export function setOnFinish(f: (() => void) | undefined): void {
 // next one (2026-12-15: #110, #111 and #112). A turn with no prompt (a hook's
 // continuation) belongs to the turn it continues; any other prompt to none.
 let turnMilestone: number | undefined
-export function noteTurnPrompt(text: string | undefined): void {
-  if (text === undefined) {
-    turnMilestone = undefined
-    return
+
+// The engine joins the plugin prompts queued while the session was busy into
+// one prompt (one per line block), and frames it as "The <plugin> plugin sent a
+// message:" in the turn's text (claude 2.1.347, measured 2026-12-15).
+const PLUGIN_FRAME = /^The [^\n]* plugin sent a message:\n/
+const KICKOFF = /^\[auto-claude loop\] (?:Continuing [^\n]*\n\n\[auto-claude loop\] )?(?:Milestone #(\d+):|Retry \d+\/\d+ for milestone #(\d+):)/
+
+function promptPieces(text: string): string[] {
+  const pieces: string[] = []
+  for (const piece of text.split(/\n(?=\[auto-claude)/)) {
+    const last = pieces.at(-1)
+    if (last !== undefined && /^\[auto-claude loop\] Continuing [^\n]*\n$/.test(last)) pieces[pieces.length - 1] = `${last}\n${piece}`
+    else pieces.push(piece)
   }
-  if (text === '') return
-  const m = text.match(/^\[auto-claude loop\] (?:Continuing [^\n]*\n\n\[auto-claude loop\] )?Milestone #(\d+):/)
-  turnMilestone = m === null ? undefined : Number(m[1])
+  return pieces
+}
+
+function pieceMilestone(piece: string): number | undefined {
+  const m = piece.match(KICKOFF)
+  return m === null ? undefined : Number(m[1] ?? m[2])
+}
+
+export function kickoffMilestone(text: string): number | undefined {
+  const body = text.replace(PLUGIN_FRAME, '')
+  if (!body.startsWith('[auto-claude')) return undefined
+  return promptPieces(body).map(pieceMilestone).filter(n => n !== undefined).at(-1)
+}
+
+// A turn with no text (a continuation) keeps the milestone of the turn it continues.
+export function noteTurnPrompt(text: string): void {
+  if (text !== '') turnMilestone = kickoffMilestone(text)
+}
+
+export function forgetTurn(): void {
+  turnMilestone = undefined
+}
+
+// At delivery: the kickoffs and retries of milestones that are no longer
+// current are taken out of a prompt of auto-claude's. Undefined: unchanged.
+export function currentPrompt(text: string, rec: LoopRecord | undefined): { text: string; dropped: number[] } | undefined {
+  const pieces = promptPieces(text)
+  const kept = pieces.filter(piece => {
+    const n = pieceMilestone(piece)
+    return n === undefined || (rec?.current !== undefined && rec.seq === n)
+  })
+  if (kept.length === pieces.length) return undefined
+  const dropped = pieces.map(pieceMilestone).filter((n): n is number => n !== undefined && !(rec?.current !== undefined && rec.seq === n))
+  return { text: kept.join('\n'), dropped }
 }
 
 // Undefined when the turn may act on the loop's milestone; else why not.
@@ -281,7 +321,7 @@ export function staleTurn(rec: LoopRecord | undefined): string | undefined {
   return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and ${now}. Do not act on #${turnMilestone}: nothing it asks applies now.`
 }
 
-export type LogEvent = 'start' | 'resume' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
+export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -553,7 +593,7 @@ export async function loopStuck<R>($: EngineInterface, rec: LoopRecord, goal: Go
   await appendLog($, rec.repoRoot, { event: 'retry', goal: goal.condition, reason: because, retries })
   watch.retryUntil = (await $.clock.now()) + LOOP_RETRY_DELAY_MS + 5_000
   const reasons = (await read($, goalAtom))?.recentReasons ?? []
-  submitLater($, rec.repoRoot, retryText(rec.current, retries, reasons), LOOP_RETRY_DELAY_MS)
+  submitLater($, rec.repoRoot, retryText(rec.current, rec.seq, retries, reasons), LOOP_RETRY_DELAY_MS)
   return below
 }
 
@@ -738,9 +778,9 @@ export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace): str
   ].join('\n')
 }
 
-function retryText(current: LoopCurrent, retries: number, reasons: readonly string[]): string {
+function retryText(current: LoopCurrent, seq: number, retries: number, reasons: readonly string[]): string {
   return [
-    `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for: ${current.condition}`,
+    `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for milestone #${seq}: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
     `The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one. Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
