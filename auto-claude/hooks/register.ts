@@ -3021,6 +3021,7 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if ((e as { agentId?: string }).agentId === undefined) {
       noteTurnPrompt(e.text)
+      await noteAdvisor($)
       watch.turnActive = true
       watch.turnSince = await $.clock.now()
     }

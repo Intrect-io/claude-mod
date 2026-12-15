@@ -22,6 +22,7 @@ Bun.plugin({
   },
 })
 const { kickoffText } = await import('../hooks/loop')
+const { ADVISOR_RULE } = await import('../hooks/plan')
 
 const trials = Number(process.argv[2] ?? 5)
 const model = process.argv[3] ?? 'sonnet'
@@ -173,7 +174,7 @@ if (import.meta.main && process.argv[2] === '--reparse') {
     }
   }))
   const arm = summary(results)
-  const row = { at: new Date().toISOString(), model, trials, withRule: arm('withRule'), withoutRule: arm('withoutRule'), perTrial: results.map(({ log: _, ...r }) => r), logs: logDir }
+  const row = { at: new Date().toISOString(), model, trials, rule: ADVISOR_RULE, withRule: arm('withRule'), withoutRule: arm('withoutRule'), perTrial: results.map(({ log: _, ...r }) => r), logs: logDir }
   writeFileSync(runsPath, JSON.stringify([...readRuns(), row], null, 2) + '\n')
   writeFileSync(join(logDir, 'DONE'), JSON.stringify(row, null, 2))
   console.log(JSON.stringify({ withRule: row.withRule, withoutRule: row.withoutRule }))

@@ -2527,6 +2527,17 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.prompts.at(-1)).toContain('Advisor: this session has an advisor tool')
   })
 
+  test('an advisor model set while the session runs reaches the next kickoff without a new session start (1.58.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    expect(w.prompts.at(-1)).not.toContain('advisor')
+    w.settings.advisorModel = 'fable'
+    await turnStart($)
+    await meet($, w)
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+    expect(w.prompts.at(-1)).toContain('Advisor: this session has an advisor tool')
+  })
+
   test('wait_until is only for a milestone being built', async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })

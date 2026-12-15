@@ -3,6 +3,7 @@
     "at": "2026-12-15T10:44:57.838Z",
     "model": "sonnet",
     "trials": 5,
+    "rule": "Advisor: this session has an advisor tool. Call it once you have read the situation and before you commit to an approach (when planning: before auto_plan_ready), and again once your work is committed, before you end the turn. Weigh its advice: follow it, or write why not in the commit message (when planning: under ## Decisions).",
     "withRule": {
       "trials": 5,
       "beforeFirstEdit": 0,
@@ -182,6 +183,7 @@
     "at": "2026-12-15T11:20:38.009Z",
     "model": "sonnet",
     "trials": 5,
+    "rule": "Advisor: this session has an advisor tool. Call it twice: first once you have read the situation and before your first edit, however clear the fix looks (when planning: before auto_plan_ready), and again once your work is committed, before you end the turn. Weigh its advice: follow it, or write why not in the commit message (when planning: under ## Decisions).",
     "withRule": {
       "trials": 5,
       "beforeFirstEdit": 1,
@@ -354,6 +356,7 @@
         "seconds": 242
       }
     ],
-    "logs": "/Users/unohee/.cache/advisor-eval/2026-12-15T11-12-59-709Z"
+    "logs": "/Users/unohee/.cache/advisor-eval/2026-12-15T11-12-59-709Z",
+    "reparsedAt": "2026-12-15T11:39:38.308Z"
   }
 ]
