@@ -123,19 +123,51 @@ export function mergeable(json: string): { open: boolean; merged: boolean; confl
   }
 }
 
-// The checks of a PR's head that have not finished, by name, from `gh pr view --json statusCheckRollup`;
-// undefined when the reply does not parse. A ruleset can require checks that `gh pr checks --required`
-// does not list, so GitHub refuses the merge while they run (de-artifact #646, 1.61.0).
-export function unfinishedChecks(json: string): string[] | undefined {
+type RollupRow = { name?: string; context?: string; status?: string; state?: string }
+function rollupOf(json: string): RollupRow[] | undefined {
   try {
-    const v = JSON.parse(json) as { statusCheckRollup?: Array<{ name?: string; context?: string; status?: string; state?: string }> }
-    if (!Array.isArray(v.statusCheckRollup)) return undefined
-    return v.statusCheckRollup
-      .filter(c => (c.status !== undefined && c.status !== '' ? c.status !== 'COMPLETED' : c.state === 'PENDING' || c.state === 'EXPECTED'))
-      .map(c => c.name ?? c.context ?? '?')
+    const v = JSON.parse(json) as { statusCheckRollup?: RollupRow[] }
+    return Array.isArray(v.statusCheckRollup) ? v.statusCheckRollup : undefined
   } catch {
     return undefined
   }
+}
+const rowName = (c: RollupRow) => c.name ?? c.context ?? '?'
+const rowUnfinished = (c: RollupRow) => (c.status !== undefined && c.status !== '' ? c.status !== 'COMPLETED' : c.state === 'PENDING' || c.state === 'EXPECTED')
+
+// The checks of a PR's head that have not finished, by name, from `gh pr view --json statusCheckRollup`;
+// undefined when the reply does not parse.
+export function unfinishedChecks(json: string): string[] | undefined {
+  return rollupOf(json)?.filter(rowUnfinished).map(rowName)
+}
+
+// The check names the default branch requires, from its rulesets (`gh api repos/{o}/{r}/rules/branches/<b>`)
+// and its classic protection (`…/branches/<b>/protection/required_status_checks`); a reply that is an
+// error or does not parse adds nothing.
+export function requiredOf(rulesJson: string, protectionJson: string): string[] {
+  const names = new Set<string>()
+  try {
+    const rules = JSON.parse(rulesJson) as Array<{ type?: string; parameters?: { required_status_checks?: Array<{ context?: string }> } }>
+    if (Array.isArray(rules)) for (const rule of rules) if (rule.type === 'required_status_checks') for (const c of rule.parameters?.required_status_checks ?? []) if (c.context) names.add(c.context)
+  } catch {}
+  try {
+    const p = JSON.parse(protectionJson) as { contexts?: string[]; checks?: Array<{ context?: string }> }
+    for (const c of p.contexts ?? []) names.add(c)
+    for (const c of p.checks ?? []) if (c.context) names.add(c.context)
+  } catch {}
+  return [...names]
+}
+
+// Required checks of the head that have not finished: running ones, and ones not created yet.
+// `gh pr checks --required` lists only the required checks already created on the head, so a
+// workflow whose later jobs (test (windows), test (macos)) start after the first ones pass reads
+// green there while GitHub still refuses the merge (de-artifact #648, measured 2026-12-16; #646
+// was held on it at 2026-12-15T10:26Z, 1.61.0). undefined when the rollup does not parse.
+export function requiredPending(viewJson: string, required: readonly string[]): string[] | undefined {
+  const rows = rollupOf(viewJson)
+  if (rows === undefined) return undefined
+  const byName = new Map(rows.map(c => [rowName(c), c]))
+  return required.filter(n => { const c = byName.get(n); return c === undefined || rowUnfinished(c) })
 }
 
 // Checks that are red only because they were cancelled (the driver's own

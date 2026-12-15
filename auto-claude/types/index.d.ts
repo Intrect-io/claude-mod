@@ -37,6 +37,8 @@ export type ShipItem = {
   mergeWaitAt?: number
   // The head that was judged (fresh check, diff judge) before that refusal: not judged again while it waits.
   mergeWaitHead?: string
+  // The default branch's required checks (rulesets and protection), read at most every 10 min.
+  required?: { at: number; names: string[] }
   // When the session model was given this item's repeating error (shipRemedy).
   askedAt?: number
   // The repair of a broken deploy: it ships ahead of every stacked milestone.

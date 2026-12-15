@@ -26,7 +26,7 @@ import { age, liveLabel } from './live'
 import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
-import { awaitingHuman, nextStacked, capReached, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
+import { awaitingHuman, nextStacked, capReached, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -2158,5 +2158,22 @@ describe('a merge refused while checks still run (1.61.0)', () => {
     expect(unfinishedChecks(rollup([{ __typename: 'CheckRun', name: 'x', status: 'COMPLETED', conclusion: 'FAILURE' }]))).toEqual([])
     expect(unfinishedChecks('{"state":"OPEN","mergeable":"MERGEABLE"}')).toBeUndefined()
     expect(unfinishedChecks('not json')).toBeUndefined()
+  })
+
+  test('requiredOf reads rulesets and protection; requiredPending names required checks missing or running on the head (1.61.0)', () => {
+    // Shapes as de-artifact's main answered them on 2026-12-16 (gh api, read-only).
+    const rules = JSON.stringify([{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'rustfmt' }, { context: 'test' }, { context: 'test (windows)' }] } }])
+    const protection = JSON.stringify({ contexts: ['rustfmt', 'au-qc'], checks: [{ context: 'au-qc' }] })
+    expect(requiredOf(rules, protection).sort()).toEqual(['au-qc', 'rustfmt', 'test', 'test (windows)'])
+    expect(requiredOf('{"message":"Not Found"}', '')).toEqual([])
+    const view = JSON.stringify({ state: 'OPEN', mergeable: 'MERGEABLE', statusCheckRollup: [
+      { __typename: 'CheckRun', name: 'rustfmt', status: 'COMPLETED', conclusion: 'SUCCESS' },
+      { __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS', conclusion: '' },
+      { __typename: 'CheckRun', name: 'lint', status: 'IN_PROGRESS', conclusion: '' },
+    ] })
+    // test runs, test (windows) and au-qc are not created yet; lint runs but is not required.
+    expect(requiredPending(view, ['rustfmt', 'test', 'test (windows)', 'au-qc'])).toEqual(['test', 'test (windows)', 'au-qc'])
+    expect(requiredPending(view, [])).toEqual([])
+    expect(requiredPending('{"state":"OPEN"}', ['rustfmt'])).toBeUndefined()
   })
 })
