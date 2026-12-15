@@ -1,0 +1,26 @@
+[
+  {
+    "at": "2026-12-15",
+    "claude": "2.1.347",
+    "how": "a throwaway plugin (--plugin-dir, eval/reload-probe/register.ts) rewrites its own module (VERSION A to B) at turn.complete and calls $.command.run({ command: \"reload-plugins\" }); before it, it bumps an atom and arms a 15 s clock.after, and after it, a 200 ms clock.after that submits a prompt",
+    "versionBefore": "A",
+    "versionAfter": "B",
+    "waits": "cancelled",
+    "atoms": "kept",
+    "interactive": {
+      "session": "claude in a tmux pane (REPL mounted), haiku; eval/reload-probe/run-interactive.sh",
+      "commandText": "Reloaded: 14 plugins · 223 skills · 16 agents · 6 hooks · 4 plugin MCP servers · 0 plugin LSP servers",
+      "sessionStartAgain": true,
+      "atomKept": true,
+      "oldTimers": "cancelled: the 15 s timer and the 200 ms prompt timer of the old module never fired (watched for over 80 s)",
+      "newTimers": "the reloaded module armed its own, and they fired",
+      "oldCodeAfterReload": "the old module awaited $.command.run, which returned after the new module ran session.start, and its code went on (it logged the result)"
+    },
+    "headless": {
+      "session": "claude -p --plugin-dir, haiku",
+      "commandText": "/reload-plugins isn't available over a remote connection in this session.",
+      "promptSubmit": "HooksError: g129-reload-probe: $.prompt.submit is not available in this mode: no session is bound in this process (the REPL has not mounted and no headless session is built); catch it and carry on"
+    },
+    "versionsFrom": "the interactive run; the headless run (claude -p, as the milestone first asked) was refused before any reload"
+  }
+]
