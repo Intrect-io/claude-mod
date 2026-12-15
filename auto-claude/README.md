@@ -234,6 +234,14 @@ Claude Code can give a session an advisor: a stronger model that reads the whole
 - **When the rule is given.** Only when the session has the advisor. `tool.list()` does not list it (it is a server tool; measured with a probe mod on claude 2.1.347, 2026-12-15: 523 tools, none named advisor). So the session counts as having it when the merged settings name an `advisorModel`, read at `session.start`, or once a turn step reports a server tool use named `advisor`.
 - **Measured.** `bun eval/advisor-eval.ts 5 sonnet` gives a headless `claude -p` session the real milestone kickoff (`kickoffText` from `hooks/loop.ts`) in a throwaway repository with a small failing milestone, with the rule and without it, and reads the stream-json transcript in order. Rows are in `eval/advisor-runs.json`. An edit is an Edit/Write call or a shell command that writes a file (the trials mostly wrote `slug.mjs` with a heredoc).
   - First wording ("before you commit to an approach"), 2026-12-15, sonnet, 5 trials per arm: with the rule every trial called the advisor (8 calls). In 5/5 the call came after the first commit and before the last one: each builder changed the code on the advice and committed again. None called it before its first edit, and none after its last commit. Without the rule no trial called it. All 10 passed the check. On a small fix the builders wrote the fix at once and asked afterwards, so the rule now names the first edit ("before your first edit, however clear the fix looks").
+  - That wording, 2026-12-15, sonnet, 5 trials per arm: with the rule 5/5 called the advisor before their first edit and 5/5 again after their first commit (12 calls). In every trial the second call led to a change and a new commit, so 0/5 called it after the last commit: the review came after committed work, and its advice was acted on rather than ending the turn. Without the rule no trial called it. All 10 passed the check.
+
+| Wording | Arm | Before first edit | After first commit | Before last commit | After last commit | Check passed |
+|---|---|---|---|---|---|---|
+| before you commit to an approach | with rule | 0/5 | 5/5 | 5/5 | 0/5 | 5/5 |
+| | without | 0/5 | 0/5 | 0/5 | 0/5 | 5/5 |
+| before your first edit, however clear the fix looks | with rule | 5/5 | 5/5 | 5/5 | 0/5 | 5/5 |
+| | without | 0/5 | 0/5 | 0/5 | 0/5 | 5/5 |
 
 ## Plans climb above the aim (1.48.0)
 
