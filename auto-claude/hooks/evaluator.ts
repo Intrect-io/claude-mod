@@ -42,7 +42,6 @@ export type StopFields = {
   last_assistant_message?: string
 }
 
-// What the judge is asked, apart from the transcript: shared with eval/evaluator-eval.ts.
 export function evaluatorAsk(goal: Pick<Goal, 'condition' | 'check'>, lastMessage: string | undefined, evidence?: string): string {
   return [
     `Goal: ${goal.condition}`,
@@ -99,8 +98,6 @@ export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, ev
 
 type Clause = { clause: string; evidence: string; met: boolean }
 
-// The judge's clause list (1.54.0): the verdict follows the clauses, not the
-// reply's own met, so one unmet clause holds the goal.
 function clausesOf(raw: unknown): Clause[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined
   const out: Clause[] = []
