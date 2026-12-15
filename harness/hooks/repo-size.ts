@@ -270,7 +270,8 @@ export async function measureRepo($: EngineInterface, root: string, now: number)
     // No per-repo budget: the default applies.
   }
   const report = buildReport(root, now, du.out, objects.out, readBudget(config))
-  await $.store.set(storeKey(root), report)
+  const cached = await cachedReport($, root)
+  if (cached === undefined || cached.at <= now) await $.store.set(storeKey(root), report)
 
   return report
 }
@@ -334,11 +335,11 @@ export async function trashReport($: EngineInterface, root: string): Promise<Tra
   return trashCandidates(parseDu(du.out, dir).entries, aged.out, dir)
 }
 
-export async function repoSizeCommand($: EngineInterface, home: string | undefined, now: number): Promise<string> {
+export async function repoSizeCommand($: EngineInterface, home: string | undefined, now: number): Promise<{ text: string; report?: SizeReport }> {
   const root = await devRepoRoot($, home)
-  if (root === undefined) return 'repo-size: not inside a git repository under ~/dev.'
+  if (root === undefined) return { text: 'repo-size: not inside a git repository under ~/dev.' }
   const report = await measureRepo($, root, now)
-  if (report === undefined) return `repo-size: could not measure ${root}.`
+  if (report === undefined) return { text: `repo-size: could not measure ${root}.` }
   const lines = [sizeSummary(report, false)]
   const leftovers = await leftoverMerged($, root)
   if (leftovers.length > 0) lines.push(`worktrees of merged or remote-deleted branches (check for uncommitted changes, then \`git worktree remove\`): ${leftovers.join(', ')}`)
@@ -354,5 +355,5 @@ export async function repoSizeCommand($: EngineInterface, home: string | undefin
   }
   if (leftovers.length === 0 && trash.length === 0 && gcHint(report) === undefined) lines.push('No cleanup candidates found.')
 
-  return lines.join('\n')
+  return { text: lines.join('\n'), report }
 }

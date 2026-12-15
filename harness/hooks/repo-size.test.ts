@@ -142,7 +142,7 @@ describe('repo-size guards', () => {
 
 // --- Through the engine ---
 
-type World = { du: string; ran: string[]; toasts: string[]; statuses: Array<string | undefined>; sizes: Map<string, number>; lfs: Set<string>; worktrees: string }
+type World = { du: string; duGate?: Promise<void>; ran: string[]; toasts: string[]; statuses: Array<string | undefined>; sizes: Map<string, number>; lfs: Set<string>; worktrees: string }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
   const w: World = { du: DU, ran: [], toasts: [], statuses: [], sizes: new Map(), lfs: new Set(), worktrees: `worktree ${ROOT}\nHEAD a\nbranch refs/heads/main` }
@@ -172,7 +172,12 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (argv.includes('--git-common-dir')) return out(`${ROOT}/.git\n`)
     if (argv.includes('--show-toplevel')) return out(`${ROOT}\n`)
-    if (argv[0] === 'du') return out(w.du)
+    if (argv[0] === 'du') {
+      const du = w.du
+      const gate = w.duGate
+      w.duGate = undefined
+      return gate === undefined ? out(du) : gate.then(() => out(du))
+    }
     if (argv.includes('count-objects')) return out(OBJECTS)
     if (argv.includes('ls-files')) return out([...w.sizes.keys()].map(path => path.slice(ROOT.length + 1)).join('\0'))
     if (argv.includes('check-attr')) {
@@ -302,6 +307,26 @@ describe('repo-size in a session', () => {
     w.du = SMALL_DU
     await $.command.run({ command: 'repo-size', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
     expect(w.statuses.at(-1)).toBeUndefined()
+  })
+
+  test('a measurement still running when /repo-size measures cannot overwrite its status or the cached size afterwards', async ($, on) => {
+    const clock = mock.clock(on)
+    const w = world(on)
+    let release = () => {}
+    w.duGate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    await start($)
+    await clock.advance(5_000)
+    w.du = SMALL_DU
+    await $.command.run({ command: 'repo-size', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+    expect(w.statuses.at(-1)).toBeUndefined()
+    release()
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    await clock.advance(10)
+    expect(w.statuses.at(-1)).toBeUndefined()
+    const next = await $.classic.SessionStart({ source: 'startup' })
+    expect(next.additionalContext?.join('\n') ?? '').not.toContain('6.0GB')
   })
 
   test('turned off, nothing is measured or refused', async ($, on) => {

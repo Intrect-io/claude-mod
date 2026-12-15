@@ -3,7 +3,7 @@ import { baselineSeen, isOwnComment, lineIssues, MAX_FOLLOW_UPS, planSync, stamp
 import { activityFor } from './agent'
 
 import { findingsOf, parseDeploy, scriptsOf, specOfPlan } from './deploy'
-import { parseVerdict, transcriptTail } from './evaluator'
+import { EVALUATOR_SYSTEM, evaluatorAsk, evaluatorPrompt, parseVerdict, transcriptTail } from './evaluator'
 import { bashWriteRefusal, checkBash, checkPath, deploysSomething, lexicalPath, protectedBashWrite, protectedWrite, uncommitted, waitsLong } from './guard'
 import { drillViewFor } from './drill'
 import { guardRefusal, maxBranchSeq, serial } from './loop'
@@ -16,7 +16,7 @@ import { commentFindings, commentPassText, DEFER_CATEGORIES, deferRule, FLOOR_LI
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
-import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, focusNode, glanceLines, graphText } from './graph'
+import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, FIX_TITLE, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -446,10 +446,27 @@ describe('guard', () => {
 
 describe('evaluator', () => {
   test('parseVerdict reads the JSON line and rejects anything else', async () => {
-    expect(parseVerdict('{"met": true, "reason": "2 passed"}')).toEqual({ kind: 'met', reason: '2 passed' })
-    expect(parseVerdict('noise {"met": false, "reason": "x"} noise')).toEqual({ kind: 'unmet', reason: 'x' })
+    expect(parseVerdict('{"clauses": [{"clause": "add() returns a+b", "evidence": "2 passed", "met": true}], "met": true, "reason": "2 passed"}')).toEqual({ kind: 'met', reason: '2 passed' })
+    expect(parseVerdict('noise {"clauses": [{"clause": "c", "evidence": "none", "met": false}], "met": false, "reason": "x"} noise')).toMatchObject({ kind: 'unmet' })
     expect(parseVerdict('no json')).toMatchObject({ kind: 'unparsable' })
     expect(parseVerdict('{"met": "yes"}')).toMatchObject({ kind: 'unparsable' })
+  })
+
+  test('the judge splits the goal into clauses and every clause must be met (1.54.0)', async () => {
+    expect(EVALUATOR_SYSTEM).toContain('Judge clause by clause')
+    expect(EVALUATOR_SYSTEM).toContain('what the agent says it skipped, left out, made up, deferred, or did another way')
+    expect(EVALUATOR_SYSTEM).toContain('"clauses": [{"clause"')
+    expect(EVALUATOR_SYSTEM).toContain('"reason": "<one sentence>", "met": true|false}')
+    expect(parseVerdict('{"clauses": [{"clause": "c", "evidence": "e", "met": true}], "reason": "r", "met": true}')).toEqual({ kind: 'met', reason: 'r' })
+    const two = (a: boolean, b: boolean, top: boolean) =>
+      parseVerdict(JSON.stringify({ clauses: [{ clause: 'slugify folds accents', evidence: 'test_accents passed', met: a }, { clause: 'an empty title gives ""', evidence: 'no test for it', met: b }], met: top, reason: 'r' }))
+    expect(two(true, true, true)).toEqual({ kind: 'met', reason: 'r' })
+    const v = two(true, false, true)
+    expect(v.kind).toBe('unmet')
+    expect(v.kind === 'unmet' ? v.reason : '').toBe('r Unmet: an empty title gives "" (no test for it)')
+    expect(parseVerdict('{"met": true, "reason": "all done"}')).toMatchObject({ kind: 'unparsable' })
+    expect(parseVerdict('{"clauses": [], "met": true, "reason": "r"}')).toMatchObject({ kind: 'unparsable' })
+    expect(parseVerdict('{"clauses": [{"clause": "c"}], "met": true, "reason": "r"}')).toMatchObject({ kind: 'unparsable' })
   })
 
   test('transcriptTail keeps tool calls and their outputs', async () => {
@@ -1637,8 +1654,8 @@ describe('CI fix goals in their milestone (1.36.0)', () => {
     const at = (s: string) => lines.findIndex(l => l.includes(s))
     expect(lines).toContain('  ↳ fix of 1 ×2: CI failed (gh pr checks --required)')
     expect(at('◑ 1. harness')).toBeLessThan(at('↳ fix of 1'))
-    expect(at('↳ fix of 1')).toBeLessThan(at('◐ 5. Make PR #107'))
-    expect(at('◐ 5. Make PR #107')).toBeLessThan(at('○ 2. next one'))
+    expect(at('↳ fix of 1')).toBeLessThan(at('◐ 5. The cause of PR #107'))
+    expect(at('◐ 5. The cause of PR #107')).toBeLessThan(at('○ 2. next one'))
     expect(lines.some(l => l.includes('fix of 1 · CI failed again'))).toBe(true)
     expect(lines[0]).toBe('0/2 merged · 1 fixing CI · 1 building')
   })
@@ -1647,8 +1664,42 @@ describe('CI fix goals in their milestone (1.36.0)', () => {
     const met = fix('CI failed', 'x')
     const nodes = buildGraph(parseQueue(`- [ ] one :: check: t\n${met}`), [], undefined)
     expect(nodes[1]).toMatchObject({ state: 'merged' })
-    expect(graphText(nodes, 100)).toContain('● 2. Make PR #107')
+    expect(graphText(nodes, 100)).toContain('● 2. The cause of PR #107')
     expect(graphText(nodes, 100).split('\n')[0]).toBe('0/1 merged')
+  })
+})
+
+describe('the evaluator judges what the builder can deliver (1.50.0)', () => {
+  test('the judge leaves CI and later shipping out of the goal and takes the harness check as the check\'s evidence (1.50.0)', () => {
+    expect(EVALUATOR_SYSTEM).toContain('not part of the goal')
+    expect(EVALUATOR_SYSTEM).toContain('do not require a run of the check in the transcript')
+    expect(EVALUATOR_SYSTEM).toContain('Without such a harness report, the latest run of the check in the transcript must show success')
+    expect(EVALUATOR_SYSTEM).toContain('judged by whether the cause is fixed on the branch')
+    expect(EVALUATOR_SYSTEM).toContain("The check's exit 0 proves only what the check command runs.")
+    expect(EVALUATOR_SYSTEM).toContain('is not, by itself, evidence that the cause is fixed')
+    expect(EVALUATOR_SYSTEM).toContain('even when the goal says it goes into a PR or a CI job')
+    expect(EVALUATOR_SYSTEM).toContain('a change such as a PR label or setting')
+    expect(EVALUATOR_SYSTEM).toContain('still pending, not failing, are not a gap')
+    const ask = evaluatorAsk({ condition: 'add() works', check: 'pytest -q' }, 'done', 'The loop ran the check `pytest -q`: exit 0.')
+    expect(ask).toContain('Verified by the harness (trustworthy):')
+    expect(evaluatorPrompt(ask, 'TAIL')).toBe(`${ask}\n\nTranscript tail (oldest first):\nTAIL`)
+  })
+
+  test('a fix line asks for the cause fixed on its branch, and the graph still folds it and the old wording under the parent (1.50.0)', () => {
+    const line = fixLine('add() returns a+b', 7, 'CI failed', 'pytest -q', 'goal/01-add')
+    const cond = parseQueue(line)[0]!.condition
+    expect(cond).toStartWith("The cause of PR #7's failure (\"add() returns a+b\") is fixed on this branch: CI failed")
+    expect(cond).toContain('auto-claude pushes it and runs CI again once this is met')
+    expect(cond).not.toContain('pass again')
+    expect(FIX_TITLE.test(cond)).toBe(true)
+    expect(FIX_TITLE.test('Make PR #7 ("add") pass again: CI failed')).toBe(true)
+    expect(FIX_TITLE.test('add() returns a+b')).toBe(false)
+  })
+
+  test('a block and the comment pass leave the re-run of a check to the loop (1.50.0)', () => {
+    const text = commentPassText(commentFindings('diff --git a/m.py b/m.py\n+++ b/m.py\n+# note\n'), 'pytest -q')
+    expect(text).toContain('Then commit and end the turn; the loop runs the check (`pytest -q`) again on what you leave.')
+    expect(text).not.toContain('run the check again (`pytest -q`)')
   })
 })
 

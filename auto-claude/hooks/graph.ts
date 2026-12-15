@@ -195,7 +195,7 @@ function waitedText(n: GraphNode): string | undefined {
   return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
-const FIX_TITLE = /^Make (?:PR #\d+|branch \S+) \(/
+export const FIX_TITLE = /^(?:Make (?:PR #\d+|branch \S+) \(|The cause of (?:PR #\d+|branch \S+)'s failure \()/
 const isFixTitle = (title: string) => FIX_TITLE.test(title)
 const OPEN: readonly NodeState[] = ['pending', 'waiting', 'building']
 
@@ -210,7 +210,11 @@ function addCosts(list: readonly (NodeCost | undefined)[]): NodeCost {
   return out
 }
 
-const causeOf = (title: string) => title.replace(/\s+/g, ' ').replace(/^.*?\) pass again:\s*/, '')
+const causeOf = (title: string) =>
+  title
+    .replace(/\s+/g, ' ')
+    .replace(/^.*?\) (?:pass again|is fixed on this branch):\s*/, '')
+    .replace(/\. auto-claude pushes it and runs CI again once this is met$/, '')
 
 function costParts(c: NodeCost | undefined): string[] {
   if (c === undefined) return []
