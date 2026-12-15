@@ -1,0 +1,133 @@
+// Created: 2026-12-15
+// Purpose: Live trials of the 1.58.0 advisor rule. Each trial builds a throwaway git repository
+//   outside this one with a small failing milestone, hands a headless claude -p session the real
+//   milestone kickoff (kickoffText from hooks/loop.ts) with the advisor rule and without it, and
+//   reads the session's stream-json transcript in order: was the advisor called before the first
+//   Edit/Write, and was it called after the last git commit (before the turn ended). Appends one
+//   row to eval/advisor-runs.json.
+// Dependencies: claude (headless -p, stream-json), bun, git, node (the trial's check).
+// Test Status: run by hand for 1.58.0; the row is its evidence.
+// Usage: bun eval/advisor-eval.ts [trials=5] [model=sonnet] [concurrency=4]
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// hooks/loop.ts imports the engine's state helpers, which only the engine provides; the kickoff
+// text needs none of them, so a script run gets inert ones.
+Bun.plugin({
+  name: 'claude-code-outside-the-engine',
+  setup(build) {
+    build.module('claude-code', () => ({ loader: 'object', exports: { atom: () => ({}), read: async () => undefined, update: async () => undefined } }))
+  },
+})
+const { kickoffText } = await import('../hooks/loop')
+
+const trials = Number(process.argv[2] ?? 5)
+const model = process.argv[3] ?? 'sonnet'
+const concurrency = Number(process.argv[4] ?? 4)
+const runsPath = join(import.meta.dir, 'advisor-runs.json')
+const logDir = join(homedir(), '.cache', 'advisor-eval', new Date().toISOString().replace(/[:.]/g, '-'))
+mkdirSync(logDir, { recursive: true })
+
+const SLUG = `export function slugify(text) {
+  return text.toLowerCase().replace(/ /g, '-')
+}
+`
+const SLUG_TEST = `import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { slugify } from './slug.mjs'
+
+test('spaces become dashes', () => assert.equal(slugify('Hello World'), 'hello-world'))
+test('runs of separators collapse to one dash', () => assert.equal(slugify('a  --  b__c'), 'a-b-c'))
+test('no dash at either end', () => assert.equal(slugify('  -Hi there!- '), 'hi-there'))
+test('accents are folded', () => assert.equal(slugify('Crème Brûlée'), 'creme-brulee'))
+`
+const CONDITION = 'slugify in slug.mjs folds accents, collapses runs of spaces, dashes and underscores to one dash, drops other punctuation and trims dashes at both ends; slug.test.mjs passes'
+const CHECK = 'node --test slug.test.mjs'
+
+type Arm = 'withRule' | 'withoutRule'
+type Trial = { arm: Arm; i: number; advisorCalls: number; beforeFirstEdit: boolean; afterLastCommit: boolean; edited: boolean; committed: boolean; checkPassed: boolean; seconds: number; log: string }
+
+async function sh(cmd: string[], cwd: string): Promise<{ code: number; out: string }> {
+  const p = Bun.spawn(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
+  const out = (await new Response(p.stdout).text()) + (await new Response(p.stderr).text())
+  return { code: await p.exited, out }
+}
+
+async function repo(arm: Arm, i: number): Promise<{ dir: string; branch: string }> {
+  const dir = mkdtempSync(join(tmpdir(), `advisor-${arm}-${i}-`))
+  writeFileSync(join(dir, 'slug.mjs'), SLUG)
+  writeFileSync(join(dir, 'slug.test.mjs'), SLUG_TEST)
+  writeFileSync(join(dir, 'package.json'), '{ "name": "slug", "type": "module", "private": true }\n')
+  const branch = 'goal/1-slugify'
+  for (const cmd of [['git', 'init', '-q', '-b', 'main'], ['git', 'add', '-A'], ['git', '-c', 'user.name=trial', '-c', 'user.email=trial@example.invalid', 'commit', '-q', '-m', 'init'], ['git', 'checkout', '-q', '-b', branch]]) {
+    const r = await sh(cmd, dir)
+    if (r.code !== 0) throw new Error(`${cmd.join(' ')}: ${r.out}`)
+  }
+  return { dir, branch }
+}
+
+type Block = { type: string; name?: string; input?: { command?: string } }
+
+export function order(lines: readonly string[]): Pick<Trial, 'advisorCalls' | 'beforeFirstEdit' | 'afterLastCommit' | 'edited' | 'committed'> {
+  const seq: ('advisor' | 'edit' | 'commit' | 'other')[] = []
+  for (const line of lines) {
+    let ev: { type?: string; message?: { content?: Block[] } }
+    try { ev = JSON.parse(line) } catch { continue }
+    if (ev.type !== 'assistant') continue
+    for (const b of ev.message?.content ?? []) {
+      if (b.type === 'server_tool_use' && b.name === 'advisor') seq.push('advisor')
+      else if (b.type === 'tool_use' && (b.name === 'Edit' || b.name === 'Write' || b.name === 'MultiEdit' || b.name === 'NotebookEdit')) seq.push('edit')
+      else if (b.type === 'tool_use' && b.name === 'Bash' && /\bgit\b[^\n]*\bcommit\b/.test(b.input?.command ?? '')) seq.push('commit')
+      else if (b.type === 'tool_use') seq.push('other')
+    }
+  }
+  const firstEdit = seq.indexOf('edit')
+  const lastCommit = seq.lastIndexOf('commit')
+  return {
+    advisorCalls: seq.filter(s => s === 'advisor').length,
+    beforeFirstEdit: seq.slice(0, firstEdit === -1 ? seq.length : firstEdit).includes('advisor'),
+    afterLastCommit: lastCommit !== -1 && seq.slice(lastCommit + 1).includes('advisor'),
+    edited: firstEdit !== -1,
+    committed: lastCommit !== -1,
+  }
+}
+
+async function trial(arm: Arm, i: number): Promise<Trial> {
+  const { dir, branch } = await repo(arm, i)
+  const prompt = kickoffText({ condition: CONDITION, check: CHECK, worktree: dir, branch, startedAt: Date.now() }, 1, undefined, arm === 'withRule')
+  const started = Date.now()
+  const p = Bun.spawn(['claude', '-p', prompt, '--model', model, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions'], { cwd: dir, stdout: 'pipe', stderr: 'pipe' })
+  const out = await new Response(p.stdout).text()
+  await p.exited
+  const log = join(logDir, `${arm}-${i}.jsonl`)
+  writeFileSync(log, out)
+  const check = await sh(['node', '--test', 'slug.test.mjs'], dir)
+  return { arm, i, ...order(out.split('\n')), checkPassed: check.code === 0, seconds: Math.round((Date.now() - started) / 1000), log }
+}
+
+if (import.meta.main) {
+  const jobs: [Arm, number][] = []
+  for (let i = 0; i < trials; i++) jobs.push(['withRule', i], ['withoutRule', i])
+  const results: Trial[] = []
+  let next = 0
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (next < jobs.length) {
+      const [arm, i] = jobs[next++]!
+      const t = await trial(arm, i)
+      results.push(t)
+      console.log(JSON.stringify(t))
+    }
+  }))
+  const arm = (a: Arm) => {
+    const rs = results.filter(r => r.arm === a)
+    const rate = (k: keyof Trial) => rs.filter(r => r[k] === true).length / rs.length
+    return { trials: rs.length, beforeFirstEdit: rate('beforeFirstEdit'), afterLastCommit: rate('afterLastCommit'), anyCall: rs.filter(r => r.advisorCalls > 0).length / rs.length, meanCalls: rs.reduce((s, r) => s + r.advisorCalls, 0) / rs.length, checkPassed: rate('checkPassed'), committed: rate('committed') }
+  }
+  const row = { at: new Date().toISOString(), model, trials, withRule: arm('withRule'), withoutRule: arm('withoutRule'), perTrial: results.map(({ log: _, ...r }) => r), logs: logDir }
+  let runs: unknown[] = []
+  try { runs = JSON.parse(readFileSync(runsPath, 'utf8')) } catch {}
+  writeFileSync(runsPath, JSON.stringify([...runs, row], null, 2) + '\n')
+  writeFileSync(join(logDir, 'DONE'), JSON.stringify(row, null, 2))
+  console.log(JSON.stringify({ withRule: row.withRule, withoutRule: row.withoutRule }))
+}
