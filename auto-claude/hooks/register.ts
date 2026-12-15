@@ -109,8 +109,6 @@ async function processToken($: EngineInterface): Promise<string> {
   return made
 }
 const EXCLUDES = ['.claude/auto-progress.md', '.claude/auto-plan.md', '.claude/auto-plan.*.md', '.claude/goals.*.md', '.claude/auto-claude.stop', '.claude/auto-claude.stop.cleared', '.claude/auto-claude.on', ...LOOP_EXCLUDES]
-// Every gh release subcommand but view, list and download, past any -R/--repo
-// before it. A flag's value is never taken for the subcommand (-R view create).
 const RELEASE_DENY = '\\bgh\\s+release\\b(?!(?:\\s+(?:-R\\s*|--repo(?:\\s+|=))\\S+)*\\s+(?:view|list|download)(?![\\w-]))'
 export const DENY = ['\\bgh\\s+pr\\s+merge\\b', RELEASE_DENY, '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b']
 const DENY_HEADER = '# auto-claude: merging and releases are the driver\'s'
