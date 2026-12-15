@@ -160,6 +160,18 @@ if (import.meta.main && process.argv[2] === '--reparse') {
   console.log(JSON.stringify({ withRule: arm('withRule'), withoutRule: arm('withoutRule') }))
 } else if (import.meta.main) {
   mkdirSync(logDir, { recursive: true })
+  const jobs: [Arm, number][] = []
+  for (let i = 0; i < trials; i++) jobs.push(['withRule', i], ['withoutRule', i])
+  const results: Trial[] = []
+  let next = 0
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (next < jobs.length) {
+      const [a, i] = jobs[next++]!
+      const t = await trial(a, i)
+      results.push(t)
+      console.log(JSON.stringify(t))
+    }
+  }))
   const arm = summary(results)
   const row = { at: new Date().toISOString(), model, trials, withRule: arm('withRule'), withoutRule: arm('withoutRule'), perTrial: results.map(({ log: _, ...r }) => r), logs: logDir }
   writeFileSync(runsPath, JSON.stringify([...readRuns(), row], null, 2) + '\n')
