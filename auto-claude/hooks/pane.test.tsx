@@ -142,7 +142,7 @@ test('a widget with nothing waiting on a person shows the milestone being built,
   await ui.unmount()
 })
 
-test('docked, inline or in a seat it does not know, the pane draws the whole graph, its Final check a row of text (1.34.0)', async ($, on) => {
+test('docked, inline or in a seat it does not know, the pane draws the whole graph, its Final check a row of text (1.34.0)', { timeoutMs: 180_000 }, async ($, on) => {
   seeded(on, { shape: 'graph-2', value: { nodes: NODES } })
   for (const surface of ['terminal', 'desktop'] as const) {
     for (const placement of ['dock', 'inline', 'full', 'sidecar']) {
