@@ -145,6 +145,18 @@ export const RUN_DONE_TOOL = 'auto_run_done'
 // be written as a runnable check, so the Final check enforces the top rung.
 // Higher means higher on the measure the aim cares about, never features the
 // aim did not ask for (the plan review still prunes those as drift).
+// The advisor is a server tool: $.tool.list() does not name it, so its presence is read from the
+// advisorModel setting and from a step that called it (claude 2.1.347, probed 2026-12-15).
+export const ADVISOR_RULE =
+  'Advisor: this session has an advisor tool. Call it once you have read the situation and before you commit to an approach (when planning: before auto_plan_ready), and again once your work is committed, before you end the turn. Weigh its advice: follow it, or write why not in the commit message (when planning: under ## Decisions).'
+let advisorOn = false
+export function setAdvisor(on: boolean): void {
+  advisorOn = on
+}
+export function advisorEnabled(): boolean {
+  return advisorOn
+}
+
 export const AMBITION_LADDER = [
   'Set the bar by climbing, never by settling. A plan that merely satisfies the aim is the first rung, not the answer:',
   '1. Draft the end state that fully meets the aim.',
@@ -173,7 +185,7 @@ function deployRules(fixed: string | undefined): string[] {
   ]
 }
 
-export function kickoffText(hint: string, base: string, noRemote = false, fixedDeploy?: string, linearBrief?: string, previous?: PreviousRun): string {
+export function kickoffText(hint: string, base: string, noRemote = false, fixedDeploy?: string, linearBrief?: string, previous?: PreviousRun, advisor = advisorOn): string {
   const opening =
     previous === undefined
       ? [
@@ -194,6 +206,7 @@ export function kickoffText(hint: string, base: string, noRemote = false, fixedD
     'An open PR of this repository (not from a fork) that already does a milestone\'s work is adopted, not rebuilt: end that line with ` :: pr: <number>`. auto-claude then ships the PR as it is (its CI, the line\'s check in a fresh checkout, the diff judge) and squash-merges it, keeping its branch; if it cannot land, its work is carried onto a goal branch by itself.',
     'Aim at the long-term end state of the whole work, not a first step, and above the aim, not at it.',
     AMBITION_LADDER,
+    ...(advisor ? [ADVISOR_RULE] : []),
     'Then write two files in the repository root:',
     '1. .claude/auto-plan.md: ## Goal (the top rung, with its quality bar), a line `Final check: <one shell command that passes only when the whole goal is met>`, the deploy lines below, ## Milestones (ordered, why each), ## Decisions (empty for now).',
     `2. .claude/goals.md: one line per milestone, in order: \`- [ ] <milestone end state> :: check: <shell command that proves it>\`. Each milestone is one reviewable PR, built in its own worktree from ${base} after the earlier milestones are merged, so each check must pass from such a checkout. State only what is true on the milestone's own branch: never \"merged\", \"pushed\", \"PR opened\" or \"deployed\" (that happens after it is met).`,

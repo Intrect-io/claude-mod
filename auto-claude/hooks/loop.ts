@@ -15,7 +15,7 @@ import { clip, evaluate } from './evaluator'
 import type { StopFields } from './evaluator'
 import { checkBash, checkPath, stripProse, uncommitted, WAIT_MAX_S, waitsLong } from './guard'
 import { addedLines, commentsAdded, suppressionsAdded } from './verify'
-import { HOST_LOAD_HINT, hostLoadWait, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
+import { ADVISOR_RULE, advisorEnabled, HOST_LOAD_HINT, hostLoadWait, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import { workedMs } from './ship'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, waitingItems } from './queue'
 import type { QueueItem } from './queue'
@@ -750,7 +750,7 @@ const PRINCIPLES = (): string =>
 
 export const FLOOR_LINE = 'Passing is the floor: once the milestone is met, keep raising its outcome toward the Goal until the next rise leaves this milestone or has no proof. Before the turn ends, put that next rung in your last commit message (`Next rung: ...`), amending the last commit if the code was committed first.'
 
-export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace): string {
+export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace, advisor = advisorEnabled()): string {
   return [
     `[auto-claude loop] Milestone #${seq}: ${current.condition}`,
     current.check
@@ -763,16 +763,18 @@ export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace): str
     `You may push only this branch (git push -u origin ${current.branch}); never main/master, never with force. auto-claude opens the PR, merges and deploys once the milestone is met.`,
     `Nobody is watching: do not ask questions. Decide with a stated assumption and record it in the commit message. ${deferRule()}`,
     `If it needs a job to finish first (training, a cache build), launch or check the job, commit, and call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done (and a progress command for a long job: the person is told how far it is every hour); auto-claude polls it and resumes this milestone.`,
+    ...(advisor ? [ADVISOR_RULE] : []),
     WORKFLOW_RULE.replace("the milestone's worktree path", `the worktree path ${current.worktree}`),
   ].join('\n')
 }
 
-function retryText(current: LoopCurrent, seq: number, retries: number, reasons: readonly string[]): string {
+export function retryText(current: LoopCurrent, seq: number, retries: number, reasons: readonly string[], advisor = advisorEnabled()): string {
   return [
     `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for milestone #${seq}: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
     `The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one. Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
+    ...(advisor ? [ADVISOR_RULE] : []),
   ].join('\n')
 }
 

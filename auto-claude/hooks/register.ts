@@ -1,7 +1,7 @@
 import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
 import type { AutoPhase, AutoRecord, GraphDrawn, LoopView, ShipItem, WaitState } from '../types'
-import { deployFixLine, finalCheckOf, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
+import { deployFixLine, finalCheckOf, setAdvisor, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { ReviewCfg } from './plan'
 import { buildGraph, commandWidth, doneWord, finalStateOf, graphText, progressOf, shipWord } from './graph'
 import type { GraphNode, NodeCost } from './graph'
@@ -2880,6 +2880,12 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
   return protectedWrite([abs], pctx)
 }
 
+let advisorSeen = false
+async function noteAdvisor($: EngineInterface): Promise<void> {
+  const model = await $.settings.read({ key: 'advisorModel' })
+  setAdvisor(advisorSeen || (typeof model === 'string' && model !== ''))
+}
+
 export const register: Register = (on, options) => {
   registerGraphPane(on)
   registerPromptFold(on)
@@ -2916,6 +2922,8 @@ export const register: Register = (on, options) => {
     forgetTurn()
     const started = await next(e)
     startCwd = started.cwd
+    advisorSeen = false
+    await noteAdvisor($)
     await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | graph | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stop | resume' })
     await $.tool.register({
       name: READY_TOOL,
@@ -3024,6 +3032,10 @@ export const register: Register = (on, options) => {
   // subagents) carries agentId.
   on('turn.step', async function* ($, e, next) {
     const result = yield* next(e)
+    if ((result as { serverToolUses?: readonly { name: string }[] } | undefined)?.serverToolUses?.some(u => u.name === 'advisor')) {
+      advisorSeen = true
+      setAdvisor(true)
+    }
     const usage = (result as { usage?: StepUsage } | undefined)?.usage
     // Awaited (a few store reads, after the answer has streamed), so a step is counted before the turn goes on.
     const stepModel = modelLabel((e as { model?: string }).model, (e as { effort?: unknown }).effort)
