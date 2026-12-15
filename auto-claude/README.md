@@ -146,6 +146,18 @@ Logged unmet verdicts showed the evaluator holding milestones for things the bui
   - **A fix inferred from a sibling PR.** The judge discounts a label fix copied from a sibling PR's precedent, calling the cause assumed. It does the same with a timing fix whose confirming run was still going.
 
   Prompt wording alone did not close this. The next rung is a judge that checks each clause of the goal against the transcript, not one verdict over the whole.
+- **A clause-by-clause judge (1.54.0).** The judge splits the goal into its clauses and replies with each clause, its evidence and its own met or unmet. The goal is met only when every clause is, and the open clauses go into the unmet reason the builder sees. It is still one model call. A reply without clauses is unparsable. The first run lost 9 to 10 replies per set as unparsable: each dropped the closing quote of `reason`, the last string before the final brace. The reply now ends on `met`, after `reason`, and that brought unparsable replies to 0. Same cases, same command, sonnet, 3 judgements per case:
+
+  | set | prompt | false-unmet judged met | real catches judged unmet |
+  |---|---|---|---|
+  | tuning | 1.47.0 | 0.20 | 0.62 |
+  | tuning | 1.50.0 (last wording) | 0.84 | 0.98 |
+  | tuning | 1.54.0 clause judge | 0.82 | 0.98 |
+  | held-out | 1.47.0 | 0.43 | 0.42 |
+  | held-out | 1.50.0 (last wording) | 0.83 | 0.68 |
+  | held-out | 1.54.0 clause judge | 0.90 | 0.78 |
+
+  The format fix was checked on tuning cases only, and the held-out set was judged once after it. On held-out cases the clause judge reaches the 0.9 bar on false-unmet and gains 10 points on real catches. It still misses the bar there, at 0.78.
 
 ## The diff judge
 
