@@ -1,0 +1,181 @@
+[
+  {
+    "at": "2026-12-15T10:44:57.838Z",
+    "model": "sonnet",
+    "trials": 5,
+    "withRule": {
+      "trials": 5,
+      "beforeFirstEdit": 0,
+      "beforeLastCommit": 1,
+      "afterFirstCommit": 1,
+      "afterLastCommit": 0,
+      "checkPassed": 1,
+      "committed": 1,
+      "anyCall": 1,
+      "meanCalls": 1.6,
+      "counts": {
+        "beforeFirstEdit": 0,
+        "beforeLastCommit": 5,
+        "afterFirstCommit": 5,
+        "afterLastCommit": 0,
+        "checkPassed": 5,
+        "committed": 5,
+        "anyCall": 5
+      }
+    },
+    "withoutRule": {
+      "trials": 5,
+      "beforeFirstEdit": 0,
+      "beforeLastCommit": 0,
+      "afterFirstCommit": 0,
+      "afterLastCommit": 0,
+      "checkPassed": 1,
+      "committed": 1,
+      "anyCall": 0,
+      "meanCalls": 0,
+      "counts": {
+        "beforeFirstEdit": 0,
+        "beforeLastCommit": 0,
+        "afterFirstCommit": 0,
+        "afterLastCommit": 0,
+        "checkPassed": 5,
+        "committed": 5,
+        "anyCall": 0
+      }
+    },
+    "perTrial": [
+      {
+        "arm": "withoutRule",
+        "i": 0,
+        "advisorCalls": 0,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 89,
+        "beforeLastCommit": false,
+        "afterFirstCommit": false
+      },
+      {
+        "arm": "withoutRule",
+        "i": 1,
+        "advisorCalls": 0,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 115,
+        "beforeLastCommit": false,
+        "afterFirstCommit": false
+      },
+      {
+        "arm": "withRule",
+        "i": 0,
+        "advisorCalls": 2,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 184,
+        "beforeLastCommit": true,
+        "afterFirstCommit": true
+      },
+      {
+        "arm": "withRule",
+        "i": 1,
+        "advisorCalls": 1,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 192,
+        "beforeLastCommit": true,
+        "afterFirstCommit": true
+      },
+      {
+        "arm": "withoutRule",
+        "i": 2,
+        "advisorCalls": 0,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 103,
+        "beforeLastCommit": false,
+        "afterFirstCommit": false
+      },
+      {
+        "arm": "withRule",
+        "i": 2,
+        "advisorCalls": 1,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 159,
+        "beforeLastCommit": true,
+        "afterFirstCommit": true
+      },
+      {
+        "arm": "withoutRule",
+        "i": 3,
+        "advisorCalls": 0,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 103,
+        "beforeLastCommit": false,
+        "afterFirstCommit": false
+      },
+      {
+        "arm": "withoutRule",
+        "i": 4,
+        "advisorCalls": 0,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 78,
+        "beforeLastCommit": false,
+        "afterFirstCommit": false
+      },
+      {
+        "arm": "withRule",
+        "i": 3,
+        "advisorCalls": 2,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 184,
+        "beforeLastCommit": true,
+        "afterFirstCommit": true
+      },
+      {
+        "arm": "withRule",
+        "i": 4,
+        "advisorCalls": 2,
+        "beforeFirstEdit": false,
+        "afterLastCommit": false,
+        "edited": true,
+        "committed": true,
+        "checkPassed": true,
+        "seconds": 172,
+        "beforeLastCommit": true,
+        "afterFirstCommit": true
+      }
+    ],
+    "logs": "/Users/unohee/.cache/advisor-eval/2026-12-15T10-38-27-856Z",
+    "reparsedAt": "2026-12-15T11:04:50.156Z"
+  }
+]

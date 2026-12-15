@@ -3,7 +3,7 @@
 //   outside this one with a small failing milestone, hands a headless claude -p session the real
 //   milestone kickoff (kickoffText from hooks/loop.ts) with the advisor rule and without it, and
 //   reads the session's stream-json transcript in order: was the advisor called before the first
-//   Edit/Write, and was it called after the last git commit (before the turn ended). Appends one
+//   edit, before the last git commit, after the first commit and after the last one. Appends one
 //   row to eval/advisor-runs.json.
 // Dependencies: claude (headless -p, stream-json), bun, git, node (the trial's check).
 // Test Status: run by hand for 1.58.0; the row is its evidence.
@@ -46,7 +46,7 @@ const CONDITION = 'slugify in slug.mjs folds accents, collapses runs of spaces, 
 const CHECK = 'node --test slug.test.mjs'
 
 type Arm = 'withRule' | 'withoutRule'
-type Trial = { arm: Arm; i: number; advisorCalls: number; beforeFirstEdit: boolean; afterLastCommit: boolean; edited: boolean; committed: boolean; checkPassed: boolean; seconds: number; log: string }
+type Trial = { arm: Arm; i: number; advisorCalls: number; beforeFirstEdit: boolean; beforeLastCommit: boolean; afterFirstCommit: boolean; afterLastCommit: boolean; edited: boolean; committed: boolean; checkPassed: boolean; seconds: number; log: string }
 
 async function sh(cmd: string[], cwd: string): Promise<{ code: number; out: string }> {
   const p = Bun.spawn(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
@@ -76,7 +76,7 @@ const COMMIT = /\bgit\b[^\n]*\bcommit\b/
 // Builders edit with the Edit/Write tools or from the shell (a heredoc, a redirect, sed -i), so
 // both count; a shell command that writes and then commits counts as an edit followed by a commit.
 // stream-json repeats an assistant message as its blocks arrive, so blocks are counted once by id.
-export function order(lines: readonly string[]): Pick<Trial, 'advisorCalls' | 'beforeFirstEdit' | 'afterLastCommit' | 'edited' | 'committed'> {
+export function order(lines: readonly string[]): Pick<Trial, 'advisorCalls' | 'beforeFirstEdit' | 'beforeLastCommit' | 'afterFirstCommit' | 'afterLastCommit' | 'edited' | 'committed'> {
   const seq: ('advisor' | 'edit' | 'commit' | 'other')[] = []
   const seen = new Set<string>()
   for (const line of lines) {
@@ -99,10 +99,13 @@ export function order(lines: readonly string[]): Pick<Trial, 'advisorCalls' | 'b
     }
   }
   const firstEdit = seq.indexOf('edit')
+  const firstCommit = seq.indexOf('commit')
   const lastCommit = seq.lastIndexOf('commit')
   return {
     advisorCalls: seq.filter(s => s === 'advisor').length,
     beforeFirstEdit: seq.slice(0, firstEdit === -1 ? seq.length : firstEdit).includes('advisor'),
+    beforeLastCommit: lastCommit !== -1 && seq.slice(0, lastCommit).includes('advisor'),
+    afterFirstCommit: firstCommit !== -1 && seq.slice(firstCommit + 1).includes('advisor'),
     afterLastCommit: lastCommit !== -1 && seq.slice(lastCommit + 1).includes('advisor'),
     edited: firstEdit !== -1,
     committed: lastCommit !== -1,
@@ -125,8 +128,16 @@ async function trial(arm: Arm, i: number): Promise<Trial> {
 function summary(results: readonly Trial[]) {
   return (a: Arm) => {
     const rs = results.filter(r => r.arm === a)
-    const rate = (k: keyof Trial) => rs.filter(r => r[k] === true).length / rs.length
-    return { trials: rs.length, beforeFirstEdit: rate('beforeFirstEdit'), afterLastCommit: rate('afterLastCommit'), anyCall: rs.filter(r => r.advisorCalls > 0).length / rs.length, meanCalls: rs.reduce((s, r) => s + r.advisorCalls, 0) / rs.length, checkPassed: rate('checkPassed'), committed: rate('committed') }
+    const count = (k: keyof Trial) => rs.filter(r => r[k] === true).length
+    const rate = (k: keyof Trial) => count(k) / rs.length
+    const keys = ['beforeFirstEdit', 'beforeLastCommit', 'afterFirstCommit', 'afterLastCommit', 'checkPassed', 'committed'] as const
+    return {
+      trials: rs.length,
+      ...Object.fromEntries(keys.map(k => [k, rate(k)])) as Record<(typeof keys)[number], number>,
+      anyCall: rs.filter(r => r.advisorCalls > 0).length / rs.length,
+      meanCalls: rs.reduce((s, r) => s + r.advisorCalls, 0) / rs.length,
+      counts: { ...Object.fromEntries(keys.map(k => [k, count(k)])), anyCall: rs.filter(r => r.advisorCalls > 0).length },
+    }
   }
 }
 
