@@ -2404,6 +2404,77 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.merged).toHaveLength(2)
   })
 
+  // 2026-12-15 (goal-loop.log 05:33:46): the ci line parked on a wait and 1.55.0 started in the same
+  // second; the ci line's kickoff then opened a turn whose wait_until parked 1.55.0 instead.
+  test('a turn opened by a milestone that is no longer current cannot record a wait on the current one (1.56.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const UNTIL = 'test -f /data/m22/final.json'
+    w.cmdExit.set(UNTIL, 1)
+    await planned($, w)
+    const kickoff1 = w.prompts.at(-1)!
+    expect(kickoff1).toContain('Milestone #1: add() returns a+b')
+    await $.turn.start({ text: kickoff1, turnId: 't1' } as never)
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: UNTIL, reason: 'M22 training' } as never)).result)).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(TICK)
+    const kickoff2 = w.prompts.at(-1)!
+    expect(kickoff2).toContain('Milestone #2: sub() returns a-b')
+    w.cmdExit.set('test -f /data/other', 1)
+    // #1's kickoff reaches the session late, after #2 started.
+    await $.turn.start({ text: kickoff1, turnId: 't1-late' } as never)
+    const stale = (await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: 'test -f /data/other', reason: 'x' } as never)) as { deny?: string }
+    expect(stale.deny).toContain('milestone #1')
+    expect(stale.deny).toContain('#2')
+    expect(stale.deny).toContain(WT2)
+    expect((await $.classic.Stop(STOP)).block).toBeDefined()
+    expect(parseQueue(w.files.get(GOALS) ?? '')[1]).toMatchObject({ mark: ' ', condition: 'sub() returns a-b' })
+    expect(parseQueue(w.files.get(GOALS) ?? '')[1]!.after).toBeUndefined()
+    // #2's own kickoff opens the next turn, and the wait it records is #2's.
+    await $.turn.start({ text: kickoff2, turnId: 't2' } as never)
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: 'test -f /data/other', reason: 'y' } as never)).result)).toContain('Wait recorded')
+  })
+
+  // 2026-12-15 05:39:17: the 1.55.0 deferral came in a turn opened by #111's kickoff while #112 ran.
+  test('a turn opened by a milestone that is no longer current cannot defer the current one (1.56.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const kickoff1 = w.prompts.at(-1)!
+    await $.turn.start({ text: kickoff1, turnId: 't1' } as never)
+    await meet($, w)
+    const kickoff2 = w.prompts.at(-1)!
+    expect(kickoff2).toContain('Milestone #2: sub() returns a-b')
+    await $.turn.start({ text: kickoff1, turnId: 't1-late' } as never)
+    const stale = (await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision' } as never)) as { deny?: string }
+    expect(stale.deny).toContain('milestone #1')
+    expect(stale.deny).toContain('#2')
+    expect((await $.classic.Stop(STOP)).block).toBeDefined()
+    expect(w.files.get(GOALS)).not.toMatch(/- \[!\] sub\(\) returns a-b/)
+    await $.turn.start({ text: kickoff2, turnId: 't2' } as never)
+    expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision' } as never)).deny).toBeUndefined()
+  })
+
+  // 2026-12-15: kickoffs for #110, #111 and #112 each reached the session after the driver had moved on.
+  test('a kickoff that is no longer current is told so in its turn, with the current milestone; the current one is not (1.56.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const kickoff1 = w.prompts.at(-1)!
+    await $.turn.start({ text: kickoff1, turnId: 't1' } as never)
+    expect(JSON.stringify(await compose($))).not.toContain('no longer current')
+    await meet($, w)
+    const kickoff2 = w.prompts.at(-1)!
+    await $.turn.start({ text: kickoff1, turnId: 't1-late' } as never)
+    const stale = JSON.stringify(await compose($))
+    expect(stale).toContain('Milestone #1 is no longer current')
+    expect(stale).toContain('#2: sub() returns a-b')
+    expect(stale).toContain(WT2)
+    await $.turn.start({ text: kickoff2, turnId: 't2' } as never)
+    expect(JSON.stringify(await compose($))).not.toContain('no longer current')
+    // A turn without a prompt (a hook's continuation) keeps the milestone of the turn it continues.
+    await $.turn.start({ text: kickoff1, turnId: 't1-later' } as never)
+    await $.turn.start({ text: '', turnId: 'cont' } as never)
+    expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
+  })
+
   test('wait_until is only for a milestone being built', async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
