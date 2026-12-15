@@ -1916,6 +1916,25 @@ describe('the loop', () => {
     expect(w.files.get(LOG)).toContain('"event":"denied"')
   })
 
+  test('a run started over a deny file with the old release line rewrites it: the builder downloads a release asset, still cannot upload one, and the person\'s own lines stay (1.63.0)', async ($, on) => {
+    const w = world(on)
+    const deny = '/repo/.claude/goal-loop.deny'
+    w.files.set(deny, ['# auto-claude: merging and releases are the driver\'s', '\\bgh\\s+pr\\s+merge\\b', '\\bgh\\s+release\\b', '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b', '# mine', '\\bcargo\\s+publish\\b', ''].join('\n'))
+    await planned($, w)
+    const lines = (w.files.get(deny) ?? '').split('\n')
+    expect(lines).not.toContain('\\bgh\\s+release\\b')
+    expect(lines.filter(l => l.includes('gh\\s+release'))).toHaveLength(1)
+    expect(lines).toContain('\\bcargo\\s+publish\\b')
+    expect(lines).toContain('# mine')
+    const bash = async (command: string) => (await $.tool.call({ tool: 'Bash', command } as never)).deny
+    expect(await bash('gh release download v0.4.2 -R owner/de-leak-rt -p "*.zip"')).toBeUndefined()
+    expect(await bash('gh release -R owner/de-leak-rt view v0.4.2')).toBeUndefined()
+    expect(await bash('gh release upload v0.4.2 a.zip')).toContain('goal-loop.deny')
+    expect(await bash('gh release -R owner/de-leak-rt create v0.5.0')).toContain('goal-loop.deny')
+    expect(await bash('cargo publish')).toContain('goal-loop.deny')
+    expect(await bash('gh pr merge 3')).toContain('goal-loop.deny')
+  })
+
   test('checkPath while a milestone is built: a climb out of the worktree and a protected file the line does not name are refused', async ($, on) => {
     const w = world(on)
     w.protectedJson = JSON.stringify({ paths: ['src/judge.py'] })

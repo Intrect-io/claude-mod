@@ -6,7 +6,7 @@
 // Test Status: run by `claude plugin test auto-claude`
 import { describe, expect, test } from 'claude-code/testing'
 import { markItem, nextPending, parseQueue } from './queue'
-import { carryLine, drillMergeReply, mergeToolRefusal, unadoptable } from './register'
+import { carryLine, DENY, drillMergeReply, mergeToolRefusal, renewDeny, unadoptable } from './register'
 import { adoptedOpen, inFlight, unfinished } from './ship'
 import { checkBash, onlyReads } from './guard'
 import type { ShipItem } from '../types'
@@ -76,5 +76,48 @@ describe('deny file on read-only commands', () => {
     expect(checkBash("grep -n '^gh pr merge' f", ctx as never)).toBeUndefined()
     expect(checkBash('gh pr merge 3', ctx as never)).toContain('goal-loop.deny')
     expect(checkBash("echo 'gh pr merge 3' | sh", ctx as never)).toContain('goal-loop.deny')
+  })
+})
+
+describe('releases in the deny file', () => {
+  const ctx = { worktree: '/repo/worktrees/goal-01', extraDeny: [...DENY] }
+  const refused = (c: string) => checkBash(c, ctx as never) !== undefined
+  test('a release is never created, uploaded to, edited or deleted (1.63.0)', () => {
+    for (const c of ['gh release create v1 a.zip', 'gh release upload v1 a.zip --clobber', 'gh release edit v1 --draft=false', 'gh release delete v1 -y', 'gh release delete-asset v1 a.zip', 'gh release', 'gh  release   create v1', 'cd x && gh release create v1']) {
+      expect([c, refused(c)]).toEqual([c, true])
+    }
+  })
+  test('a builder may view, list and download releases (1.63.0)', () => {
+    for (const c of ['gh release view v1', 'gh release list', 'gh release list --limit 5', "gh release download v1 -p '*.zip' -D /tmp/x", 'gh release view', 'cd x && gh release download v1']) {
+      expect([c, refused(c)]).toEqual([c, false])
+    }
+  })
+  test('a repo flag between release and the subcommand is read past, and a later subcommand is still refused (1.63.0)', () => {
+    for (const c of ['gh release -R owner/repo download v1', 'gh release --repo owner/repo view v1', 'gh release --repo=owner/repo list', 'gh release -Rowner/repo view v1']) {
+      expect([c, refused(c)]).toEqual([c, false])
+    }
+    for (const c of ['gh release -R owner/repo create v1', 'gh release --repo=owner/repo upload v1 a.zip', 'gh release -R view create v1', 'gh release view v1 && gh release create v2', 'gh release list-x', 'gh release download-all v1', 'gh release --verbose view create v1']) {
+      expect([c, refused(c)]).toEqual([c, true])
+    }
+  })
+  test('merging and pushing to main stay refused beside the release rule (1.63.0)', () => {
+    expect(refused('gh pr merge 3 --squash')).toBe(true)
+    expect(refused('git push origin HEAD:main')).toBe(true)
+    expect(refused('git push -u origin goal/01-x')).toBe(false)
+  })
+  test('the old release line is rewritten in place; every other line stays, and a second pass changes nothing (1.63.0)', () => {
+    const old = ['# auto-claude: merging and releases are the driver\'s', '\\bgh\\s+pr\\s+merge\\b', '\\bgh\\s+release\\b', '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b', '# mine', '\\bcargo\\s+publish\\b', ''].join('\n')
+    const renewed = renewDeny(old)
+    const lines = renewed.split('\n')
+    expect(lines).not.toContain('\\bgh\\s+release\\b')
+    expect(lines.filter(l => l === DENY[1])).toHaveLength(1)
+    expect(lines.indexOf(DENY[1])).toBe(2)
+    expect(lines).toContain('# mine')
+    expect(lines).toContain('\\bcargo\\s+publish\\b')
+    expect(lines.filter(l => l.startsWith('# auto-claude'))).toHaveLength(1)
+    expect(renewDeny(renewed)).toBe(renewed)
+    expect(renewDeny(`${old}${DENY[1]}\n`).split('\n').filter(l => l === DENY[1])).toHaveLength(1)
+    expect(renewDeny('')).toBe(`# auto-claude: merging and releases are the driver's\n${DENY.join('\n')}\n`)
+    expect(renewDeny('\\bcargo\\s+publish\\b')).toBe(`\\bcargo\\s+publish\\b\n# auto-claude: merging and releases are the driver's\n${DENY.join('\n')}\n`)
   })
 })
