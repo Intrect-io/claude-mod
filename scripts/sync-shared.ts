@@ -42,7 +42,6 @@ const LEDGER = 'auto-claude/eval/problems.json'
 const LEDGER_TARGET = 'auto-claude/hooks/problems-ledger.ts'
 const TESTS_DIR = 'auto-claude/hooks'
 
-// Test titles written as string literals: test('title', ...), with their escapes undone.
 export function testTitles(source: string): string[] {
   const titles: string[] = []
   for (const m of source.matchAll(/\btest\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)) titles.push(m[2].replace(/\\(.)/g, '$1'))

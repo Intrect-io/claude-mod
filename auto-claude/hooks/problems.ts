@@ -24,8 +24,6 @@ const MIN_REASON = 40
 
 export const pathsOf = (command: string): string[] => command.split(/\s+/).filter(t => t.includes('/'))
 
-// What is wrong with the ledger, one line per fault; empty when every entry stands.
-// `tests` are the test titles found in the mod's test files, `paths` the command paths that exist.
 export function ledgerIssues(ledger: readonly Problem[], tests: readonly string[], paths: readonly string[]): string[] {
   const issues: string[] = []
   const seen = new Set<string>()
