@@ -109,11 +109,26 @@ async function processToken($: EngineInterface): Promise<string> {
   return made
 }
 const EXCLUDES = ['.claude/auto-progress.md', '.claude/auto-plan.md', '.claude/auto-plan.*.md', '.claude/goals.*.md', '.claude/auto-claude.stop', '.claude/auto-claude.stop.cleared', '.claude/auto-claude.on', ...LOOP_EXCLUDES]
-export const DENY = ['\\bgh\\s+pr\\s+merge\\b', '\\bgh\\s+release\\b', '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b']
+// Every gh release subcommand but view, list and download, past any -R/--repo
+// before it. A flag's value is never taken for the subcommand (-R view create).
+const RELEASE_DENY = '\\bgh\\s+release\\b(?!(?:\\s+(?:-R\\s*|--repo(?:\\s+|=))\\S+)*\\s+(?:view|list|download)(?![\\w-]))'
+export const DENY = ['\\bgh\\s+pr\\s+merge\\b', RELEASE_DENY, '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b']
 const DENY_HEADER = '# auto-claude: merging and releases are the driver\'s'
+// Default lines of earlier versions, replaced where they stand.
+const RETIRED_DENY: Record<string, string> = { '\\bgh\\s+release\\b': RELEASE_DENY }
 
-export function renewDeny(text: string): string {
-  const have = new Set(text.split('\n').map(l => l.trim()))
+export function renewDeny(old: string): string {
+  const lines = old.split('\n')
+  const have = new Set(lines.map(l => l.trim()))
+  const text = lines
+    .flatMap(line => {
+      const now = RETIRED_DENY[line.trim()]
+      if (now === undefined) return [line]
+      if (have.has(now)) return []
+      have.add(now)
+      return [now]
+    })
+    .join('\n')
   const missing = DENY.filter(l => !have.has(l))
   if (missing.length === 0) return text
   const head = text === '' || text.endsWith('\n') ? text : `${text}\n`

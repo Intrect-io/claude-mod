@@ -648,6 +648,8 @@ A session that hosts a run used to refuse every merge. Measured 2026-11-22..12-0
 
 - **Choices.** Claude decides every choice itself and records it under `## Decisions`. Irreversible steps (credentials, payment, deleting data, a new public release) go through `mcp__auto-claude__defer_goal` and are never taken.
 - **Merging and deploying.** Only auto-claude merges and deploys. It adds `gh pr merge`, `gh release` and pushes to `HEAD:main` to `.claude/goal-loop.deny`, so the model is refused them.
+  - **Reading releases (1.63.0).** The `gh release` line refuses every subcommand except `view`, `list` and `download`, so a builder may fetch a release asset, and a release is still never created, edited, uploaded to or deleted. It reads past `-R owner/repo` or `--repo` between `release` and the subcommand, and never takes a flag's value for the subcommand (`gh release -R view create` is refused). A subcommand gh adds later is refused until this list names it.
+  - **Old deny files.** At run start, a deny file that still holds the old default `\bgh\s+release\b`, which refused all of `gh release`, gets the new line in its place. Every other line, including those the person added, stays where it is. A run already on keeps its file until it is started again. On 2026-12-15 at 03:43 a de-leak-rt builder fetched a release asset through `gh api`, because the old line refused even `gh release download`.
 - **Guards** (in the session running the run):
   - **Throughout the run**, including planning: AskUserQuestion, EnterPlanMode and `ProposeGoal` are refused. A session `/goal` would block the loop's stops, so `/auto-claude start` and `resume` also run `/goal clear` where the engine has `/goal`.
   - **While a milestone is built**, these are refused:
@@ -873,6 +875,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.47.0**: auto-claude's own prompts are drawn folded to their first line in the transcript, with ctrl+o for the full text
 - **1.61.0**: required checks of the default branch (rulesets, protection) that the head has not created or finished are CI not done: the PR waits, logged once as `merge-waits`, and lands once they finish; a merge refused while a check runs waits too; a refusal with nothing missing or running still holds as before
 - **1.62.0**: an accepted plan review stores the reviewed plan's Deploy, Smoke check and Scan lines (unless .claude/auto-deploy.json fixes the deploy) and tells the person the change; a deploy change by a review used to be ignored
+- **1.63.0**: the deny file's `gh release` line allows view, list and download (past `-R`/`--repo`) and refuses every other subcommand; run start rewrites the old blanket `\bgh\s+release\b` line in place and keeps the person's lines
 
 ## The loop
 
