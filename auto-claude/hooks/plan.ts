@@ -148,7 +148,7 @@ export const RUN_DONE_TOOL = 'auto_run_done'
 // The advisor is a server tool: $.tool.list() does not name it, so its presence is read from the
 // advisorModel setting and from a step that called it (claude 2.1.347, probed 2026-12-15).
 export const ADVISOR_RULE =
-  'Advisor: this session has an advisor tool. Call it once you have read the situation and before you commit to an approach (when planning: before auto_plan_ready), and again once your work is committed, before you end the turn. Weigh its advice: follow it, or write why not in the commit message (when planning: under ## Decisions).'
+  'Advisor: this session has an advisor tool. Call it twice: first once you have read the situation and before your first edit, however clear the fix looks (when planning: before auto_plan_ready), and again once your work is committed, before you end the turn. Weigh its advice: follow it, or write why not in the commit message (when planning: under ## Decisions).'
 let advisorOn = false
 export function setAdvisor(on: boolean): void {
   advisorOn = on

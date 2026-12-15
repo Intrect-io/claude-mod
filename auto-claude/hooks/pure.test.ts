@@ -1385,7 +1385,7 @@ describe('suppressions and added comments (1.26.0)', () => {
 describe('the builder consults the advisor (1.58.0)', () => {
   const CUR = { condition: 'add() returns a+b', check: 'pytest -q', worktree: '/r/worktrees/goal-1', branch: 'goal/1' } as Parameters<typeof milestoneKickoff>[0]
   test('the milestone kickoff and its resume carry the advisor rule only when the session has the tool (1.58.0)', () => {
-    expect(ADVISOR_RULE).toContain('before you commit to an approach')
+    expect(ADVISOR_RULE).toContain('before your first edit, however clear the fix looks')
     expect(ADVISOR_RULE).toContain('once your work is committed, before you end the turn')
     expect(ADVISOR_RULE).toContain('follow it, or write why not in the commit message')
     expect(milestoneKickoff(CUR, 1, undefined, true)).toContain(ADVISOR_RULE)
