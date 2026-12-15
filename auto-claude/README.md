@@ -157,7 +157,7 @@ Logged unmet verdicts showed the evaluator holding milestones for things the bui
   | held-out | 1.50.0 (last wording) | 0.83 | 0.68 |
   | held-out | 1.54.0 clause judge | 0.90 | 0.78 |
 
-  The format fix was checked on tuning cases only, and the held-out set was judged once after it. On held-out cases the clause judge reaches the 0.9 bar on false-unmet and gains 10 points on real catches. It still misses the bar there, at 0.78.
+  The format fix was checked on tuning cases only, and the held-out set was judged once after it. On held-out cases the clause judge reaches the 0.9 bar on false-unmet and gains 10 points on real catches. The 0.9 bar on real catches is not yet met: 1.54.0 ships at 0.78 because the 1.47.0 prompt it replaces is at 0.42 on the same cases. The next rung is to label a fresh held-out set, so the misses on this one can be studied as tuning cases.
 
 ## The diff judge
 
