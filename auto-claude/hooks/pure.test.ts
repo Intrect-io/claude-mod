@@ -12,13 +12,13 @@ import type { ShipState } from '../types'
 import { ciEvent, cycleLine, DAY_MS, dayCapHit, dueSources, eventLines, failedRuns, issueEvent, lineGhIssues, MAX_EVENT_LINES, nextRunBlock, nextTimers, openIssues, recentMerges, sourcesOf, withCycle } from './standby'
 import { hostLoadWait } from './plan'
 import { addedLines, classifyDiff, commentsAdded, suppressionsAdded } from './verify'
-import { commentFindings, commentPassText, DEFER_CATEGORIES, deferRule, FLOOR_LINE, kickoffText as milestoneKickoff, loopPolicy, paceLine, problemInput, WORKFLOW_RULE } from './loop'
+import { commentFindings, commentPassText, DEFER_CATEGORIES, deferRule, FLOOR_LINE, kickoffText as milestoneKickoff, loopPolicy, paceLine, problemInput, retryText, WORKFLOW_RULE } from './loop'
 import { BUILTIN_PROTECTED, diffAction, globToRegExp, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
 import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, FIX_TITLE, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
-import { AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
+import { ADVISOR_RULE, AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
 import { age, liveLabel } from './live'
@@ -1379,6 +1379,28 @@ describe('suppressions and added comments (1.26.0)', () => {
     const k = milestoneKickoff({ condition: 'add() returns a+b', check: 'pytest -q', worktree: '/r/worktrees/goal-1', branch: 'goal/1' } as Parameters<typeof milestoneKickoff>[0], 1)
     expect(k).toContain(FLOOR_LINE)
     expect(FLOOR_LINE).toContain('amending the last commit if the code was committed first')
+  })
+})
+
+describe('the builder consults the advisor (1.58.0)', () => {
+  const CUR = { condition: 'add() returns a+b', check: 'pytest -q', worktree: '/r/worktrees/goal-1', branch: 'goal/1' } as Parameters<typeof milestoneKickoff>[0]
+  test('the milestone kickoff and its resume carry the advisor rule only when the session has the tool (1.58.0)', () => {
+    expect(ADVISOR_RULE).toContain('before you commit to an approach, that is before your first edit, however clear the fix looks')
+    expect(ADVISOR_RULE).toContain('once your work is committed, before you end the turn')
+    expect(ADVISOR_RULE).toContain('follow it, or write why not in the commit message')
+    expect(milestoneKickoff(CUR, 1, undefined, true)).toContain(ADVISOR_RULE)
+    expect(milestoneKickoff(CUR, 1, undefined, false)).not.toContain('advisor')
+    expect(milestoneKickoff(CUR, 1)).not.toContain('advisor')
+  })
+  test('the retry prompt carries the advisor rule only when the session has the tool (1.58.0)', () => {
+    expect(retryText(CUR, 1, 1, ['x'], true)).toContain(ADVISOR_RULE)
+    expect(retryText(CUR, 1, 1, ['x'], false)).not.toContain('advisor')
+  })
+  test('the planning kickoff asks for the advisor before auto_plan_ready only when the session has the tool (1.58.0)', () => {
+    expect(ADVISOR_RULE).toContain('when planning: before auto_plan_ready')
+    expect(kickoffText('finish the CLI', 'origin/main', false, undefined, undefined, undefined, true)).toContain(ADVISOR_RULE)
+    expect(kickoffText('finish the CLI', 'origin/main', false, undefined, undefined, undefined, false)).not.toContain('advisor')
+    expect(kickoffText('finish the CLI', 'origin/main')).not.toContain('advisor')
   })
 })
 

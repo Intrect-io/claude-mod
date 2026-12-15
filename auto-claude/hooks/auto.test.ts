@@ -42,6 +42,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     proc: 'p1',
     // Environment variables the session sees besides HOME and AUTO_CLAUDE_PROCESS (AUTO_CLAUDE_DRILL...).
     env: {} as Record<string, string>,
+    // The merged settings the session reads ($.settings.read).
+    settings: {} as Record<string, unknown>,
     // Commands the engine has (/goal where it exists).
     commandNames: [] as string[],
     runs: [] as string[],
@@ -197,6 +199,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
     w.files.set(e.path, e.text)
     w.writes.set(e.path, (w.writes.get(e.path) ?? 0) + 1)
     return { value: undefined }
+  })
+  on('settings.read', (_, e) => {
+    const key = (e as { key?: string }).key
+    return { value: key === undefined ? w.settings : w.settings[key] } as never
   })
   on('prompt.submit', (_, e) => {
     w.prompts.push(e.text)
@@ -2507,6 +2513,29 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
     await $.turn.start({ text: `The auto-claude plugin sent a message:\n${continuing2}`, turnId: 't2-framed' } as never)
     expect(JSON.stringify(await compose($))).not.toContain('no longer current')
+  })
+
+  test('the kickoff carries the advisor rule when the settings name an advisor model or a step called the advisor, and not otherwise (1.58.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    expect(w.prompts.at(-1)).toContain('Milestone #1')
+    expect(w.prompts.at(-1)).not.toContain('advisor')
+    w.settings.advisorModel = 'fable'
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await meet($, w)
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+    expect(w.prompts.at(-1)).toContain('Advisor: this session has an advisor tool')
+  })
+
+  test('an advisor model set while the session runs reaches the next kickoff without a new session start (1.58.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    expect(w.prompts.at(-1)).not.toContain('advisor')
+    w.settings.advisorModel = 'fable'
+    await turnStart($)
+    await meet($, w)
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+    expect(w.prompts.at(-1)).toContain('Advisor: this session has an advisor tool')
   })
 
   test('wait_until is only for a milestone being built', async ($, on) => {
