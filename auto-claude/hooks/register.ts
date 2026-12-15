@@ -114,15 +114,14 @@ const EXCLUDES = ['.claude/auto-progress.md', '.claude/auto-plan.md', '.claude/a
 const RELEASE_DENY = '\\bgh\\s+release\\b(?!(?:\\s+(?:-R\\s*|--repo(?:\\s+|=))\\S+)*\\s+(?:view|list|download)(?![\\w-]))'
 export const DENY = ['\\bgh\\s+pr\\s+merge\\b', RELEASE_DENY, '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b']
 const DENY_HEADER = '# auto-claude: merging and releases are the driver\'s'
-// Default lines of earlier versions, replaced where they stand.
-const RETIRED_DENY: Record<string, string> = { '\\bgh\\s+release\\b': RELEASE_DENY }
+const RETIRED_DENY = new Map([['\\bgh\\s+release\\b', RELEASE_DENY]])
 
 export function renewDeny(old: string): string {
   const lines = old.split('\n')
   const have = new Set(lines.map(l => l.trim()))
   const text = lines
     .flatMap(line => {
-      const now = RETIRED_DENY[line.trim()]
+      const now = RETIRED_DENY.get(line.trim())
       if (now === undefined) return [line]
       if (have.has(now)) return []
       have.add(now)

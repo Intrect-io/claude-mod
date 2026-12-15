@@ -83,7 +83,7 @@ describe('releases in the deny file', () => {
   const ctx = { worktree: '/repo/worktrees/goal-01', extraDeny: [...DENY] }
   const refused = (c: string) => checkBash(c, ctx as never) !== undefined
   test('a release is never created, uploaded to, edited or deleted (1.63.0)', () => {
-    for (const c of ['gh release create v1 a.zip', 'gh release upload v1 a.zip --clobber', 'gh release edit v1 --draft=false', 'gh release delete v1 -y', 'gh release delete-asset v1 a.zip', 'gh release', 'gh  release   create v1', 'cd x && gh release create v1']) {
+    for (const c of ['gh release create v1 a.zip', 'gh release upload v1 a.zip --clobber', 'gh release edit v1 --draft=false', 'gh release delete v1 -y', 'gh release delete-asset v1 a.zip', 'gh release', 'gh  release   create v1', 'cd x && gh release create v1', 'gh release publish v1']) {
       expect([c, refused(c)]).toEqual([c, true])
     }
   })
@@ -118,6 +118,8 @@ describe('releases in the deny file', () => {
     expect(renewDeny(renewed)).toBe(renewed)
     expect(renewDeny(`${old}${DENY[1]}\n`).split('\n').filter(l => l === DENY[1])).toHaveLength(1)
     expect(renewDeny('')).toBe(`# auto-claude: merging and releases are the driver's\n${DENY.join('\n')}\n`)
+    const odd = `constructor\n__proto__\ntoString\n# auto-claude: merging and releases are the driver's\n${DENY.join('\n')}\n`
+    expect(renewDeny(odd)).toBe(odd)
     expect(renewDeny('\\bcargo\\s+publish\\b')).toBe(`\\bcargo\\s+publish\\b\n# auto-claude: merging and releases are the driver's\n${DENY.join('\n')}\n`)
   })
 })
