@@ -17,6 +17,11 @@ failed=()
 
 plain() { perl -pe 's/\e\[[0-9;]*[A-Za-z]//g'; }
 
+# `claude plugin test` loses what it wrote past about 64 KB when its stdout is a pipe the reader
+# drains slower than it writes (measured with 2.1.347), so its output goes to a file.
+runlog=$(mktemp)
+trap 'rm -f "$runlog"' EXIT
+
 mods=()
 for dir in */; do
   dir=${dir%/}
@@ -40,9 +45,9 @@ for mod in "${mods[@]}"; do
     failed+=("$mod validate")
   fi
   echo "== $mod: test"
-  raw=$(claude plugin test "$mod" 2>&1)
+  claude plugin test "$mod" > "$runlog" 2>&1
   rc=$?
-  out=$(printf '%s\n' "$raw" | plain)
+  out=$(plain < "$runlog")
   passes=$(printf '%s\n' "$out" | sed -n 's/^ *\([0-9][0-9]*\) pass *$/\1/p' | tail -1)
   fails=$(printf '%s\n' "$out" | sed -n 's/^ *\([0-9][0-9]*\) fail *$/\1/p' | tail -1)
   printf '%s\n' "$out" | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail) *$' || true
