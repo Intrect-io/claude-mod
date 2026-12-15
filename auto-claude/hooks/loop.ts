@@ -257,7 +257,31 @@ export function setOnFinish(f: (() => void) | undefined): void {
   onFinish = f
 }
 
-export type LogEvent = 'start' | 'resume' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
+// The milestone the turn's prompt was written for. The engine delivers a
+// plugin's prompt only once the session is idle, so a kickoff can arrive after
+// the driver has parked, deferred or finished its milestone and started the
+// next one (2026-12-15: #110, #111 and #112). A turn with no prompt (a hook's
+// continuation) belongs to the turn it continues; any other prompt to none.
+let turnMilestone: number | undefined
+export function noteTurnPrompt(text: string | undefined): void {
+  if (text === undefined) {
+    turnMilestone = undefined
+    return
+  }
+  if (text === '') return
+  const m = text.match(/^\[auto-claude loop\] (?:Continuing [^\n]*\n\n\[auto-claude loop\] )?Milestone #(\d+):/)
+  turnMilestone = m === null ? undefined : Number(m[1])
+}
+
+// Undefined when the turn may act on the loop's milestone; else why not.
+export function staleTurn(rec: LoopRecord | undefined): string | undefined {
+  if (turnMilestone === undefined || rec === undefined) return undefined
+  if (rec.current !== undefined && rec.seq === turnMilestone) return undefined
+  const now = rec.current === undefined ? 'no milestone is being built now (the loop is waiting or done)' : `the current one is #${rec.seq}: ${clip(rec.current.condition, 160)} (worktree ${rec.current.worktree})`
+  return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and ${now}. Do not act on #${turnMilestone}: nothing it asks applies now.`
+}
+
+export type LogEvent = 'start' | 'resume' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -437,6 +461,15 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
     return below
   }
 
+  // A turn opened by an earlier milestone's late kickoff: its work is not this
+  // milestone's, so nothing is judged or counted; the turn is handed the current kickoff.
+  const stale = staleTurn(rec)
+  if (stale !== undefined && rec.current !== undefined) {
+    await appendLog($, view.repoRoot, { event: 'stale-turn', goal: goal.condition.slice(0, 80), turn: turnMilestone })
+    turnMilestone = rec.seq
+    return { ...below, block: `${stale} Nothing was judged or counted.\n\n${kickoffText(rec.current, rec.seq, await paceFor($, view.repoRoot, rec.current))}` }
+  }
+
   // 0. A commit still running in the background (commitInFlight) with the
   // worktree not yet clean: nothing is run or counted until it lands, so the
   // check does not race the commit's own hook either.
@@ -580,6 +613,8 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
   const goal = await read($, goalAtom)
   const view = await read($, viewAtom)
   if (goal === null || view === null) return { deny: `${WAIT_TOOL_ID} is only for milestones of a running auto-claude loop.` }
+  const staleWait = staleTurn(await readLoop($, view.repoRoot))
+  if (staleWait !== undefined) return { deny: `${staleWait} Nothing was recorded: end this turn, and its Stop hands you the current milestone's kickoff.` }
   if (until === '') return { deny: 'until is required: a shell command that exits 0 once what you wait for is done (e.g. grep -q "DONE" ~/data/x/cache.log).' }
   if (reason === '') return { deny: 'reason is required.' }
   const refs = worktreeRefs(`${until} ${alive} ${progress}`)
@@ -603,7 +638,10 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
 export async function deferCall($: EngineInterface, reasonRaw: unknown, categoryRaw?: unknown): Promise<{ deny: string } | { result: string }> {
   const reason = typeof reasonRaw === 'string' ? reasonRaw.trim() : ''
   const goal = await read($, goalAtom)
-  if (goal === null || (await read($, viewAtom)) === null) return { deny: `${DEFER_TOOL_ID} is only for milestones of a running auto-claude loop.` }
+  const view = await read($, viewAtom)
+  if (goal === null || view === null) return { deny: `${DEFER_TOOL_ID} is only for milestones of a running auto-claude loop.` }
+  const staleDefer = staleTurn(await readLoop($, view.repoRoot))
+  if (staleDefer !== undefined) return { deny: `${staleDefer} Nothing was deferred: end this turn, and its Stop hands you the current milestone's kickoff.` }
   if (goal.checks < deferAfter) {
     return { deny: `Too early to defer: only ${goal.checks} failed check(s). Keep working; defer only an external blocker after ${deferAfter} failed checks.` }
   }

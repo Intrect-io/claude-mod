@@ -2423,10 +2423,14 @@ describe('waits on compute (:: after:, wait_until)', () => {
     // #1's kickoff reaches the session late, after #2 started.
     await $.turn.start({ text: kickoff1, turnId: 't1-late' } as never)
     const stale = (await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: 'test -f /data/other', reason: 'x' } as never)) as { deny?: string }
-    expect(stale.deny).toContain('milestone #1')
+    expect(stale.deny).toContain('Milestone #1 is no longer current')
     expect(stale.deny).toContain('#2')
     expect(stale.deny).toContain(WT2)
-    expect((await $.classic.Stop(STOP)).block).toBeDefined()
+    const handed = String((await $.classic.Stop(STOP)).block)
+    expect(handed).toContain('Nothing was judged or counted')
+    expect(handed).toContain('Milestone #2: sub() returns a-b')
+    expect(w.files.get(LOG)).not.toContain('"event":"unmet"')
+    expect(w.files.get(LOG)).toContain('"event":"stale-turn"')
     expect(parseQueue(w.files.get(GOALS) ?? '')[1]).toMatchObject({ mark: ' ', condition: 'sub() returns a-b' })
     expect(parseQueue(w.files.get(GOALS) ?? '')[1]!.after).toBeUndefined()
     // #2's own kickoff opens the next turn, and the wait it records is #2's.
@@ -2434,7 +2438,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: 'test -f /data/other', reason: 'y' } as never)).result)).toContain('Wait recorded')
   })
 
-  // 2026-12-15 05:39:17: the 1.55.0 deferral came in a turn opened by #111's kickoff while #112 ran.
+  // defer_goal reads the current milestone the same way wait_until does (goal-loop.log 2026-12-15 05:35:52).
   test('a turn opened by a milestone that is no longer current cannot defer the current one (1.56.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
@@ -2445,11 +2449,12 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(kickoff2).toContain('Milestone #2: sub() returns a-b')
     await $.turn.start({ text: kickoff1, turnId: 't1-late' } as never)
     const stale = (await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision' } as never)) as { deny?: string }
-    expect(stale.deny).toContain('milestone #1')
+    expect(stale.deny).toContain('Milestone #1 is no longer current')
     expect(stale.deny).toContain('#2')
     expect((await $.classic.Stop(STOP)).block).toBeDefined()
     expect(w.files.get(GOALS)).not.toMatch(/- \[!\] sub\(\) returns a-b/)
-    await $.turn.start({ text: kickoff2, turnId: 't2' } as never)
+    // The Stop handed the turn #2's kickoff, so the turn it continues into is #2's.
+    await $.turn.start({ text: '', turnId: 'cont' } as never)
     expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision' } as never)).deny).toBeUndefined()
   })
 
