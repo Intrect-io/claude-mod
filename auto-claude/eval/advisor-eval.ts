@@ -8,6 +8,7 @@
 // Dependencies: claude (headless -p, stream-json), bun, git, node (the trial's check).
 // Test Status: run by hand for 1.58.0; the row is its evidence.
 // Usage: bun eval/advisor-eval.ts [trials=5] [model=sonnet] [concurrency=4]
+//   bun eval/advisor-eval.ts --reparse <logDir> re-reads a finished run's transcripts.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,7 +28,6 @@ const model = process.argv[3] ?? 'sonnet'
 const concurrency = Number(process.argv[4] ?? 4)
 const runsPath = join(import.meta.dir, 'advisor-runs.json')
 const logDir = join(homedir(), '.cache', 'advisor-eval', new Date().toISOString().replace(/[:.]/g, '-'))
-mkdirSync(logDir, { recursive: true })
 
 const SLUG = `export function slugify(text) {
   return text.toLowerCase().replace(/ /g, '-')
@@ -67,19 +67,35 @@ async function repo(arm: Arm, i: number): Promise<{ dir: string; branch: string 
   return { dir, branch }
 }
 
-type Block = { type: string; name?: string; input?: { command?: string } }
+type Block = { type: string; id?: string; name?: string; input?: { command?: string } }
 
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const SHELL_WRITE = /(^|[^0-9&>])>>?\s*(?!\/dev\/null|&)[\w./~-]|\btee\b|\bsed\s+-i|\bperl\s+-\w*i/
+const COMMIT = /\bgit\b[^\n]*\bcommit\b/
+
+// Builders edit with the Edit/Write tools or from the shell (a heredoc, a redirect, sed -i), so
+// both count; a shell command that writes and then commits counts as an edit followed by a commit.
+// stream-json repeats an assistant message as its blocks arrive, so blocks are counted once by id.
 export function order(lines: readonly string[]): Pick<Trial, 'advisorCalls' | 'beforeFirstEdit' | 'afterLastCommit' | 'edited' | 'committed'> {
   const seq: ('advisor' | 'edit' | 'commit' | 'other')[] = []
+  const seen = new Set<string>()
   for (const line of lines) {
     let ev: { type?: string; message?: { content?: Block[] } }
     try { ev = JSON.parse(line) } catch { continue }
     if (ev.type !== 'assistant') continue
     for (const b of ev.message?.content ?? []) {
-      if (b.type === 'server_tool_use' && b.name === 'advisor') seq.push('advisor')
-      else if (b.type === 'tool_use' && (b.name === 'Edit' || b.name === 'Write' || b.name === 'MultiEdit' || b.name === 'NotebookEdit')) seq.push('edit')
-      else if (b.type === 'tool_use' && b.name === 'Bash' && /\bgit\b[^\n]*\bcommit\b/.test(b.input?.command ?? '')) seq.push('commit')
-      else if (b.type === 'tool_use') seq.push('other')
+      if (b.type !== 'server_tool_use' && b.type !== 'tool_use') continue
+      if (b.id !== undefined) {
+        if (seen.has(b.id)) continue
+        seen.add(b.id)
+      }
+      const command = b.name === 'Bash' ? b.input?.command ?? '' : ''
+      if (b.type === 'server_tool_use') seq.push(b.name === 'advisor' ? 'advisor' : 'other')
+      else if (EDIT_TOOLS.has(b.name ?? '')) seq.push('edit')
+      else if (SHELL_WRITE.test(command) || COMMIT.test(command)) {
+        if (SHELL_WRITE.test(command)) seq.push('edit')
+        if (COMMIT.test(command)) seq.push('commit')
+      } else seq.push('other')
     }
   }
   const firstEdit = seq.indexOf('edit')
@@ -106,28 +122,36 @@ async function trial(arm: Arm, i: number): Promise<Trial> {
   return { arm, i, ...order(out.split('\n')), checkPassed: check.code === 0, seconds: Math.round((Date.now() - started) / 1000), log }
 }
 
-if (import.meta.main) {
-  const jobs: [Arm, number][] = []
-  for (let i = 0; i < trials; i++) jobs.push(['withRule', i], ['withoutRule', i])
-  const results: Trial[] = []
-  let next = 0
-  await Promise.all(Array.from({ length: concurrency }, async () => {
-    while (next < jobs.length) {
-      const [arm, i] = jobs[next++]!
-      const t = await trial(arm, i)
-      results.push(t)
-      console.log(JSON.stringify(t))
-    }
-  }))
-  const arm = (a: Arm) => {
+function summary(results: readonly Trial[]) {
+  return (a: Arm) => {
     const rs = results.filter(r => r.arm === a)
     const rate = (k: keyof Trial) => rs.filter(r => r[k] === true).length / rs.length
     return { trials: rs.length, beforeFirstEdit: rate('beforeFirstEdit'), afterLastCommit: rate('afterLastCommit'), anyCall: rs.filter(r => r.advisorCalls > 0).length / rs.length, meanCalls: rs.reduce((s, r) => s + r.advisorCalls, 0) / rs.length, checkPassed: rate('checkPassed'), committed: rate('committed') }
   }
+}
+
+function readRuns(): { logs?: string; perTrial?: Omit<Trial, 'log'>[] }[] {
+  try { return JSON.parse(readFileSync(runsPath, 'utf8')) } catch { return [] }
+}
+
+// --reparse <logDir> reads a finished run's transcripts again with the current order() and
+// replaces that run's row, keeping each trial's check result and time.
+if (import.meta.main && process.argv[2] === '--reparse') {
+  const dir = process.argv[3]!
+  const runs = readRuns()
+  const at = runs.findIndex(r => r.logs === dir)
+  if (at === -1) throw new Error(`no row with logs ${dir}`)
+  const old = runs[at] as { perTrial: Omit<Trial, 'log'>[] } & Record<string, unknown>
+  const results = old.perTrial.map(t => ({ ...t, ...order(readFileSync(join(dir, `${t.arm}-${t.i}.jsonl`), 'utf8').split('\n')), log: '' }))
+  const arm = summary(results)
+  runs[at] = { ...old, withRule: arm('withRule'), withoutRule: arm('withoutRule'), perTrial: results.map(({ log: _, ...r }) => r), reparsedAt: new Date().toISOString() }
+  writeFileSync(runsPath, JSON.stringify(runs, null, 2) + '\n')
+  console.log(JSON.stringify({ withRule: arm('withRule'), withoutRule: arm('withoutRule') }))
+} else if (import.meta.main) {
+  mkdirSync(logDir, { recursive: true })
+  const arm = summary(results)
   const row = { at: new Date().toISOString(), model, trials, withRule: arm('withRule'), withoutRule: arm('withoutRule'), perTrial: results.map(({ log: _, ...r }) => r), logs: logDir }
-  let runs: unknown[] = []
-  try { runs = JSON.parse(readFileSync(runsPath, 'utf8')) } catch {}
-  writeFileSync(runsPath, JSON.stringify([...runs, row], null, 2) + '\n')
+  writeFileSync(runsPath, JSON.stringify([...readRuns(), row], null, 2) + '\n')
   writeFileSync(join(logDir, 'DONE'), JSON.stringify(row, null, 2))
   console.log(JSON.stringify({ withRule: row.withRule, withoutRule: row.withoutRule }))
 }
