@@ -219,7 +219,7 @@ export function kickoffText(hint: string, base: string, noRemote = false, fixedD
   ].join('\n')
 }
 
-export function replanText(round: number, finalCheck: string, output: string, linearBrief?: string): string {
+export function replanText(round: number, finalCheck: string, output: string, linearBrief?: string, advisor = advisorOn): string {
   return [
     `[auto-claude] Round ${round}: the queue is done, but the final check still fails.`,
     `Final check: ${finalCheck}`,
@@ -229,6 +229,7 @@ export function replanText(round: number, finalCheck: string, output: string, li
     '```',
     ...(linearBrief !== undefined ? [linearBrief] : []),
     'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Do not plan lines that only scrape the failing output past the check: find why the plan fell short, plan each line to clear its gap with margin (the general case, not the one failing case), and hold its check to the Goal\'s top rung. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
+    ...(advisor ? [ADVISOR_RULE] : []),
     `Then call mcp__auto-claude__${READY_TOOL}; the run continues with them. Decide yourself; nobody is watching.`,
   ].join('\n')
 }
@@ -270,7 +271,7 @@ export function reviewChanges(snap: ReviewSnapshot, plan: string | undefined, qu
   return errors
 }
 
-export function reviewText(why: string, merged: readonly string[], defaultRef: string): string {
+export function reviewText(why: string, merged: readonly string[], defaultRef: string, advisor = advisorOn): string {
   return [
     `[auto-claude] Plan review: ${why}. Before the next milestone starts, check that the run still heads for its aim.`,
     `1. Read ## Goal and ## Decisions in .claude/auto-plan.md, .claude/goals.md, and what landed since (\`git log --oneline -20 ${defaultRef}\`).`,
@@ -279,6 +280,7 @@ export function reviewText(why: string, merged: readonly string[], defaultRef: s
     '   Then climb: is a pending line aimed lower than the Goal\'s top rung, or below what the merged work showed is possible (read the "next rung" notes in the commit messages)? Raise its end state and its check, ask the same of the raised line, and stop only where the next rise needs the person or has no runnable check. Higher means further toward the Goal, never features it did not ask for: those you remove as drift.',
     '3. Change only the pending lines in goals.md (edit, reorder, remove, add). Leave ## Goal, the Final check, Deploy, Smoke check and CodeQL lines, and every done or blocked line as they are; auto_plan_ready refuses a review that changes them.',
     '4. Under ## Decisions write one dated line: what you checked and what you changed, or "no change" and why.',
+    ...(advisor ? [ADVISOR_RULE] : []),
     `Then call mcp__auto-claude__${READY_TOOL}; the run goes on. Decide yourself; nobody is watching.`,
   ].join('\n')
 }

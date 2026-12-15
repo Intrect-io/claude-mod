@@ -475,6 +475,39 @@ describe('a run, local CI', () => {
     expect(w.prompts.some(p => p.includes('the final check still fails'))).toBe(true)
   })
 
+  test('a round-2 replan carries the advisor rule when the settings name an advisor model (1.59.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.settings.advisorModel = 'fable'
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w, () => {
+      w.checkExit = 1
+      w.freshExit = 0
+      w.runList = '0'
+    })
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    const replan = w.prompts.find(p => p.includes('Round 2: the queue is done, but the final check still fails'))
+    expect(replan).toBeDefined()
+    expect(replan).toContain('Advisor: this session has an advisor tool')
+  })
+
+  test('a round-2 replan says nothing of an advisor when the settings name none (1.59.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w, () => {
+      w.checkExit = 1
+      w.freshExit = 0
+      w.runList = '0'
+    })
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    const replan = w.prompts.find(p => p.includes('Round 2: the queue is done, but the final check still fails'))
+    expect(replan).toBeDefined()
+    expect(replan).not.toContain('advisor')
+  })
+
   test('a loop log at its 2000-line cap still yields every new event', async ($, on) => {
     const w = world(on)
     w.files.set(LOG, `${Array.from({ length: 2000 }, (_, i) => JSON.stringify({ ts: `t${i}`, event: 'denied' })).join('\n')}\n`)
