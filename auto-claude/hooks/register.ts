@@ -22,7 +22,7 @@ import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markP
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, noteTurnPrompt, staleTurn, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
-import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, wakeDue } from './ship'
+import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
@@ -1071,8 +1071,20 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
           const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', ...how], wt)
           if (merged.exitCode !== 0) {
             // The reply may be lost after GitHub merged it (measured: a 502): asked again before it counts as a failure.
-            const again = mergeable((await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable'], wt)).stdout)
-            if (!again.merged) return { r, item: update({ note: `merge failed: ${out(merged)}` }) }
+            const viewed = (await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,mergeStateStatus,statusCheckRollup'], wt)).stdout
+            const again = mergeable(viewed)
+            if (!again.merged) {
+              // Refused while checks of the head still run (a ruleset's required checks): CI is not done, so wait.
+              const running = unfinishedChecks(viewed) ?? []
+              if (running.length > 0) {
+                if (item.mergeWaitAt === undefined) {
+                  await appendLog($, r.root, { event: 'merge-waits', run: r.startedAt, goal: item.goal, pr: item.pr, running: running.slice(0, 10), refusal: out(merged).slice(0, 200) })
+                  await tell($, r, `PR #${item.pr ?? '?'}: GitHub refused the merge while ${running.length} check(s) still run (${running.slice(0, 3).join(', ')}${running.length > 3 ? ', …' : ''}); it waits for them`)
+                }
+                return { r, item: update({ note: undefined, mergeWaitAt: item.mergeWaitAt ?? now }) }
+              }
+              return { r, item: update({ note: `merge failed: ${out(merged)}` }) }
+            }
           }
         }
       }

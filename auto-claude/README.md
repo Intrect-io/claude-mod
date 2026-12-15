@@ -48,6 +48,7 @@ goal-mode merged into auto-claude in 1.0.0 (see "From goal-mode" below). Its loo
    - **github**: push, `gh pr create`, wait for `gh pr checks --required`, re-read the PR state, then `gh pr merge --squash --delete-branch`.
      - Only required checks decide. A failing check that is not required does not block the merge. Where no check is required, every check counts.
      - A merge whose reply is lost (a 502 after GitHub merged it) is looked up again and counts as merged.
+     - **A merge refused while checks still run (1.61.0).** A ruleset can require checks that `gh pr checks --required` does not list. GitHub then refuses the merge ("the base branch policy prohibits the merge") while those checks run. When a merge is refused, the driver reads the head's `statusCheckRollup`. If any check run is not `COMPLETED`, or any status context is `PENDING` or `EXPECTED`, the PR is waiting on CI, not failing. No note is counted toward the stall question or the hold. The wait is logged once (`merge-waits`, with the running checks) and told once, and the PR lands on the first tick after they finish. The CI-stuck limit still bounds the wait: one re-run at 90 min, then a hold. A refusal with no unfinished check (a required review, say) is a note and is asked about and held as before. This was measured on de-artifact PR #646 (2026-12-15): it was held at 10:26Z as "the same error 102 checks in a row" while `test`, `build (linux)` and `test (windows)` of its `main-merge-gate` ruleset still ran.
    - **local**: run the milestone's check, rebase onto `origin/<default>`, push to it.
    - Right before landing, the milestone's check runs once more in a **fresh checkout**: a detached worktree at `worktrees/auto-verify`, made from the branch head fetched from origin (github) or from the rebased commit (local). A check that passes only in the builder's worktree becomes a fix goal, like a red CI.
    - When CI fails or the PR conflicts, auto-claude appends a fix goal built on the milestone's branch (`:: base: goal/NN-…`), and the loop builds that next. After 3 failures the milestone is held.
@@ -863,6 +864,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.45.0**: the status piece and `/auto-claude status` count milestones as the graph header; a `[!]` wait reads `blocked`, and the summary counts blocked apart from held; status names PR states with the graph's words
 - **1.46.0**: a pane outside the session that drives the run says `drawn Nm ago` and `/auto-claude graph` names it a snapshot; the driving session renews the stamp each pulse; an orphaned run's pane carries `!stalled: orphaned <age>` and the piece `!auto·orphaned <age>`
 - **1.47.0**: auto-claude's own prompts are drawn folded to their first line in the transcript, with ctrl+o for the full text
+- **1.61.0**: a merge GitHub refuses while checks of the PR's head still run (a ruleset's required checks) is waited for, logged once as `merge-waits`, and lands once they finish; a refusal with nothing unfinished still holds as before
 
 ## The loop
 

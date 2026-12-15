@@ -1087,8 +1087,9 @@ describe('a run, github CI', () => {
     w.rollup = FINISHED
     w.mergeRefused = false
     await w.clock.advance(TICK)
-    await w.clock.advance(TICK)
-    expect(w.merged).toHaveLength(1)
+    // Milestone 1 lands (milestone 2, stacked on it, may follow in the same ticks).
+    expect(w.merged[0]).toContain('gh pr merge 7')
+    expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b/)
     expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
   })
 

@@ -33,6 +33,8 @@ export type ShipItem = {
   // Rebased by the driver after it was built: pushed with --force-with-lease
   // (the session may have pushed the branch before the rebase).
   rebased?: boolean
+  // When GitHub first refused its merge while checks of its head still ran (1.61.0): waited for, not a note.
+  mergeWaitAt?: number
   // When the session model was given this item's repeating error (shipRemedy).
   askedAt?: number
   // The repair of a broken deploy: it ships ahead of every stacked milestone.

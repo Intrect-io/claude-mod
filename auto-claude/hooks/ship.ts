@@ -123,6 +123,21 @@ export function mergeable(json: string): { open: boolean; merged: boolean; confl
   }
 }
 
+// The checks of a PR's head that have not finished, by name, from `gh pr view --json statusCheckRollup`;
+// undefined when the reply does not parse. A ruleset can require checks that `gh pr checks --required`
+// does not list, so GitHub refuses the merge while they run (de-artifact #646, 1.61.0).
+export function unfinishedChecks(json: string): string[] | undefined {
+  try {
+    const v = JSON.parse(json) as { statusCheckRollup?: Array<{ name?: string; context?: string; status?: string; state?: string }> }
+    if (!Array.isArray(v.statusCheckRollup)) return undefined
+    return v.statusCheckRollup
+      .filter(c => (c.status !== undefined && c.status !== '' ? c.status !== 'COMPLETED' : c.state === 'PENDING' || c.state === 'EXPECTED'))
+      .map(c => c.name ?? c.context ?? '?')
+  } catch {
+    return undefined
+  }
+}
+
 // Checks that are red only because they were cancelled (the driver's own
 // re-run cancels what was queued): pending, while the re-run takes over.
 export function onlyCancelled(json: string): boolean {
