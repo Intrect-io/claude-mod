@@ -6,7 +6,7 @@
 // Test Status: run by `claude plugin test auto-claude`
 import { describe, expect, test } from 'claude-code/testing'
 import { FOUND_PATHS, FOUND_TESTS, LEDGER } from './problems-ledger'
-import { ledgerIssues } from './problems'
+import { ledgerIssues, passedTitles, problemEvents, scanIssues } from './problems'
 import type { Problem } from './problems'
 
 const GUARD = 'a turn opened by a milestone that is no longer current cannot record a wait on the current one (1.56.0)'
@@ -40,5 +40,48 @@ describe('the problems ledger (problems)', () => {
     expect(issues([{ ...outside, reason: 'runner' }])).toEqual(['Neuro|2026-12-15T11:11:08Z: outside without a reason of at least one sentence'])
     expect(issues([{ ...outside, disposition: 'open', reason: undefined }])).toEqual(['Neuro|2026-12-15T11:11:08Z: open without a reason of at least one sentence'])
     expect(issues([{ ...outside, detail: 'x'.repeat(201) }])).toEqual(['Neuro|2026-12-15T11:11:08Z: detail is over 200 characters'])
+  })
+})
+
+describe('the problems scan (problems)', () => {
+  const FROM = '2026-12-01T00:00:00Z'
+  const UNTIL = '2026-12-16T09:15:00Z'
+  const ev = (ts: string, kind = 'harness', detail = 'the guard refused a shared path') => JSON.stringify({ ts, event: 'problem', kind, detail })
+  const other = JSON.stringify({ ts: '2026-12-15T00:30:00Z', event: 'met', goal: 'g' })
+  const live = { repo: 'claude-mod', text: [other, ev('2026-12-15T00:33:39Z'), '{"ts":"2026-12-15T01:00:00Z","event":"prob'].join('\n') }
+  const snap = { repo: 'claude-mod', text: [ev('2026-12-14T10:00:00Z'), ev('2026-12-15T00:33:39Z')].join('\n') }
+  const pass = `(pass) waits on compute (:: after:, wait_until) > ${GUARD} [101.92ms]\n(fail) the problems ledger (problems) > another test (problems) [1.00ms]\n`
+  test('an event in no ledger entry is named by its repo and ts; one with an entry is not (problems)', () => {
+    const events = problemEvents([live], FROM, UNTIL)
+    expect(events.map(e => `${e.repo}|${e.ts}`)).toEqual(['claude-mod|2026-12-15T00:33:39Z'])
+    expect(scanIssues(events, [fixed], passedTitles(pass), FROM, UNTIL)).toEqual([])
+    expect(scanIssues(events, [], passedTitles(pass), FROM, UNTIL)).toEqual(['claude-mod|2026-12-15T00:33:39Z: no entry in the ledger (harness: the guard refused a shared path)'])
+    expect(scanIssues(events, [{ ...fixed, repo: 'de-artifact' }], passedTitles(pass), FROM, UNTIL)[0]).toBe('claude-mod|2026-12-15T00:33:39Z: no entry in the ledger (harness: the guard refused a shared path)')
+  })
+  test('a fixed entry whose test is not a (pass) line is named; a failed line or a longer title does not count as its pass (problems)', () => {
+    const events = problemEvents([live], FROM, UNTIL)
+    expect(passedTitles(pass)).toEqual([`waits on compute (:: after:, wait_until) > ${GUARD}`])
+    expect(scanIssues(events, [fixed], [], FROM, UNTIL)).toEqual([`claude-mod|2026-12-15T00:33:39Z: names a test that did not pass: ${GUARD}`])
+    expect(scanIssues(events, [{ ...fixed, tests: ['another test (problems)'] }], passedTitles(pass), FROM, UNTIL)).toEqual(['claude-mod|2026-12-15T00:33:39Z: names a test that did not pass: another test (problems)'])
+    expect(scanIssues(events, [{ ...fixed, tests: ['the current one (1.56.0)'] }], passedTitles(pass), FROM, UNTIL)).toEqual(['claude-mod|2026-12-15T00:33:39Z: names a test that did not pass: the current one (1.56.0)'])
+    expect(scanIssues(events, [{ ...outside, repo: 'claude-mod', ts: '2026-12-15T00:33:39Z' }], [], FROM, UNTIL)).toEqual([])
+  })
+  test('an event only in a snapshot counts once, beside the same event in the live log; a torn line and events outside the window are left out (problems)', () => {
+    const events = problemEvents([live, snap, { repo: 'claude-mod', text: ev('2026-12-14T10:00:00Z') }], '2026-12-14T00:00:00Z', UNTIL)
+    expect(events.map(e => `${e.repo}|${e.ts}`)).toEqual(['claude-mod|2026-12-14T10:00:00Z', 'claude-mod|2026-12-15T00:33:39Z'])
+    expect(problemEvents([snap], '2026-12-14T10:00:01Z', '2026-12-15T00:33:38Z')).toEqual([])
+    expect(scanIssues(events, [fixed], passedTitles(pass), '2026-12-14T00:00:00Z', UNTIL)).toEqual(['claude-mod|2026-12-14T10:00:00Z: no entry in the ledger (harness: the guard refused a shared path)'])
+  })
+  test('a ledger entry in the window that matches no event is named, one outside the window is not (problems)', () => {
+    const events = problemEvents([live], FROM, UNTIL)
+    const typo = { ...outside, ts: '2026-12-15T11:11:09Z' }
+    expect(scanIssues(events, [fixed, typo], passedTitles(pass), FROM, UNTIL)).toEqual(['Neuro|2026-12-15T11:11:09Z: matches no problem event in the logs read'])
+    expect(scanIssues(events, [fixed, { ...typo, ts: '2026-12-17T00:00:00Z' }], passedTitles(pass), FROM, UNTIL)).toEqual([])
+  })
+  test('the ledger holds the 20 problems reported from 2026-12-01 to 2026-12-16T09:15:00Z, the double count fixed by its (1.64.1) tests (problems)', () => {
+    const inRun2 = LEDGER.filter(p => Date.parse(p.ts) >= Date.parse(FROM) && Date.parse(p.ts) <= Date.parse(UNTIL))
+    expect(inRun2).toHaveLength(20)
+    expect(LEDGER.find(p => p.repo === 'claude-mod' && p.ts === '2026-12-16T09:14:33Z')?.tests?.every(t => t.endsWith('(1.64.1)'))).toBe(true)
+    expect(LEDGER.filter(p => p.disposition === 'open').map(p => p.reason?.match(/1\.6[78]\.0/)?.[0])).toEqual(['1.68.0', '1.67.0'])
   })
 })

@@ -146,5 +146,56 @@
     "detail": "The milestone check's last clause, `gh run list --workflow ci-rust.yml --branch main`, gets HTTP 403 \"API rate limit exceeded for user ID 6588880\" from api.github.com (actions/workflows/ci-rust.yml), ",
     "disposition": "outside",
     "reason": "GitHub answered 403 rate limit on the Actions workflow endpoint while the core quota still had 4738 of 5000 left, a limit of GitHub's own that auto-claude neither causes nor can lift; the check passed again once GitHub stopped refusing."
+  },
+  {
+    "repo": "de-leak-rt",
+    "ts": "2026-12-15T14:29:43Z",
+    "kind": "environment",
+    "detail": "Data volume has 11.8 GiB free (df /System/Volumes/Data: 926Gi size, 813Gi used, 11Gi avail; diskutil Container Free Space 11.8 GB), under the 20 GiB stop rule, so no cargo build or guest build can run",
+    "disposition": "outside",
+    "reason": "The Data volume fell under the 20 GiB stop rule because of space taken outside any run (a 76 GiB Parallels VM and app containers); freeing it is the person's call, and the stop rule did its job by keeping cargo and guest builds from starting."
+  },
+  {
+    "repo": "de-artifact",
+    "ts": "2026-12-15T14:53:00Z",
+    "kind": "environment",
+    "detail": "Host disk has 11-12 GB free, under the Lume CI controller's 48 GB start guard (and its 20 GB brake), so no macos-vm job starts: PR #647 (#372) was held as ci-stuck for this, not for its code, and ever",
+    "disposition": "outside",
+    "reason": "The Lume CI controller on this Mac starts no macOS VM job below 48 GB free; that guard belongs to the CI host, not to auto-claude, and the PR it held as ci-stuck waited for disk, not for its code."
+  },
+  {
+    "repo": "vendy-kr",
+    "ts": "2026-12-15T15:57:41Z",
+    "kind": "environment",
+    "detail": "CF_PROVISION_TOKEN in the repo .env cannot read Workers observability logs (POST /accounts/{id}/workers/observability/telemetry/query → 403) or zone HTTP analytics (zone.analytics.read authz error), a",
+    "disposition": "outside",
+    "reason": "The repository's Cloudflare token has no observability or zone analytics read scope and the local wrangler login had expired; granting a scope is a credential change for the person, and the milestone went on with Workers Analytics GraphQL."
+  },
+  {
+    "repo": "vendy-kr",
+    "ts": "2026-12-15T17:07:39Z",
+    "kind": "harness",
+    "detail": "For milestone #47 the comment pass listed lines in connect.js, deploy-production.mjs, smoke-production.mjs, site-assets.mjs and verify-site.mjs that are already on origin/main (from #45 and #46). `git",
+    "disposition": "open",
+    "reason": "The comment pass diffs from the base the milestone started on (LoopCurrent.baseSha), not from the default branch after a rebase; loop.ts is protected, so run 2's 1.68.0 line fixes it, after a test that reproduces this sequence fails first."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-16T09:14:31Z",
+    "kind": "harness",
+    "detail": "After milestone #134 (1.64.0) was met at 2026-12-16T08:34:15Z and PR #137 opened at 419f074, this session received a fresh kickoff for #134 (\"this milestone has run 0.0 h\"; auto-activity.log shows sta",
+    "disposition": "open",
+    "reason": "A kickoff for a milestone already met opened a building turn whose commit never reached its PR (6749237, kept on keep/1.64.0-review); run 2's 1.67.0 line makes such a kickoff open no building turn and keeps work committed after a met from being lost."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-16T09:14:33Z",
+    "kind": "harness",
+    "detail": "main's 1.64.0 (f493eb9) logs a wait re-pointed in an ask turn as event 'waiting' (loop.ts repointWait, with repointed: true), and register.ts readEvents counts every 'waiting' as a build that ended: f",
+    "disposition": "fixed",
+    "tests": [
+      "a re-pointed wait ends no build: the run counts two started and two finished, and the line restarting from its branch is building, not idle (1.64.1)",
+      "lostStarts: a re-pointed wait on a line whose `:: base:` is a lost branch does not end that branch (1.64.1)"
+    ]
   }
 ]
