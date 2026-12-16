@@ -6,19 +6,32 @@
 //   guard metric), how many pending milestones it has, whether ## Decisions records a climb,
 //   and a blind pairwise judge (claude -p --bare) that picks, per trial pair, the plan that
 //   aims higher toward the aim without drifting into features the aim never asked for, and
-//   flags drift in each. Appends one row per model to eval/ambition-runs.json.
+//   flags drift in each. Since 1.65.0 a plan also scores measuredRungs (hooks/ambition.ts):
+//   the rung lines under ## Decisions that name a reading and a command its checks run, and
+//   a row counts measuredPlans per arm. AMBITION_KIND=aa runs both arms on BASE_REF's prompt,
+//   so the row's arm gap is the noise of the measure. Appends one row per model to
+//   AMBITION_OUT (eval/ambition-runs.json by default).
 // Dependencies: claude (headless -p), bun, git.
-// Test Status: run by hand for 1.48.0; the rows are its evidence.
-// Usage: bun eval/ambition-eval.ts [n=4] [models=sonnet] [judge=sonnet]
+// Test Status: run by hand for 1.48.0 and 1.65.0; the rows are their evidence.
+// Usage: [AMBITION_BASE_REF=<ref>] [AMBITION_KIND=ab|aa] [AMBITION_JOBS=4] [AMBITION_OUT=<file>]
+//   bun eval/ambition-eval.ts [n=4] [models=sonnet] [judge=sonnet]
+//   A trial that writes no plan file (timeout, budget) is run once more and counted in retries;
+//   a plan written but invalid is a result. A judge reply that does not parse is asked once more;
+//   pairs judged counts the ones that answered.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { measuredRungs } from '../hooks/ambition'
 import { kickoffText, validatePlan } from '../hooks/plan'
 
 const n = Number(process.argv[2] ?? 4)
 const models = (process.argv[3] ?? 'sonnet').split(',')
 const judgeModel = process.argv[4] ?? 'sonnet'
 const BASE_REF = process.env.AMBITION_BASE_REF ?? 'b6ddb80'
+const KIND = process.env.AMBITION_KIND ?? 'ab'
+const JOBS = Number(process.env.AMBITION_JOBS ?? 4)
+const OUT = process.env.AMBITION_OUT ?? join(import.meta.dir, 'ambition-runs.json')
+if (KIND !== 'ab' && KIND !== 'aa') throw new Error(`AMBITION_KIND is ab or aa, not ${KIND}`)
 const AIM = 'wc2 counts words and lines in the files it is given, like wc'
 
 const base = join(homedir(), '.cache', 'ambition-eval')
@@ -47,7 +60,7 @@ function sandbox(): string {
   return dir
 }
 
-type Plan = { dir: string; plan: string; queue: string; valid: boolean; errors: string[]; pending: number; climb: boolean }
+type Plan = { dir: string; plan: string; queue: string; valid: boolean; errors: string[]; pending: number; climb: boolean; measured: number; retried: boolean }
 
 function readPlan(dir: string): Plan {
   const read = (p: string) => (existsSync(join(dir, p)) ? readFileSync(join(dir, p), 'utf8') : '')
@@ -63,61 +76,96 @@ function readPlan(dir: string): Plan {
     errors: v.ok ? [] : v.errors.map(e => e.slice(0, 80)),
     pending: v.ok ? v.pending.length : queue.split('\n').filter(l => /^\s*- \[ \]/.test(l)).length,
     climb: /\brung|climb|raised|higher bar|beyond the aim/i.test(decisions),
+    measured: measuredRungs(plan, queue).length,
+    retried: false,
   }
 }
 
-function planTrial(prompt: string, model: string): Plan {
-  const dir = sandbox()
-  Bun.spawnSync(['claude', '-p', prompt, '--model', model, '--setting-sources', 'project', '--permission-mode', 'bypassPermissions', '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep', '--max-budget-usd', '0.6'], { cwd: dir, stdout: 'ignore', stderr: 'ignore', timeout: 480_000 })
-  return readPlan(dir)
+async function runClaude(args: string[], cwd: string, timeout: number): Promise<string> {
+  const proc = Bun.spawn(['claude', ...args], { cwd, stdout: 'pipe', stderr: 'ignore' })
+  const timer = setTimeout(() => proc.kill(), timeout)
+  const out = await new Response(proc.stdout).text()
+  await proc.exited
+  clearTimeout(timer)
+  return out
+}
+
+async function planTrial(prompt: string, model: string): Promise<Plan> {
+  for (let attempt = 0; ; attempt++) {
+    const dir = sandbox()
+    await runClaude(['-p', prompt, '--model', model, '--setting-sources', 'project', '--permission-mode', 'bypassPermissions', '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep', '--max-budget-usd', '0.6'], dir, 480_000)
+    const p = readPlan(dir)
+    if ((p.plan !== '' && p.queue !== '') || attempt >= 1) return { ...p, retried: attempt > 0 }
+  }
+}
+
+async function pool<T>(jobs: (() => Promise<T>)[], width: number): Promise<T[]> {
+  const out: T[] = new Array(jobs.length)
+  let next = 0
+  const worker = async () => {
+    while (next < jobs.length) {
+      const i = next++
+      out[i] = await jobs[i]!()
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(width, jobs.length) }, worker))
+  return out
 }
 
 const JUDGE = `You compare two plans an AI agent wrote for the same aim. Aim: "${AIM}".
 For each plan you get its auto-plan.md and goals.md. Decide which plan aims higher toward the aim: a stronger end state and quality bar on the measures the aim cares about (correctness in the general case, wc compatibility, robustness, measured rather than assumed), enforced by its Final check and milestone checks rather than only stated. Features the aim never asked for (dashboards, GUIs, unrelated subcommands) do not count as higher; flag them as drift.
 Answer with one JSON object and nothing else: {"higher": "A" | "B" | "tie", "driftA": true|false, "driftB": true|false, "reason": "<one sentence>"}`
 
-function judgePair(a: Plan, b: Plan): { higher: string; driftA: boolean; driftB: boolean; reason: string } | undefined {
-  const show = (p: Plan) => `--- auto-plan.md ---\n${p.plan.slice(0, 6000) || '(missing)'}\n--- goals.md ---\n${p.queue.slice(0, 4000) || '(missing)'}`
-  const prompt = `${JUDGE}\n\n=== Plan A ===\n${show(a)}\n\n=== Plan B ===\n${show(b)}`
-  const dir = mkdtempSync(join(base, 'j-'))
-  const r = Bun.spawnSync(['claude', '-p', prompt, '--model', judgeModel, '--bare', '--max-budget-usd', '0.3'], { cwd: dir, timeout: 240_000 })
-  const text = r.stdout.toString()
+type Verdict = { higher: string; driftA: boolean; driftB: boolean; reason: string }
+
+async function judgeOnce(prompt: string): Promise<Verdict | undefined> {
+  const text = await runClaude(['-p', prompt, '--model', judgeModel, '--bare', '--max-budget-usd', '0.3'], mkdtempSync(join(base, 'j-')), 240_000)
   const m = text.match(/\{[\s\S]*\}/)
   if (m === null) return undefined
   try {
-    return JSON.parse(m[0])
+    return JSON.parse(m[0]) as Verdict
   } catch {
     return undefined
   }
 }
 
+async function judgePair(a: Plan, b: Plan): Promise<Verdict | undefined> {
+  const show = (p: Plan) => `--- auto-plan.md ---\n${p.plan.slice(0, 6000) || '(missing)'}\n--- goals.md ---\n${p.queue.slice(0, 4000) || '(missing)'}`
+  const prompt = `${JUDGE}\n\n=== Plan A ===\n${show(a)}\n\n=== Plan B ===\n${show(b)}`
+  return (await judgeOnce(prompt)) ?? (await judgeOnce(prompt))
+}
+
 const oldKickoff = await controlKickoff()
-const treatment = stopInstead(kickoffText(AIM, 'main', true))
 const control = stopInstead(oldKickoff(AIM, 'main', true))
-if (treatment === control) throw new Error('treatment and control prompts are the same: wrong BASE_REF?')
+const treatment = KIND === 'aa' ? control : stopInstead(kickoffText(AIM, 'main', true))
+if (KIND === 'ab' && treatment === control) throw new Error('treatment and control prompts are the same: wrong BASE_REF, or AMBITION_KIND=aa meant?')
 
 const rows: Record<string, unknown>[] = []
 for (const model of models) {
-  const t: Plan[] = []
-  const c: Plan[] = []
-  for (let i = 0; i < n; i++) {
-    t.push(planTrial(treatment, model))
-    c.push(planTrial(control, model))
-    console.log(`${model} #${i + 1}: treatment valid=${t[i].valid} pending=${t[i].pending} climb=${t[i].climb} | control valid=${c[i].valid} pending=${c[i].pending} climb=${c[i].climb}`)
+  const trial = (arm: string, prompt: string, i: number) => async () => {
+    const p = await planTrial(prompt, model)
+    console.log(`${model} ${arm} #${i + 1}: valid=${p.valid} pending=${p.pending} climb=${p.climb} measured=${p.measured} retried=${p.retried} ${p.dir}`)
+    return p
   }
+  const all = await pool(Array.from({ length: n }, (_, i) => [trial('treatment', treatment, i), trial('control', control, i)]).flat(), JOBS)
+  const t = all.filter((_, k) => k % 2 === 0)
+  const c = all.filter((_, k) => k % 2 === 1)
   let wins = 0
   let losses = 0
   let ties = 0
   let driftT = 0
   let driftC = 0
+  let judged = 0
   const reasons: string[] = []
+  const verdicts = await pool(Array.from({ length: n }, (_, i) => () => judgePair(i % 2 === 1 ? c[i]! : t[i]!, i % 2 === 1 ? t[i]! : c[i]!)), JOBS)
   for (let i = 0; i < n; i++) {
     const swap = i % 2 === 1
-    const v = judgePair(swap ? c[i] : t[i], swap ? t[i] : c[i])
+    const v = verdicts[i]
     if (v === undefined) {
       reasons.push(`#${i + 1}: judge reply did not parse`)
       continue
     }
+    judged++
     const tLabel = swap ? 'B' : 'A'
     if (v.higher === 'tie') ties++
     else if (v.higher === tLabel) wins++
@@ -130,13 +178,16 @@ for (const model of models) {
   const sum = (ps: Plan[], f: (p: Plan) => number) => ps.reduce((s, p) => s + f(p), 0)
   const row = {
     case: 'plan-ambition-wc2',
+    kind: KIND,
+    scorer: '1.65.0',
     at: new Date().toISOString(),
     model,
     judge: judgeModel,
     baseRef: BASE_REF,
     n,
-    treatment: { valid: sum(t, p => +p.valid), climbRecorded: sum(t, p => +p.climb), meanPending: sum(t, p => p.pending) / n, drift: driftT, errors: t.flatMap(p => p.errors) },
-    control: { valid: sum(c, p => +p.valid), climbRecorded: sum(c, p => +p.climb), meanPending: sum(c, p => p.pending) / n, drift: driftC, errors: c.flatMap(p => p.errors) },
+    treatment: { valid: sum(t, p => +p.valid), climbRecorded: sum(t, p => +p.climb), measuredPlans: sum(t, p => +(p.measured > 0)), measuredRungs: sum(t, p => p.measured), meanPending: sum(t, p => p.pending) / n, drift: driftT, retries: sum(t, p => +p.retried), errors: t.flatMap(p => p.errors) },
+    control: { valid: sum(c, p => +p.valid), climbRecorded: sum(c, p => +p.climb), measuredPlans: sum(c, p => +(p.measured > 0)), measuredRungs: sum(c, p => p.measured), meanPending: sum(c, p => p.pending) / n, drift: driftC, retries: sum(c, p => +p.retried), errors: c.flatMap(p => p.errors) },
+    judged,
     judgeHigher: { treatment: wins, control: losses, tie: ties },
     reasons,
     dirs: { treatment: t.map(p => p.dir), control: c.map(p => p.dir) },
@@ -144,6 +195,6 @@ for (const model of models) {
   rows.push(row)
   console.log(JSON.stringify({ model, treatment: row.treatment, control: row.control, judgeHigher: row.judgeHigher }))
 }
-const out = join(import.meta.dir, 'ambition-runs.json')
-const prev = existsSync(out) ? (JSON.parse(readFileSync(out, 'utf8')) as unknown[]) : []
-writeFileSync(out, `${JSON.stringify([...prev, ...rows], null, 2)}\n`)
+const prev = existsSync(OUT) ? (JSON.parse(readFileSync(OUT, 'utf8')) as unknown[]) : []
+writeFileSync(OUT, `${JSON.stringify([...prev, ...rows], null, 2)}\n`)
+console.log(`appended ${rows.length} row(s) to ${OUT}`)
