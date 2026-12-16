@@ -112,6 +112,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     remoteHead: 'main',
     // `git for-each-ref refs/heads/goal/`.
     branches: '',
+    // `git log --format=%h %s origin/<headRef>..<headRef>`: commits a goal branch holds past its PR's head.
+    pastPr: '',
     unwritable: new Set<string>(),
     // The deploy command's and the smoke check's exits, and the deploy scripts not on main yet.
     deployExit: 0,
@@ -287,6 +289,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
       return ok()
     }
     if (a.includes('for-each-ref')) return ok(w.branches)
+    if (a.includes(' log --format=%h %s origin/')) return ok(w.pastPr)
     if (a.includes(':.claude/protected.json')) return w.protectedJson === '' ? ok('', 128, 'fatal: path does not exist') : ok(w.protectedJson)
     if (a.includes(' merge-base ')) return ok(w.mergeBase ? `${w.mergeBase}\n` : '', w.mergeBase ? 0 : 1)
     if (a.includes(' diff --name-status ')) return ok(w.nameStatus)
@@ -2927,6 +2930,112 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
     await $.turn.start({ text: `The auto-claude plugin sent a message:\n${continuing2}`, turnId: 't2-framed' } as never)
     expect(JSON.stringify(await compose($))).not.toContain('no longer current')
+  })
+
+  // claude-mod 2026-12-16 (logs in ~/.cache/auto-claude/problems-20261216/claude-mod/): #134 started at 07:51:48
+  // inside the plan-review turn, whose Stops built and met it at 08:34:15. Its kickoff, sent at 07:51:49,
+  // queued behind that turn and opened the next one at 08:34:30 with nothing current; that turn committed
+  // 6749237 on goal/134 while PR #137 awaited the person at 419f074.
+  const LATER = 'test -f /data/sub.ready'
+  const ONE = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub :: after: ${LATER}\n`
+  async function metInsideLongTurn($: Engine, w: W, protect = true) {
+    w.github = true
+    w.cmdExit.set(LATER, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, ONE)
+    // The milestone starts inside a turn that is no kickoff of its own; its kickoff queues behind
+    // that turn, whose Stops build and meet it.
+    await $.turn.start({ text: '[auto-claude] Plan review: 17 h since the plan was last accepted.', turnId: 'review' } as never)
+    await ready($)
+    await w.clock.advance(1_200)
+    const kickoff = w.prompts.at(-1)!
+    expect(kickoff).toContain('Milestone #1: add() returns a+b')
+    if (protect) w.nameStatus = 'M\t.github/workflows/ci.yml'
+    await meet($, w)
+    return kickoff
+  }
+  const framed = (k: string) => `The auto-claude plugin sent a message:\n${k}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.`
+
+  test('a kickoff that reaches the session after its milestone was met, with nothing current, is told so and writes nothing in its worktree (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const kickoff = await metInsideLongTurn($, w)
+    expect(w.files.get(LOG)).toContain('"event":"met"')
+    expect(w.files.get(LOG)).toContain('"event":"awaiting-human"')
+    // The queued kickoff opens a turn with no prompt.submit.
+    await $.turn.start({ text: framed(kickoff), turnId: 'late' } as never)
+    expect(w.files.get(LOG)).toContain('"event":"stale-turn"')
+    const told = JSON.stringify(await compose($))
+    expect(told).toContain('Milestone #1 is no longer current')
+    expect(told).toContain('no milestone is being built now')
+    expect(told).not.toContain("its Stop hands you the current milestone's kickoff")
+    const edit = (await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }
+    expect(edit.deny).toContain('Milestone #1 is no longer current')
+    const commit = (await $.tool.call({ tool: 'Bash', command: `git -C ${WT1} commit -qam fix` } as never)) as { deny?: string }
+    expect(commit.deny).toContain(WT1)
+    await $.classic.CwdChanged({ new_cwd: WT1 } as never)
+    expect(((await $.tool.call({ tool: 'Bash', command: 'git add -A && git commit -qm fix' } as never)) as { deny?: string }).deny).toContain('no longer current')
+    // A background job the stale turn started wakes the session; that turn is still the stale one.
+    await $.turn.start({ text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>', turnId: 'bg' } as never)
+    expect(((await $.tool.call({ tool: 'Bash', command: 'git add -A && git commit -qm fix' } as never)) as { deny?: string }).deny).toContain('no longer current')
+    expect(((await $.tool.call({ tool: 'Write', file_path: '/tmp/notes.md', content: 'x' } as never)) as { deny?: string }).deny).toBeUndefined()
+    expect(w.files.get(LOG)).toContain('"event":"denied"')
+    // Reading stays open, and a turn the person opens is not stale.
+    expect(((await $.tool.call({ tool: 'Bash', command: `git -C ${WT1} log --oneline -3` } as never)) as { deny?: string }).deny).toBeUndefined()
+    await $.turn.start({ text: 'what is the run doing?', turnId: 'person' } as never)
+    expect(JSON.stringify(await compose($))).not.toContain('no longer current')
+    expect(((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }).deny).toBeUndefined()
+  })
+
+  // #143 and #144 (claude-mod 2026-12-16 13:52, 14:04): their kickoffs came after the milestone went to wait.
+  test('a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const JOB = 'grep -q EXIT /data/eval.log'
+    w.cmdExit.set(JOB, 1)
+    w.cmdExit.set(LATER, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, ONE)
+    await ready($)
+    await w.clock.advance(1_200)
+    const kickoff = w.prompts.at(-1)!
+    await $.turn.start({ text: kickoff, turnId: 't1' } as never)
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: JOB, reason: 'the eval' } as never)).result)).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(TICK)
+    expect(w.files.get(LOG)).toContain('"event":"waiting"')
+    // The job the builder waits on reports back in a turn of its own (the race that lost dc15aee).
+    await $.turn.start({ text: '<task-notification>\n<task-id>b2</task-id>\n<status>completed</status>\n</task-notification>', turnId: 'job' } as never)
+    const job = JSON.stringify(await compose($))
+    expect(job).toContain('Milestone #1 is no longer current: the loop moved on since this turn')
+    expect(((await $.tool.call({ tool: 'Bash', command: `git -C ${WT1} commit -qam more` } as never)) as { deny?: string }).deny).toContain('no longer current')
+    await $.turn.start({ text: framed(kickoff), turnId: 'late' } as never)
+    expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
+    expect(((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }).deny).toContain(WT1)
+  })
+
+  test('a goal branch that holds commits past its PR head is told to the person before an approval lands that head (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await metInsideLongTurn($, w)
+    w.pastPr = '6749237 auto-claude 1.64.0: a re-point logs its own event\n'
+    await w.clock.advance(TICK)
+    const told = w.notifies.filter(n => n.includes('6749237'))
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('PR #7')
+    expect(told[0]).toContain(BR1)
+    expect(w.files.get(LOG)).toContain('"event":"past-pr-head"')
+    await w.clock.advance(TICK)
+    expect(w.notifies.filter(n => n.includes('6749237'))).toHaveLength(1)
+    const approve = String((await cmd($, 'approve 7')).text)
+    expect(approve).toContain('Approved PR #7')
+    expect(approve).toContain('6749237')
+    expect(approve).toContain('does not carry')
+    w.pastPr = ''
+    w.notifies.length = 0
+    await w.clock.advance(TICK)
+    expect(w.notifies.some(n => n.includes('past its PR'))).toBe(false)
   })
 
   test('the kickoff carries the advisor rule when the settings name an advisor model or a step called the advisor, and not otherwise (1.58.0)', { timeoutMs: 180_000 }, async ($, on) => {

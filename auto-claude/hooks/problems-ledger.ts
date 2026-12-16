@@ -187,8 +187,12 @@ export const LEDGER: Problem[] = [
     "ts": "2026-12-16T09:14:31Z",
     "kind": "harness",
     "detail": "After milestone #134 (1.64.0) was met at 2026-12-16T08:34:15Z and PR #137 opened at 419f074, this session received a fresh kickoff for #134 (\"this milestone has run 0.0 h\"; auto-activity.log shows sta",
-    "disposition": "open",
-    "reason": "A kickoff for a milestone already met opened a building turn whose commit never reached its PR (6749237, kept on keep/1.64.0-review); run 2's 1.67.0 line makes such a kickoff open no building turn and keeps work committed after a met from being lost."
+    "disposition": "fixed",
+    "tests": [
+      "a kickoff that reaches the session after its milestone was met, with nothing current, is told so and writes nothing in its worktree (1.67.0)",
+      "a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)",
+      "a goal branch that holds commits past its PR head is told to the person before an approval lands that head (1.67.0)"
+    ]
   },
   {
     "repo": "claude-mod",
@@ -220,6 +224,9 @@ export const FOUND_TESTS: string[] = [
   "after the reload the loop goes on from its record: the next milestone starts (1.60.0)",
   "a builder handed a waited-on job that died waits for its relaunch: the ask turn re-points the asked line and it keeps waiting on its branch (1.64.0)",
   "a wait_until with no asked line and no current milestone is still refused, and the refusal names the waiting lines and how to fix them (1.64.0)",
+  "a kickoff that reaches the session after its milestone was met, with nothing current, is told so and writes nothing in its worktree (1.67.0)",
+  "a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)",
+  "a goal branch that holds commits past its PR head is told to the person before an approval lands that head (1.67.0)",
   "a re-pointed wait ends no build: the run counts two started and two finished, and the line restarting from its branch is building, not idle (1.64.1)",
   "lostStarts: a re-pointed wait on a line whose `:: base:` is a lost branch does not end that branch (1.64.1)"
 ]
