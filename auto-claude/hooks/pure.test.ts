@@ -1412,7 +1412,7 @@ describe('suppressions and added comments (1.26.0)', () => {
     expect(p).toContain('stop for good only when the rise has reached its ceiling')
     expect(p).toContain('Each rung, those you take and the next one you leave, names a case that stands for its class and the reading a command printed on it')
     expect(p).toContain("through a quoted heredoc (`git commit -F - <<'EOF'`) so the shell keeps its backticks")
-    expect(p).toContain('A rung that only says what to do next is not one')
+    expect(p).toContain('A rung that only says what to do next, or shows one input\'s result, is not one')
     expect(p).toContain('you stop only after two attempts in a row, each a different approach')
     expect(FLOOR_LINE).toContain('two attempts in a row, each a different approach, each naming its command and reading')
   })
