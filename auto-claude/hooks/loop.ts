@@ -258,7 +258,6 @@ export function setOnFinish(f: (() => void) | undefined): void {
 }
 
 let turnMilestone: number | undefined
-// The worktree the turn's kickoff names, for a refusal that says where nothing may be written.
 let turnWorktree: string | undefined
 export const kickoffWorktree = (): string | undefined => turnWorktree
 let turnAsks: string[] = []
@@ -298,7 +297,6 @@ export function kickoffMilestone(text: string): number | undefined {
 }
 
 export function noteTurnPrompt(text: string): void {
-  // A background job's notification continues the turn that started the job, like a hook's continuation.
   if (text === '' || text.trimStart().startsWith('<task-notification>')) return
   turnMilestone = kickoffMilestone(text)
   turnWorktree = [...text.matchAll(/Work in the git worktree (\S+) \(branch /g)].at(-1)?.[1]
@@ -336,9 +334,6 @@ export function staleTurn(rec: LoopRecord | undefined): string | undefined {
   return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and the current one is #${rec.seq}: ${clip(rec.current.condition, 160)} (worktree ${rec.current.worktree}). Do not act on #${turnMilestone}: nothing it asks applies now.`
 }
 
-// What a turn on a milestone that is no longer current, with nothing current, may
-// still run: reads, and writes outside the repository. A write in it would land in a
-// worktree the loop has finished with. A shell edit other than git's is not caught.
 export function staleWrite(tool: string, input: Record<string, unknown>, repoRoot: string): boolean {
   const path = tool === 'NotebookEdit' ? input.notebook_path : input.file_path
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit') return typeof path === 'string' && isInside(lexicalPath(path, repoRoot), repoRoot, true)

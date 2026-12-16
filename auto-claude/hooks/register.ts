@@ -885,8 +885,6 @@ async function prHead($: EngineInterface, r: AutoRecord, headRef: string): Promi
   return got.exitCode === 0 ? got.stdout.trim() : ''
 }
 
-// Commits a goal branch holds past its PR's head on the remote, one `<sha> <subject>` per
-// line: work committed after the PR's last push, which a landing at that head leaves behind.
 async function pastPrHead($: EngineInterface, r: AutoRecord, branch: string): Promise<string[]> {
   const got = await run($, ['git', '-C', r.root, 'log', '--format=%h %s', `${r.remote}/${branch}..${branch}`], r.root, 30_000)
   return got.exitCode === 0 ? got.stdout.split('\n').filter(l => l.trim() !== '') : []
@@ -905,8 +903,6 @@ async function tellPastHead($: EngineInterface, r: AutoRecord, item: ShipItem): 
   return past
 }
 
-// What a branch past its PR's head means for the PR (1.67.0, claude-mod 2026-12-16: 6749237 on
-// goal/134 after PR #137's head 419f074, which the person's approval then landed). Pure.
 export function pastPrNotice(pr: number, branch: string, past: readonly string[]): string {
   const shown = past.slice(0, 3).join('; ')
   const more = past.length > 3 ? `; and ${past.length - 3} more` : ''
@@ -3169,7 +3165,6 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if ((e as { agentId?: string }).agentId === undefined) {
       noteTurnPrompt(e.text)
-      // With nothing current no Stop is judged, so the stale turn is logged as it opens.
       const rec = e.text !== '' && activeRoot !== undefined ? await readLoop($, activeRoot) : undefined
       if (rec !== undefined && rec.current === undefined && staleTurn(rec) !== undefined) await appendLog($, activeRoot!, { event: 'stale-turn', turn: turnKickoff(), current: 'none' })
       await noteAdvisor($)
