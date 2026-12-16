@@ -258,13 +258,11 @@ export function setOnFinish(f: (() => void) | undefined): void {
 }
 
 let turnMilestone: number | undefined
-// The driver's asks about waiting lines in this turn's prompt ("A wait looks dead: ...").
 let turnAsks: string[] = []
 
 export const WAIT_WHYS = ['dead', 'late', 'broken', 'stalled', 'anomalous'] as const
 export type AskWhy = (typeof WAIT_WHYS)[number]
 
-// How the driver's ask about a waiting line begins; it quotes the line's first 160 characters.
 export function waitAskHead(why: AskWhy, condition: string): string {
   return `[auto-claude] A wait looks ${why}: "${condition.slice(0, 160)}" has waited`
 }
@@ -667,7 +665,6 @@ function badWait(w: WaitInput): string | undefined {
 
 const waitOf = (w: WaitInput) => ({ after: w.until, ...(w.alive !== '' ? { alive: w.alive } : {}), ...(w.within !== '' ? { within: w.within } : {}), ...(w.progress !== '' ? { progress: w.progress } : {}), ...(w.every !== '' ? { every: w.every } : {}) })
 
-// Run where the driver polls it: the repository root (a worktree may be gone by then).
 async function passesNow($: EngineInterface, until: string, root: string): Promise<boolean> {
   const probe = await run($, ['bash', '-lc', until], root, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
   return probe.exitCode === 0
@@ -682,9 +679,6 @@ const listWaiting = (items: readonly QueueItem[]) => items.map(i => `\n- "${clip
 // wait_until: the milestone needs something with its own clock (a training
 // run, a cache build, a file another milestone lands). Recorded only; the next
 // Stop puts the line back to wait, so the driver, not the model, watches it.
-// In a turn the driver opened to ask about a waiting line (its job died, it is
-// late), no milestone is current: the call re-points that line instead.
-// `runRoot` is the repository of the run this session drives, when one is on.
 export async function waitCall($: EngineInterface, input: Record<string, unknown>, runRoot?: string): Promise<{ deny: string } | { result: string }> {
   const w = waitInput(input)
   const goal = await read($, goalAtom)
@@ -707,8 +701,6 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
   return { result: `Wait recorded. End the turn now. auto-claude polls \`${clip(w.until, 120)}\` every few minutes and restarts this milestone from ${view.branch} when it exits 0; other milestones go on meanwhile.${waitNotes(w)}` }
 }
 
-// The asked line waits on the relaunched job from now on, from the branch it
-// was built on so far; applied at once, as no milestone Stop follows.
 async function repointWait($: EngineInterface, root: string, w: WaitInput): Promise<{ deny: string } | { result: string }> {
   const bad = badWait(w)
   if (bad !== undefined) return { deny: bad }

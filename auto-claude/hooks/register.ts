@@ -1675,7 +1675,6 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   const decisions = tokens.length > 0 ? await readDecisions($, r.root, tokens) : {}
   for (const item of items) {
     const after = item.after!
-    // A line re-pointed since (wait_until in an ask turn, an edit by hand) starts a new wait.
     const key = waitKey(item)
     const prior = old[item.condition]
     let w: WaitState = prior !== undefined && (prior.key === undefined || prior.key === key) ? { ...prior, key } : { since: now, key }
