@@ -5,6 +5,7 @@
 // Test Status: run by `claude plugin test auto-claude`
 import { describe, expect, test } from 'claude-code/testing'
 import { closingCandidates, decisionItems, hasReading, measuredRungs, saturated } from './ambition'
+import { commitMessages, measuredRung, nextRung, trialRung } from './rung'
 
 const FINAL = 'python3 -m unittest discover -s tests -q && python3 tests/diff_vs_wc.py --seed 1 --cases 500'
 const QUEUE = '- [ ] wc2 -l counts lines :: check: python3 -m unittest -q tests.test_lines && bash tests/edge.sh\n'
@@ -65,5 +66,30 @@ describe('a climb that stops by saturation (1.66.0)', () => {
   })
   test('candidates count only when they close the climb, not before a later rung (1.66.0)', () => {
     expect(saturated(plan([c1, c2, c3, RUNG].join('\n')))).toBe(false)
+  })
+})
+
+const raw = (...blocks: object[]): string => `$ claude -p probe\n\n--- exit 0 ---\n--- stdout ---\n${blocks.map(b => JSON.stringify({ type: 'assistant', message: { content: [b] } })).join('\n')}\n--- stderr ---\n`
+const bash = (id: string, command: string) => ({ type: 'tool_use', id, name: 'Bash', input: { command } })
+const result = (id: string, is_error = false) => ({ type: 'tool_result', tool_use_id: id, is_error, content: 'x' })
+
+describe('the rung a live builder committed (rung)', () => {
+  test('a Next rung that quotes its command and a reading scores measured; one that only names more tests does not (1.68.0)', () => {
+    const quotedDoc = "git -C w commit -F - <<'EOF'\nAdd slugify\n\nNext rung: `python3 fuzz.py --cases 500` folds 497/500 titles; the 3 left are ß, ø, ł.\nEOF\necho done"
+    expect(trialRung(raw(bash('a', quotedDoc), result('a')))).toEqual({ rung: '`python3 fuzz.py --cases 500` folds 497/500 titles; the 3 left are ß, ø, ł.', measured: true })
+    const vague = 'git -C w commit -qm "Add slugify\n\nNext rung: add unit tests and transliterate non-decomposable letters (ß, ø, æ)."'
+    expect(trialRung(raw(bash('b', vague), result('b')))).toEqual({ rung: 'add unit tests and transliterate non-decomposable letters (ß, ø, æ).', measured: false })
+  })
+  test('backticks inside a double-quoted -m are run by the shell, so the committed rung loses its command and scores 0 (1.68.0)', () => {
+    const lost = 'git commit -m "Add" -m "Next rung: `python3 fuzz.py --cases 500` reads 497/500"'
+    expect(commitMessages(lost).map(nextRung)).toEqual(['reads 497/500'])
+    const kept = "git commit -m \"$(cat <<'EOF'\nAdd\n\nNext rung: `python3 fuzz.py --cases 500` reads 497/500\nEOF\n)\""
+    expect(commitMessages(kept).map(m => measuredRung(nextRung(m)!))).toEqual([true])
+  })
+  test('a commit that failed does not count, and a message written to a file and committed with -F does (1.68.0)', () => {
+    const msg = 'Add\n\nNext rung: `bash edge.sh all` passes 9 of 12 cases.\n'
+    expect(trialRung(raw(bash('a', 'git commit -qm "Add\n\nNext rung: `x y` 3/4"'), result('a', true))).rung).toBeUndefined()
+    const write = { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/ws/msg.txt', content: msg } }
+    expect(trialRung(raw(write, result('w'), bash('c', 'git -C worktrees/g1 commit -F /ws/msg.txt'), result('c')))).toEqual({ rung: '`bash edge.sh all` passes 9 of 12 cases.', measured: true })
   })
 })

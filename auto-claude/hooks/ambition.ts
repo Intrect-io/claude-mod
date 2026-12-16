@@ -48,7 +48,7 @@ export function measuredRungs(plan: string, queue: string): string[] {
 
 const isCandidate = (item: string): boolean => /\bcandidates?\b|\bnot a rung\b/i.test(item)
 
-const quoted = (item: string): string[] => [...item.matchAll(/`([^`]+)`/g)].map(m => squash(m[1]!)).filter(c => c.split(' ').length >= 2)
+export const quoted = (item: string): string[] => [...item.matchAll(/`([^`]+)`/g)].map(m => squash(m[1]!)).filter(c => c.split(' ').length >= 2)
 
 export function closingCandidates(plan: string): string[] {
   const climb = decisionItems(plan).filter(item => isRung(item) || isCandidate(item))
