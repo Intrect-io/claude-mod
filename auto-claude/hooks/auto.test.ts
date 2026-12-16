@@ -2674,8 +2674,9 @@ describe('waits on compute (:: after:, wait_until)', () => {
       const r = w.store.get('auto:/repo') as { started: number; finished: number }
       return [r.started, r.finished]
     }
+    await w.clock.advance(TICK)
     const before = counts()
-    expect(before[0]).toBeGreaterThan(before[1]!)
+    expect(before).toEqual([1, 0])
     const old = JSON.stringify({ ts: new Date(await $.clock.now()).toISOString(), event: 'waiting', goal: 'record the cache', reason: 'relaunched', after: 'test -f /data/c.done', branch: 'goal/09-record-the-cache', repointed: true })
     w.files.set(LOG, `${w.files.get(LOG) ?? ''}${old}\n`)
     await w.clock.advance(TICK)
