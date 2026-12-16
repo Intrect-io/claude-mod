@@ -355,7 +355,7 @@ export function staleWrite(tool: string, input: Record<string, unknown>, repoRoo
 
 export const turnKickoff = (): number | undefined => turnMilestone
 
-export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
+export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'repointed' | 'error' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -738,11 +738,25 @@ async function repointWait($: EngineInterface, root: string, w: WaitInput): Prom
   if (asked.length > 1) return { deny: `This turn asked about ${asked.length} waiting lines, so ${WAIT_TOOL_ID} cannot tell which to re-point: edit the \`:: after:\` (and \`:: alive:\`, \`:: progress:\`) of the one whose job you relaunched in .claude/goals.md.${listWaiting(asked)}` }
   const item = asked[0]!
   if ((await readLoop($, root))?.current?.condition === item.condition) return { deny: `"${clip(item.condition, 120)}" is being built now: its wait is over, so nothing was re-pointed.` }
-  if (await passesNow($, w.until, root)) return { deny: `\`${w.until}\` already exits 0, so the line would start at once: give a command that exits 0 only once the relaunched job is done.` }
+  const dirty = item.base === undefined ? [] : await uncommittedIn($, root, item.base)
+  if (dirty.length > 0) return { deny: `Commit your work first: the line restarts from ${item.base} in a new worktree, so what is not committed in ${branchWorktree(root, item.base!)} is left behind.\n${clip(dirty.join('\n'), 400)}` }
+  const done = await passesNow($, w.until, root)
   await $.fs.write(queuePath(root), requeueItem(text, item.condition, waitOf(w), item.base, `waiting since ${isoNow()}: ${w.reason}`))
-  await appendLog($, root, { event: 'waiting', goal: item.condition, reason: clip(w.reason, 300), after: w.until, ...(item.base !== undefined ? { branch: item.base } : {}), repointed: true })
+  await appendLog($, root, { event: 'repointed', goal: item.condition, reason: clip(w.reason, 300), after: w.until, ...(item.base !== undefined ? { base: item.base } : {}) })
   $.ui.toast(`auto-claude: wait re-pointed to \`${clip(w.until, 60)}\`: ${clip(item.condition, 60)}`)
-  return { result: `Wait recorded for "${clip(item.condition, 120)}": it now waits on \`${clip(w.until, 120)}\`, polled every few minutes from the repository root, and starts again from ${item.base ?? 'the run\'s base'} when it exits 0.${waitNotes(w)} Note what you found under ## Decisions in .claude/auto-plan.md, then end the turn.` }
+  const from = item.base ?? 'the run\'s base'
+  const when = done ? `\`${clip(w.until, 120)}\` exits 0 already, so it starts from ${from} at the next poll.` : `It now waits on \`${clip(w.until, 120)}\`, polled every few minutes from the repository root, and starts again from ${from} when it exits 0.${waitNotes(w)}`
+  return { result: `Wait recorded for "${clip(item.condition, 120)}". ${when} Note what you found under ## Decisions in .claude/auto-plan.md, then end the turn.` }
+}
+
+const branchWorktree = (root: string, branch: string) => `${root}/worktrees/${branch.replace(/^goal\//, 'goal-')}`
+
+async function uncommittedIn($: EngineInterface, root: string, branch: string): Promise<string[]> {
+  if (!branch.startsWith('goal/')) return []
+  const wt = branchWorktree(root, branch)
+  if ((await run($, ['test', '-d', wt], root, 15_000)).exitCode !== 0) return []
+  const status = await run($, ['git', '-C', wt, 'status', '--porcelain'], wt, 60_000).catch(() => undefined)
+  return status === undefined || status.exitCode !== 0 ? [] : uncommitted(status.stdout)
 }
 
 // defer_goal: recorded only; the next Stop marks the goal and moves on, so a

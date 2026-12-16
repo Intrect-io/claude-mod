@@ -2582,7 +2582,8 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(recorded.result).toContain(BRL)
     expect(asked[0]).toContain('re-points this line')
     expect(line()).toMatchObject({ mark: ' ', after: RELAUNCHED, alive: ALIVE2, progress: PROGRESS2, withinMs: 3_600_000, base: BRL })
-    expect(w.files.get(LOG)!.match(/"event":"waiting"/g)).toHaveLength(2)
+    expect(w.files.get(LOG)!.match(/"event":"waiting"/g)).toHaveLength(1)
+    expect(w.files.get(LOG)!.match(/"event":"repointed"/g)).toHaveLength(1)
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     // The relaunched job is a new wait: 90 min on, past twice the first wait's within but
     // not this one's, the line still waits, and its alive passing asks nothing more.
@@ -2590,6 +2591,10 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(line().mark).toBe(' ')
     expect(w.prompts.filter(p => p.includes('A wait looks dead'))).toHaveLength(1)
     expect(w.notifies.some(n => n.includes('epoch 1/40 loss 2.31'))).toBe(true)
+    expect(w.notifies.some(n => n.includes(`wait re-pointed: ${LONG.slice(0, 40)}`) && n.includes(RELAUNCHED))).toBe(true)
+    // Re-pointing starts no build and ends none: the run's counts read from the log stay even.
+    const rec = w.store.get('auto:/repo') as { started: number; finished: number }
+    expect([rec.started, rec.finished]).toEqual([2, 2])
     // It dies again: asked again, as a new wait's job.
     w.cmdExit.set(ALIVE2, 1)
     await w.clock.advance(7 * MIN)
@@ -2639,7 +2644,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect((await call({ until: RELAUNCHED, alive: ALIVE2, within: '1h', reason: 'relaunched M22 as m22b after the crash' })).result).toContain('Wait recorded')
     await $.classic.Stop(STOP)
     await w.clock.advance(TICK)
-    expect(w.files.get(LOG)!.match(/"repointed":true/g)).toHaveLength(1)
+    expect(w.files.get(LOG)!.match(/"event":"repointed"/g)).toHaveLength(1)
     expect(counts()).toEqual([2, 2])
     expect(w.notifies.some(n => n.includes(`wait re-pointed: ${LINE}`))).toBe(true)
     expect(w.notifies.filter(n => n.startsWith('waiting: ') || n.includes(' waiting: '))).toHaveLength(1)
@@ -2655,6 +2660,27 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await $.turn.start({ text: w.prompts.at(-1)!, turnId: 'm3' } as never)
     for (let i = 0; i < 20; i++) await w.clock.advance(MIN)
     expect(w.notifies.slice(told).filter(n => n.includes('idle '))).toEqual([])
+  })
+
+  test('a waiting event marked repointed, as 1.64.1 wrote it, still ends no build when the driver reads it (1.68.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n')
+    await ready($)
+    await w.clock.advance(1_200)
+    const counts = () => {
+      const r = w.store.get('auto:/repo') as { started: number; finished: number }
+      return [r.started, r.finished]
+    }
+    const before = counts()
+    expect(before[0]).toBeGreaterThan(before[1]!)
+    const old = JSON.stringify({ ts: new Date(await $.clock.now()).toISOString(), event: 'waiting', goal: 'record the cache', reason: 'relaunched', after: 'test -f /data/c.done', branch: 'goal/09-record-the-cache', repointed: true })
+    w.files.set(LOG, `${w.files.get(LOG) ?? ''}${old}\n`)
+    await w.clock.advance(TICK)
+    expect(counts()).toEqual(before)
+    expect(w.notifies.some(n => n.includes('wait re-pointed: record the cache now waits on `test -f /data/c.done`'))).toBe(true)
   })
 
   test('a wait_until with no asked line and no current milestone is still refused, and the refusal names the waiting lines and how to fix them (1.64.0)', { timeoutMs: 180_000 }, async ($, on) => {
@@ -2721,6 +2747,70 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(refused.deny).toContain('"record the cache"')
     expect(refused.deny).toContain('"build the index"')
     expect(w.files.get(GOALS)).toBe(before)
+  })
+
+  test('an ask turn that opens after another milestone started re-points the asked line and leaves that milestone to be built (1.68.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const AFTER2 = 'test -f /data/index.ready'
+    const RELAUNCHED = 'test -f /data/cache.relaunched.done'
+    const ALIVE2 = 'tmux has-session -t cache2'
+    for (const [c, code] of [[AFTER, 1], [ALIVE, 0], [AFTER2, 1], [RELAUNCHED, 1], [ALIVE2, 0]] as const) w.cmdExit.set(c, code)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `${WAITQ}- [ ] build the index :: check: true :: after: ${AFTER2}\n`)
+    await ready($)
+    await w.clock.advance(1_200)
+    await meet($, w)
+    w.cmdExit.set(ALIVE, 1)
+    await w.clock.advance(7 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks dead'))
+    expect(asked).toHaveLength(1)
+    // The index's wait passes before the ask's turn opens: it is being built when the turn runs.
+    w.cmdExit.set(AFTER2, 0)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.prompts.at(-1)).toContain('Milestone #2: build the index')
+    await $.turn.start({ text: asked[0]!, turnId: 'ask' } as never)
+    const recorded = (await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: RELAUNCHED, alive: ALIVE2, reason: 'relaunched the cache job' } as never)) as { deny?: string; result?: string }
+    expect(recorded.result).toContain('Wait recorded for "record the cache"')
+    const queue = () => parseQueue(w.files.get(GOALS) ?? '')
+    expect(queue().find(i => i.condition === 'record the cache')).toMatchObject({ mark: ' ', after: RELAUNCHED, alive: ALIVE2 })
+    expect((w.store.get('loop:/repo') as { current?: { condition: string } }).current?.condition).toBe('build the index')
+    // The milestone is judged and lands as built: it was not put back to wait on the relaunched job.
+    await meet($, w)
+    await w.clock.advance(TICK)
+    expect(queue().find(i => i.condition === 'build the index')!.mark).toBe('x')
+    const rec = w.store.get('auto:/repo') as { started: number; finished: number }
+    expect([rec.started, rec.finished]).toEqual([2, 2])
+  })
+
+  test('a relaunched job already done in the ask turn starts its line at the next poll; uncommitted work in the line\'s old worktree is refused first (1.68.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const DONE = 'test -f /data/cache.relaunched.done'
+    for (const [c, code] of [[AFTER, 1], [ALIVE, 0], [DONE, 0]] as const) w.cmdExit.set(c, code)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, WAITQ.replace(`:: alive: ${ALIVE}`, `:: alive: ${ALIVE} :: base: goal/09-record-the-cache`))
+    await ready($)
+    await w.clock.advance(1_200)
+    await meet($, w)
+    w.cmdExit.set(ALIVE, 1)
+    await w.clock.advance(7 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks dead'))
+    expect(asked).toHaveLength(1)
+    await $.turn.start({ text: asked[0]!, turnId: 'ask' } as never)
+    const call = () => $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: DONE, reason: 'relaunched; it finished meanwhile' } as never) as Promise<{ deny?: string; result?: string }>
+    w.dirty = ' M cache.py\n'
+    const refused = await call()
+    w.dirty = ''
+    expect(refused.deny).toContain('Commit your work first')
+    expect(refused.deny).toContain('/repo/worktrees/goal-09-record-the-cache')
+    expect(parseQueue(w.files.get(GOALS) ?? '').find(i => i.condition === 'record the cache')!.after).toBe(AFTER)
+    const recorded = await call()
+    expect(recorded.result).toContain('exits 0 already, so it starts from goal/09-record-the-cache at the next poll')
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.adds.at(-1)).toBe('git -C /repo worktree add /repo/worktrees/goal-02-record-the-cache -b goal/02-record-the-cache goal/09-record-the-cache')
   })
 
   test('a wait that reads a removed milestone worktree is put to the model at once, not hours later; plan and wait_until refuse such paths (kyte-portal 2026-11-17)', { timeoutMs: 180_000 }, async ($, on) => {
