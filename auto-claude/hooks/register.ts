@@ -21,7 +21,7 @@ import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
-import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, noteTurnPrompt, staleTurn, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
+import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffMilestone, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -885,6 +885,35 @@ async function prHead($: EngineInterface, r: AutoRecord, headRef: string): Promi
   return got.exitCode === 0 ? got.stdout.trim() : ''
 }
 
+// Commits a goal branch holds past its PR's head on the remote, one `<sha> <subject>` per
+// line: work committed after the PR's last push, which a landing at that head leaves behind.
+async function pastPrHead($: EngineInterface, r: AutoRecord, branch: string): Promise<string[]> {
+  const got = await run($, ['git', '-C', r.root, 'log', '--format=%h %s', `${r.remote}/${branch}..${branch}`], r.root, 30_000)
+  return got.exitCode === 0 ? got.stdout.split('\n').filter(l => l.trim() !== '') : []
+}
+
+// The person is told once per branch tip; a tick that finds the same commits says nothing.
+const pastHeadTold = new Set<string>()
+async function tellPastHead($: EngineInterface, r: AutoRecord, item: ShipItem): Promise<string[]> {
+  if (item.pr === undefined) return []
+  const past = await pastPrHead($, r, item.headRef)
+  if (past.length === 0) return []
+  const key = `${r.root}#${item.pr}@${past[0]}`
+  if (pastHeadTold.has(key)) return past
+  pastHeadTold.add(key)
+  await appendLog($, r.root, { event: 'past-pr-head', run: r.startedAt, goal: item.goal, pr: item.pr, branch: item.headRef, commits: past.slice(0, 10) })
+  await tell($, r, pastPrNotice(item.pr, item.headRef, past), 'attention')
+  return past
+}
+
+// What a branch past its PR's head means for the PR (1.67.0, claude-mod 2026-12-16: 6749237 on
+// goal/134 after PR #137's head 419f074, which the person's approval then landed). Pure.
+export function pastPrNotice(pr: number, branch: string, past: readonly string[]): string {
+  const shown = past.slice(0, 3).join('; ')
+  const more = past.length > 3 ? `; and ${past.length - 3} more` : ''
+  return `PR #${pr}: ${branch} holds ${past.length} commit(s) past the PR's head, which the PR does not carry (${shown}${more}). Landing the PR as it stands leaves them on the branch; push them into the PR first to land them too`
+}
+
 // A PR awaiting a person that the person approved (/auto-claude approve,
 // 1.18.0): the driver merges it at the head they approved, never at one pushed
 // since (`--match-head-commit`). Like a merge by hand, it skips the fresh-checkout
@@ -1058,6 +1087,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       if (state.unknown) return { r, item }
       let approved = false
       if (state.open && !state.merged) {
+        if (item.adopted === undefined) await tellPastHead($, r, item)
         const done = await mergeApproved($, r, item, repo, wt)
         if (done === 'none') return { r, item }
         if (done !== 'merged') return { r, item: update({ note: done.note }) }
@@ -1073,6 +1103,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     let judged = ''
     let required: { at: number; names: string[] } | undefined
     if (!byHand) {
+      if (item.adopted === undefined) await tellPastHead($, r, item)
       // A CI that does not finish (no runner takes it) is re-run once, then held.
       const queued = now - (item.rerunAt ?? item.since) >= 30 * 60_000 ? await allQueued($, wt, repo, item.headRef) : false
       const action = ciAction(item, now, queued)
@@ -2712,13 +2743,15 @@ async function approveCommand($: EngineInterface, r: AutoRecord, arg: string | u
   if (item.pr === undefined) return 'That milestone has no PR to merge.'
   const sha = await prHead($, r, item.headRef)
   if (sha === '') return `Not approved: the head of PR #${item.pr} (${r.remote}/${item.headRef}) could not be read.`
+  const past = await pastPrHead($, r, item.headRef)
   await $.store.set(APPROVE(r.root), { ...(await readApprovals($, r.root)), [String(item.pr)]: { sha, at: await $.clock.now() } })
   await appendLog($, r.root, { event: 'approved', run: r.startedAt, goal: item.goal, pr: item.pr, sha })
   // The status line stops asking for the person now, not when the next tick has merged it.
   if (activeRoot === r.root) await show($, r)
   if (!r.on) return `Approved PR #${item.pr} at ${sha.slice(0, 8)}, but the run is ${r.phase}: /${COMMAND} resume lets auto-claude merge it, or merge it on GitHub.`
   if (activeRoot === r.root) $.clock.after(100, () => void tickNow?.())
-  return `Approved PR #${item.pr} at ${sha.slice(0, 8)}: auto-claude merges it at that head on its next tick${r.deploy !== undefined ? ', deploys' : ''} and goes on. A push to the PR before then voids the approval.`
+  const behind = past.length > 0 ? `\n${pastPrNotice(item.pr, item.headRef, past)}.` : ''
+  return `Approved PR #${item.pr} at ${sha.slice(0, 8)}: auto-claude merges it at that head on its next tick${r.deploy !== undefined ? ', deploys' : ''} and goes on. A push to the PR before then voids the approval.${behind}`
 }
 
 // What each milestone of this run took (1.29.0): finished ones from the log (their `start` and
@@ -3137,6 +3170,9 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if ((e as { agentId?: string }).agentId === undefined) {
       noteTurnPrompt(e.text)
+      // With nothing current no Stop is judged, so the stale turn is logged as it opens.
+      const rec = e.text !== '' && activeRoot !== undefined ? await readLoop($, activeRoot) : undefined
+      if (rec !== undefined && rec.current === undefined && staleTurn(rec) !== undefined) await appendLog($, activeRoot!, { event: 'stale-turn', turn: kickoffMilestone(e.text), current: 'none' })
       await noteAdvisor($)
       watch.turnActive = true
       watch.turnSince = await $.clock.now()
@@ -3192,7 +3228,8 @@ export const register: Register = (on, options) => {
     // Only the session running it is unattended; another one has a person in it.
     if (!owns(r) || r!.sessionId !== (await $.session.id())) return composed
     const building = (await loopView($)) !== null
-    const stale = staleTurn(await readLoop($, activeRoot!))
+    const loopRec = await readLoop($, activeRoot!)
+    const stale = staleTurn(loopRec)
     const waiting = awaitingLines(r!)
     return {
       ...composed,
@@ -3200,7 +3237,7 @@ export const register: Register = (on, options) => {
         ...composed.sections,
         { id: 'auto-claude:policy', text: POLICY, scope: 'session' as const },
         ...(building ? [{ id: 'auto-claude:loop', text: loopPolicy(), scope: 'session' as const }] : []),
-        ...(stale !== undefined ? [{ id: 'auto-claude:stale-turn', text: `${stale} End this turn without changing anything: its Stop hands you the current milestone's kickoff.`, scope: 'session' as const }] : []),
+        ...(stale !== undefined ? [{ id: 'auto-claude:stale-turn', text: loopRec?.current === undefined ? stale : `${stale} End this turn without changing anything: its Stop hands you the current milestone's kickoff.`, scope: 'session' as const }] : []),
         ...(waiting.length > 0 ? [{ id: 'auto-claude:awaiting', text: awaitingPolicy(waiting), scope: 'session' as const }] : []),
       ],
     }
@@ -3358,6 +3395,10 @@ export const register: Register = (on, options) => {
     if (view === null && !runOn) return next(e)
     const input = e as unknown as Record<string, unknown>
     let refusal = guardRefusal(input, view, runOn)
+    const stale = view === null && runOn ? staleTurn(await readLoop($, r!.root)) : undefined
+    if (refusal === undefined && stale !== undefined && staleWrite(e.tool, input)) {
+      refusal = `${stale} Writes are refused here and in that milestone's worktree: a commit made there lands on a branch its PR already has a head for. Tell the person what it would have changed, and why it does not apply now.`
+    }
     if (refusal === undefined && view !== null) {
       const line = drill !== null ? drill.line : ((await readLoop($, view.repoRoot))?.current?.condition ?? '')
       refusal = await writeRefusal($, input, view, line, loopViewNow !== null ? r : undefined)

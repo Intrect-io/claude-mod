@@ -324,8 +324,18 @@ export function currentPrompt(text: string, rec: LoopRecord | undefined): { text
 export function staleTurn(rec: LoopRecord | undefined): string | undefined {
   if (turnMilestone === undefined || rec === undefined) return undefined
   if (rec.current !== undefined && rec.seq === turnMilestone) return undefined
+  // With nothing current there is no Stop to hand over a kickoff.
+  const open = rec.current !== undefined
   const now = rec.current === undefined ? 'no milestone is being built now (the loop is waiting or done)' : `the current one is #${rec.seq}: ${clip(rec.current.condition, 160)} (worktree ${rec.current.worktree})`
-  return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and ${now}. Do not act on #${turnMilestone}: nothing it asks applies now.`
+  return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and ${now}. Do not act on #${turnMilestone}: nothing it asks applies now.${open ? '' : ' End this turn without changing anything.'}`
+}
+
+// What a turn on a milestone that is no longer current, with nothing current, may
+// still run: reads. A write would land in a worktree the loop has finished with.
+export function staleWrite(tool: string, input: Record<string, unknown>): boolean {
+  if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit') return true
+  if (tool === 'Bash' && typeof input.command === 'string') return GIT_WRITE.test(stripProse(input.command))
+  return false
 }
 
 export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
