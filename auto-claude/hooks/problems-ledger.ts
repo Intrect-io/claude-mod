@@ -135,8 +135,12 @@ export const LEDGER: Problem[] = [
     "ts": "2026-12-15T11:14:35Z",
     "kind": "harness",
     "detail": "Milestone #124 (1.58.0) was handed to this session after its wait's alive command failed (the awaited advisor-eval run had crashed on a script bug, now fixed in goal/124 commit and relaunched as ~/.ca",
-    "disposition": "open",
-    "reason": "A wait whose alive command failed hands the milestone back while the loop record still says waiting, so wait_until is refused for the relaunched job and the old until can never pass. The fix is in loop.ts (protected) and is the run's 1.64.0 milestone, which waits on this ledger landing."
+    "disposition": "fixed",
+    "tests": [
+      "a builder handed a waited-on job that died waits for its relaunch: the ask turn re-points the asked line and it keeps waiting on its branch (1.64.0)",
+      "a wait_until with no asked line and no current milestone is still refused, and the refusal names the waiting lines and how to fix them (1.64.0)"
+    ],
+    "note": "wait_until in the turn the driver opens to ask about a waiting line re-points that line (its after, alive, progress, within) from its own branch, and the driver polls it as a new wait."
   },
   {
     "repo": "de-leak-rt",
@@ -162,7 +166,9 @@ export const FOUND_TESTS: string[] = [
   "a required check the --required listing does not show yet is CI not done: de-artifact #646 is waited for, not judged, tried, asked about or held (1.61.0)",
   "a PR waiting on required checks lands once they finish, and the wait is logged and told once (1.61.0)",
   "a driving session whose installed auto-claude is newer reloads itself once, between turns (1.60.0)",
-  "after the reload the loop goes on from its record: the next milestone starts (1.60.0)"
+  "after the reload the loop goes on from its record: the next milestone starts (1.60.0)",
+  "a builder handed a waited-on job that died waits for its relaunch: the ask turn re-points the asked line and it keeps waiting on its branch (1.64.0)",
+  "a wait_until with no asked line and no current milestone is still refused, and the refusal names the waiting lines and how to fix them (1.64.0)"
 ]
 
 export const FOUND_PATHS: string[] = [

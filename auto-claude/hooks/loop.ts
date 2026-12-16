@@ -258,6 +258,16 @@ export function setOnFinish(f: (() => void) | undefined): void {
 }
 
 let turnMilestone: number | undefined
+// The driver's asks about waiting lines in this turn's prompt ("A wait looks dead: ...").
+let turnAsks: string[] = []
+
+export const WAIT_WHYS = ['dead', 'late', 'broken', 'stalled', 'anomalous'] as const
+export type AskWhy = (typeof WAIT_WHYS)[number]
+
+// How the driver's ask about a waiting line begins; it quotes the line's first 160 characters.
+export function waitAskHead(why: AskWhy, condition: string): string {
+  return `[auto-claude] A wait looks ${why}: "${condition.slice(0, 160)}" has waited`
+}
 
 // The engine joins the plugin prompts queued while the session was busy into
 // one prompt (one per line block), and frames it as "The <plugin> plugin sent a
@@ -287,11 +297,20 @@ export function kickoffMilestone(text: string): number | undefined {
 }
 
 export function noteTurnPrompt(text: string): void {
-  if (text !== '') turnMilestone = kickoffMilestone(text)
+  if (text === '') return
+  turnMilestone = kickoffMilestone(text)
+  const body = text.replace(PLUGIN_FRAME, '')
+  turnAsks = body.startsWith('[auto-claude') ? promptPieces(body).filter(piece => piece.startsWith('[auto-claude] A wait looks ')) : []
 }
 
 export function forgetTurn(): void {
   turnMilestone = undefined
+  turnAsks = []
+}
+
+// The waiting lines this turn's prompt asked about.
+function askedLines(waiting: readonly QueueItem[]): QueueItem[] {
+  return waiting.filter(item => turnAsks.some(piece => WAIT_WHYS.some(why => piece.startsWith(waitAskHead(why, item.condition)))))
 }
 
 export function currentPrompt(text: string, rec: LoopRecord | undefined): { text: string; dropped: number[] } | undefined {
@@ -628,38 +647,84 @@ async function finishWait($: EngineInterface, rec: LoopRecord, wait: NonNullable
   onFinish?.()
 }
 
+type WaitInput = { until: string; alive: string; within: string; progress: string; every: string; reason: string }
+
+function waitInput(input: Record<string, unknown>): WaitInput {
+  const text = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '')
+  return { until: text('until'), alive: text('alive'), within: text('within'), progress: text('progress'), every: text('every'), reason: text('reason') }
+}
+
+function badWait(w: WaitInput): string | undefined {
+  if (w.until === '') return 'until is required: a shell command that exits 0 once what you wait for is done (e.g. grep -q "DONE" ~/data/x/cache.log).'
+  if (w.reason === '') return 'reason is required.'
+  const refs = worktreeRefs(`${w.until} ${w.alive} ${w.progress}`)
+  if (refs.length > 0) return `${refs[0]} will not be there when this is polled: ${WORKTREE_WAIT_HINT}.`
+  if (hostLoadWait(`${w.until} ${w.alive}`)) return `A wait on the host's load or uptime may never pass: ${HOST_LOAD_HINT}.`
+  if (w.within !== '' && parseDuration(w.within) === undefined) return `within must be a duration like 90m, 12h or 2d, not "${w.within}".`
+  if (w.every !== '' && parseDuration(w.every) === undefined) return `every must be a duration like 30m, 1h or 2h, not "${w.every}".`
+  if (w.every !== '' && w.progress === '') return 'every says how often progress is reported: give progress too, or leave every out.'
+  return undefined
+}
+
+const waitOf = (w: WaitInput) => ({ after: w.until, ...(w.alive !== '' ? { alive: w.alive } : {}), ...(w.within !== '' ? { within: w.within } : {}), ...(w.progress !== '' ? { progress: w.progress } : {}), ...(w.every !== '' ? { every: w.every } : {}) })
+
+// Run where the driver polls it: the repository root (a worktree may be gone by then).
+async function passesNow($: EngineInterface, until: string, root: string): Promise<boolean> {
+  const probe = await run($, ['bash', '-lc', until], root, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
+  return probe.exitCode === 0
+}
+
+function waitNotes(w: WaitInput): string {
+  return `${w.alive !== '' ? ' If the alive command fails, you are asked to look.' : ''}${w.progress !== '' ? ` Progress is reported to the person now and every ${w.every !== '' ? w.every : '1h'}; if it stops moving or exits 2, you are asked to look.` : ' No progress was given, so the person hears nothing until it is over: for a long job, call again with progress.'}`
+}
+
+const listWaiting = (items: readonly QueueItem[]) => items.map(i => `\n- "${clip(i.condition, 120)}" :: after: ${clip(i.after ?? '', 120)}`).join('')
+
 // wait_until: the milestone needs something with its own clock (a training
 // run, a cache build, a file another milestone lands). Recorded only; the next
 // Stop puts the line back to wait, so the driver, not the model, watches it.
-export async function waitCall($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
-  const text = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '')
-  const until = text('until')
-  const alive = text('alive')
-  const within = text('within')
-  const progress = text('progress')
-  const every = text('every')
-  const reason = text('reason')
+// In a turn the driver opened to ask about a waiting line (its job died, it is
+// late), no milestone is current: the call re-points that line instead.
+// `runRoot` is the repository of the run this session drives, when one is on.
+export async function waitCall($: EngineInterface, input: Record<string, unknown>, runRoot?: string): Promise<{ deny: string } | { result: string }> {
+  const w = waitInput(input)
   const goal = await read($, goalAtom)
   const view = await read($, viewAtom)
-  if (goal === null || view === null) return { deny: `${WAIT_TOOL_ID} is only for milestones of a running auto-claude loop.` }
+  if (turnMilestone === undefined && turnAsks.length > 0 && runRoot !== undefined) return repointWait($, runRoot, w)
+  if (goal === null || view === null) {
+    const waiting = runRoot === undefined ? [] : parseQueue((await readText($, queuePath(runRoot))) ?? '').filter(i => i.mark === ' ' && i.after !== undefined)
+    const fix = waiting.length === 0 ? '' : ` To point a waiting line at a relaunched job, edit its \`:: after:\` (and \`:: alive:\`, \`:: progress:\`) in .claude/goals.md; the driver polls the new commands. Waiting now:${listWaiting(waiting)}`
+    return { deny: `${WAIT_TOOL_ID} is only for milestones of a running auto-claude loop, and for the turn auto-claude opens to ask about a waiting line.${fix}` }
+  }
   const staleWait = staleTurn(await readLoop($, view.repoRoot))
   if (staleWait !== undefined) return { deny: `${staleWait} Nothing was recorded: end this turn, and its Stop hands you the current milestone's kickoff.` }
-  if (until === '') return { deny: 'until is required: a shell command that exits 0 once what you wait for is done (e.g. grep -q "DONE" ~/data/x/cache.log).' }
-  if (reason === '') return { deny: 'reason is required.' }
-  const refs = worktreeRefs(`${until} ${alive} ${progress}`)
-  if (refs.length > 0) return { deny: `${refs[0]} will not be there when this is polled: ${WORKTREE_WAIT_HINT}.` }
-  if (hostLoadWait(`${until} ${alive}`)) return { deny: `A wait on the host's load or uptime may never pass: ${HOST_LOAD_HINT}.` }
-  if (within !== '' && parseDuration(within) === undefined) return { deny: `within must be a duration like 90m, 12h or 2d, not "${within}".` }
-  if (every !== '' && parseDuration(every) === undefined) return { deny: `every must be a duration like 30m, 1h or 2h, not "${every}".` }
-  if (every !== '' && progress === '') return { deny: 'every says how often progress is reported: give progress too, or leave every out.' }
-  // Run where the driver polls it: the repository root (the worktree may be gone by then).
-  const probe = await run($, ['bash', '-lc', until], view.repoRoot, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
-  if (probe.exitCode === 0) return { deny: `\`${until}\` already exits 0: what it waits for is done. Keep working on the milestone.` }
+  const bad = badWait(w)
+  if (bad !== undefined) return { deny: bad }
+  if (await passesNow($, w.until, view.repoRoot)) return { deny: `\`${w.until}\` already exits 0: what it waits for is done. Keep working on the milestone.` }
   const status = await run($, ['git', '-C', view.worktree, 'status', '--porcelain'], view.worktree, 60_000).catch(() => undefined)
   const dirty = status === undefined ? [] : uncommitted(status.stdout)
   if (dirty.length > 0) return { deny: `Commit your work first: the milestone restarts from ${view.branch} once the wait is over.\n${clip(dirty.join('\n'), 400)}` }
-  await update($, goalAtom, g => (g === null ? null : { ...g, waitPending: { after: until, ...(alive !== '' ? { alive } : {}), ...(within !== '' ? { within } : {}), ...(progress !== '' ? { progress } : {}), ...(every !== '' ? { every } : {}), reason } }))
-  return { result: `Wait recorded. End the turn now. auto-claude polls \`${clip(until, 120)}\` every few minutes and restarts this milestone from ${view.branch} when it exits 0; other milestones go on meanwhile.${alive !== '' ? ' If the alive command fails, you are asked to look.' : ''}${progress !== '' ? ` Progress is reported to the person now and every ${every !== '' ? every : '1h'}; if it stops moving or exits 2, you are asked to look.` : ' No progress was given, so the person hears nothing until it is over: for a long job, call again with progress.'}` }
+  await update($, goalAtom, g => (g === null ? null : { ...g, waitPending: { ...waitOf(w), reason: w.reason } }))
+  return { result: `Wait recorded. End the turn now. auto-claude polls \`${clip(w.until, 120)}\` every few minutes and restarts this milestone from ${view.branch} when it exits 0; other milestones go on meanwhile.${waitNotes(w)}` }
+}
+
+// The asked line waits on the relaunched job from now on, from the branch it
+// was built on so far; applied at once, as no milestone Stop follows.
+async function repointWait($: EngineInterface, root: string, w: WaitInput): Promise<{ deny: string } | { result: string }> {
+  const bad = badWait(w)
+  if (bad !== undefined) return { deny: bad }
+  const text = (await readText($, queuePath(root))) ?? ''
+  const waiting = parseQueue(text).filter(i => i.mark === ' ' && i.after !== undefined)
+  const asked = askedLines(waiting)
+  if (asked.length === 0) return { deny: `The line this turn asked about no longer waits in .claude/goals.md (it started, finished or was held), so nothing was re-pointed.${waiting.length > 0 ? ` Waiting now:${listWaiting(waiting)}` : ''}` }
+  if (asked.length > 1) return { deny: `This turn asked about ${asked.length} waiting lines, so ${WAIT_TOOL_ID} cannot tell which to re-point: edit the \`:: after:\` (and \`:: alive:\`, \`:: progress:\`) of the one whose job you relaunched in .claude/goals.md.${listWaiting(asked)}` }
+  const item = asked[0]!
+  if ((await readLoop($, root))?.current?.condition === item.condition) return { deny: `"${clip(item.condition, 120)}" is being built now: its wait is over, so nothing was re-pointed.` }
+  if (await passesNow($, w.until, root)) return { deny: `\`${w.until}\` already exits 0, so the line would start at once: give a command that exits 0 only once the relaunched job is done.` }
+  await $.fs.write(queuePath(root), requeueItem(text, item.condition, waitOf(w), item.base, `waiting since ${isoNow()}: ${w.reason}`))
+  await appendLog($, root, { event: 'waiting', goal: item.condition, reason: clip(w.reason, 300), after: w.until, ...(item.base !== undefined ? { branch: item.base } : {}), repointed: true })
+  $.ui.toast(`auto-claude: wait re-pointed to \`${clip(w.until, 60)}\`: ${clip(item.condition, 60)}`)
+  return { result: `Wait recorded for "${clip(item.condition, 120)}": it now waits on \`${clip(w.until, 120)}\`, polled every few minutes from the repository root, and starts again from ${item.base ?? 'the run\'s base'} when it exits 0.${waitNotes(w)} Note what you found under ## Decisions in .claude/auto-plan.md, then end the turn.` }
 }
 
 // defer_goal: recorded only; the next Stop marks the goal and moves on, so a

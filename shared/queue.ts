@@ -171,8 +171,9 @@ export function markItem(text: string, condition: string, mark: 'x' | '!', note:
 export type Wait = { after: string; alive?: string; within?: string; progress?: string; every?: string }
 
 // Puts a pending line back to wait: it keeps its condition and check, waits on
-// `after`, and starts again from `base` (the branch it was built on so far).
-export function requeueItem(text: string, condition: string, wait: Wait, base: string, note: string): string {
+// `after`, and starts again from `base` (the branch it was built on so far), or
+// from the run's base when it was never built.
+export function requeueItem(text: string, condition: string, wait: Wait, base: string | undefined, note: string): string {
   const lines = text.split('\n')
   const target = parseQueue(text).find(item => item.mark === ' ' && item.condition === condition)
   if (target === undefined) return text
@@ -185,7 +186,7 @@ export function requeueItem(text: string, condition: string, wait: Wait, base: s
     wait.progress !== undefined && wait.progress.trim() !== '' ? `${PROGRESS} ${oneLine(wait.progress)}` : '',
     wait.every !== undefined && wait.every.trim() !== '' ? ` :: every: ${wait.every.trim()}` : '',
     wait.within !== undefined && wait.within.trim() !== '' ? ` :: within: ${wait.within.trim()}` : '',
-    ` :: base: ${base}`,
+    base !== undefined ? ` :: base: ${base}` : '',
   ].join('')
   lines[target.line] = `${bullet} [ ] ${target.condition}${fields} <!-- ${cleanNote(note)} -->`
 

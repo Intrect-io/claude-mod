@@ -241,6 +241,8 @@ export type AutoRecord = {
 // One waiting queue line, as the driver polls it.
 export type WaitState = {
   since: number
+  // The line's after, alive, progress and note when this wait began (waitKey in register.ts).
+  key?: string
   checkedAt?: number
   // `after` exited 0: the line may start.
   ok?: boolean
