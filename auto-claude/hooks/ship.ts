@@ -6,11 +6,16 @@ import type { AutoRecord, ShipItem, ShipState } from '../types'
 // nothing new, ever. The cursor is the last line read (each carries a ts),
 // looked for backwards from where it was; `offset` alone is the fallback for
 // a record from before `last`.
-export type LogEntry = { event: string; goal?: string; branch?: string; worktree?: string; reason?: string }
+export type LogEntry = { event: string; goal?: string; branch?: string; worktree?: string; reason?: string; repointed?: boolean }
 
 // The loop events that end a started milestone: the line is closed (met,
 // blocked, deferred) or back in the queue waiting on its command.
 export const END_EVENTS: ReadonlySet<string> = new Set(['met', 'blocked', 'deferred', 'waiting'])
+
+// A 'waiting' a turn logs when it re-points a line that already waits (1.64.0,
+// loop.ts repointWait) ends nothing: that line's build ended when it first
+// waited, and the branch it carries is the line's `:: base:`.
+export const endsStart = (e: LogEntry): boolean => END_EVENTS.has(e.event) && e.repointed !== true
 
 // Starts no end will ever follow (1.22.1). Two Claude Code processes on one
 // session (WAVE, 2026-11-29, before 1.20.4) both started a milestone: the
@@ -41,7 +46,7 @@ export function lostStarts(logText: string, started: readonly string[], current:
     }
     if (typeof e.branch !== 'string') continue
     if (e.event === 'start') starts.set(e.branch, e.goal)
-    else if (END_EVENTS.has(e.event)) ended.add(e.branch)
+    else if (endsStart(e)) ended.add(e.branch)
   }
   return started.filter(branch => {
     if (branch === current || lost.includes(branch) || ended.has(branch) || !starts.has(branch)) return false
