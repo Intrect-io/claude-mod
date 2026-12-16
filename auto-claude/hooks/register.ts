@@ -22,7 +22,7 @@ import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markP
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, noteTurnPrompt, staleTurn, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
-import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
+import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
@@ -34,7 +34,7 @@ import { addStep, bucketOf, bucketTotal, emptyLedger, isEmpty, modelLabel, model
 import type { QueueItem } from './queue'
 import type { AskWhy } from './loop'
 import { baseline, getIssue, isOpen, lineIssues, onHeld, onMerged, onStart, projectOf, readChanges, SYNC_MS } from './linear'
-import type { StallFacts } from './ship'
+import type { LogEntry, StallFacts } from './ship'
 import type { Caps } from './ship'
 import { COMPACT_PERCENT, cycleLine, dayCapHit, dueSources, eventLines, HEALTH_FAILS, lineGhIssues, nextRunBlock, nextTimers, pollGithub, pollHealth, recentMerges, sourcesOf, WAKE_QUIET_MS, withCycle } from './standby'
 import type { StandbyConfig } from './standby'
@@ -2344,6 +2344,8 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
       const ids = e.goal === undefined ? [] : lineIssues(e.goal)
       if (r.linear !== undefined && r.buildOnly !== true && ids.length > 0) r = { ...r, linear: await onHeld($, r.linear, ids, `${e.event}${e.reason !== undefined ? `: ${e.reason}` : ''}`, agentOwnedIn(r, ids)) }
       if (e.goal !== undefined && r.buildOnly !== true) r = await agentMoment($, r, { kind: e.event === 'deferred' ? 'deferred' : 'held', goal: e.goal, ...(e.reason !== undefined ? { reason: e.reason } : {}) })
+    } else if (e.event === 'waiting' && e.repointed === true) {
+      await tell($, r, `wait re-pointed: ${(e.goal ?? '').slice(0, 80)}${e.reason !== undefined ? ` (${e.reason.slice(0, 100)})` : ''}; it waits on its new command`)
     } else if (e.event === 'waiting') {
       // Back in the queue, waiting on its command: finished as a build, not held.
       r = { ...r, finished: r.finished + ends }
@@ -2842,14 +2844,14 @@ async function recoverLoop($: EngineInterface, r: AutoRecord): Promise<void> {
   const lines = ((await readText($, FILES(r.root).log)) ?? '').split('\n').filter(l => l.trim() !== '')
   let open: { goal: string; worktree?: string; branch: string } | undefined
   for (const line of lines) {
-    let e: { event?: string; goal?: string; worktree?: string; branch?: string }
+    let e: LogEntry
     try {
-      e = JSON.parse(line) as typeof e
+      e = JSON.parse(line) as LogEntry
     } catch {
       continue
     }
     if (e.event === 'start' && e.goal !== undefined && e.branch !== undefined) open = { goal: e.goal, worktree: e.worktree, branch: e.branch }
-    else if ((e.event === 'met' || e.event === 'blocked' || e.event === 'deferred' || e.event === 'waiting') && e.goal === open?.goal) open = undefined
+    else if (endsStart(e) && e.goal === open?.goal) open = undefined
   }
   if (open === undefined || open.worktree === undefined) {
     await writeLoop($, { repoRoot: r.root, seq: 0, retries: 0 })

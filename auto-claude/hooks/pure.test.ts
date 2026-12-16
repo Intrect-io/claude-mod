@@ -26,7 +26,7 @@ import { age, liveLabel } from './live'
 import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
-import { awaitingHuman, nextStacked, capReached, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
+import { awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -1244,6 +1244,12 @@ describe('lostStarts (1.22.1)', () => {
     expect(lostStarts(log, ['goal/170-trimmed', B], undefined, new Set())).toEqual([])
     // A torn line in the middle is skipped, not taken for an end.
     expect(lostStarts(`${log}\n{"event":"met","goal":"g","bra`, [A, B], undefined, new Set())).toEqual([A])
+  })
+  test('lostStarts: a re-pointed wait on a line whose `:: base:` is a lost branch does not end that branch (1.64.1)', () => {
+    const repointed = j({ event: 'waiting', goal: 'h', branch: A, after: 'test -f /data/m22b/final.json', repointed: true })
+    expect(lostStarts(`${log}\n${repointed}`, [A, B], undefined, new Set())).toEqual([A])
+    expect(endsStart(JSON.parse(repointed))).toBe(false)
+    expect(endsStart({ event: 'waiting', goal: 'h', branch: A })).toBe(true)
   })
 })
 

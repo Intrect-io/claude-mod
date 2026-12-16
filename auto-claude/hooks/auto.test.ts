@@ -2592,6 +2592,61 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.prompts.at(-1)).toContain(`Milestone #3: ${LONG.slice(0, 40)}`)
   })
 
+  test('a re-pointed wait ends no build: the run counts two started and two finished, and the line restarting from its branch is building, not idle (1.64.1)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const LINE = 'add() returns a+b for every pair'
+    const BRL = 'goal/01-add-returns-a-b-for-every-pair'
+    const UNTIL = 'test -f /data/m22/final.json'
+    const ALIVE1 = 'tmux has-session -t m22'
+    const RELAUNCHED = 'test -f /data/m22b/final.json'
+    const ALIVE2 = 'tmux has-session -t m22b'
+    const counts = () => {
+      const r = w.store.get('auto:/repo') as { started: number; finished: number }
+      return [r.started, r.finished]
+    }
+    w.cmdExit.set(UNTIL, 1)
+    w.cmdExit.set(ALIVE1, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `- [ ] ${LINE} :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n`)
+    await ready($)
+    await w.clock.advance(1_200)
+    const call = (input: Record<string, string>) => $.tool.call({ tool: 'mcp__auto-claude__wait_until', ...input } as never) as Promise<{ deny?: string; result?: string }>
+    expect(String((await call({ until: UNTIL, alive: ALIVE1, within: '1h', reason: 'M22 training' })).result)).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    expect(counts()).toEqual([2, 2])
+    w.cmdExit.set(ALIVE1, 1)
+    await w.clock.advance(52 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks dead'))
+    expect(asked).toHaveLength(1)
+    w.cmdExit.set(RELAUNCHED, 1)
+    w.cmdExit.set(ALIVE2, 0)
+    await $.turn.start({ text: `The auto-claude plugin sent a message:\n${asked[0]!}`, turnId: 'ask' } as never)
+    expect((await call({ until: RELAUNCHED, alive: ALIVE2, within: '1h', reason: 'relaunched M22 as m22b after the crash' })).result).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(TICK)
+    expect(w.files.get(LOG)!.match(/"repointed":true/g)).toHaveLength(1)
+    expect(counts()).toEqual([2, 2])
+    expect(w.notifies.some(n => n.includes(`wait re-pointed: ${LINE}`))).toBe(true)
+    expect(w.notifies.filter(n => n.startsWith('waiting: ') || n.includes(' waiting: '))).toHaveLength(1)
+    await w.clock.advance(30 * MIN)
+    expect(counts()).toEqual([2, 2])
+    // The relaunched job is done: the line starts again from its own branch and is being built.
+    w.cmdExit.set(RELAUNCHED, 0)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.adds.at(-1)).toBe(`git -C /repo worktree add /repo/worktrees/goal-03-add-returns-a-b-for-every-pair -b goal/03-add-returns-a-b-for-every-pair ${BRL}`)
+    expect(counts()).toEqual([3, 2])
+    // A long builder turn on it is building, not idle: the watchdog tells nothing.
+    const told = w.notifies.length
+    await $.turn.start({ text: w.prompts.at(-1)!, turnId: 'm3' } as never)
+    for (let i = 0; i < 20; i++) await w.clock.advance(MIN)
+    expect(w.notifies.slice(told).filter(n => n.includes('idle '))).toEqual([])
+  })
+
   test('a wait_until with no asked line and no current milestone is still refused, and the refusal names the waiting lines and how to fix them (1.64.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const UNTIL = 'test -f /data/cache2.done'
