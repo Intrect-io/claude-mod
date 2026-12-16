@@ -21,7 +21,7 @@ import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
-import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffMilestone, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
+import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffMilestone, kickoffWorktree, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -3397,7 +3397,7 @@ export const register: Register = (on, options) => {
     let refusal = guardRefusal(input, view, runOn)
     const stale = view === null && runOn ? staleTurn(await readLoop($, r!.root)) : undefined
     if (refusal === undefined && stale !== undefined && staleWrite(e.tool, input)) {
-      refusal = `${stale} Writes are refused here and in that milestone's worktree: a commit made there lands on a branch its PR already has a head for. Tell the person what it would have changed, and why it does not apply now.`
+      refusal = `${stale} Writes are refused here and in that milestone's worktree${kickoffWorktree() !== undefined ? ` ${kickoffWorktree()}` : ''}: a commit made there lands on a branch its PR already has a head for. Tell the person what it would have changed, and why it does not apply now.`
     }
     if (refusal === undefined && view !== null) {
       const line = drill !== null ? drill.line : ((await readLoop($, view.repoRoot))?.current?.condition ?? '')

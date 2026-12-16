@@ -258,6 +258,9 @@ export function setOnFinish(f: (() => void) | undefined): void {
 }
 
 let turnMilestone: number | undefined
+// The worktree the turn's kickoff names, for a refusal that says where nothing may be written.
+let turnWorktree: string | undefined
+export const kickoffWorktree = (): string | undefined => turnWorktree
 let turnAsks: string[] = []
 
 export const WAIT_WHYS = ['dead', 'late', 'broken', 'stalled', 'anomalous'] as const
@@ -297,12 +300,14 @@ export function kickoffMilestone(text: string): number | undefined {
 export function noteTurnPrompt(text: string): void {
   if (text === '') return
   turnMilestone = kickoffMilestone(text)
+  turnWorktree = [...text.matchAll(/Work in the git worktree (\S+) \(branch /g)].at(-1)?.[1]
   const body = text.replace(PLUGIN_FRAME, '')
   turnAsks = body.startsWith('[auto-claude') ? promptPieces(body).filter(piece => piece.startsWith('[auto-claude] A wait looks ')) : []
 }
 
 export function forgetTurn(): void {
   turnMilestone = undefined
+  turnWorktree = undefined
   turnAsks = []
 }
 
