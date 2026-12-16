@@ -6,11 +6,9 @@
 //   exits 1 naming every event with no ledger entry, every ledger entry in that window that
 //   matches no event, and every test a fixed entry names that is not a (pass) line of the
 //   plugin test output given with --pass.
-// Usage: bun auto-claude/eval/problems-scan.ts --until <iso> --pass <plugin-test output>
-//   [--from <iso>] [--ledger <problems.json>] [--dev <dir>] [--cache <dir>]
 // Dependencies: bun; auto-claude/hooks/problems.ts
 // Test Status: matching tested by the (problems) plugin tests; run on this Mac's logs by the run-2 Final check
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { passedTitles, problemEvents, scanIssues } from '../hooks/problems'
@@ -32,7 +30,7 @@ const ledgerFile = arg('ledger') ?? join(import.meta.dir, 'problems.json')
 const dev = arg('dev') ?? join(homedir(), 'dev')
 const cache = arg('cache') ?? join(homedir(), '.cache', 'auto-claude')
 
-const dirs = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) : [])
+const dirs = (dir: string): string[] => (existsSync(dir) && statSync(dir).isDirectory() ? readdirSync(dir) : [])
 const live = dirs(dev).map(repo => ({ repo, path: join(dev, repo, '.claude', 'goal-loop.log') }))
 const snaps = dirs(cache)
   .filter(d => d.startsWith('problems-'))

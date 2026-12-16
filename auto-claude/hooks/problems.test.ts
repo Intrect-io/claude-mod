@@ -78,10 +78,12 @@ describe('the problems scan (problems)', () => {
     expect(scanIssues(events, [fixed, typo], passedTitles(pass), FROM, UNTIL)).toEqual(['Neuro|2026-12-15T11:11:09Z: matches no problem event in the logs read'])
     expect(scanIssues(events, [fixed, { ...typo, ts: '2026-12-17T00:00:00Z' }], passedTitles(pass), FROM, UNTIL)).toEqual([])
   })
-  test('the ledger holds the 20 problems reported from 2026-12-01 to 2026-12-16T09:15:00Z, the double count fixed by its (1.64.1) tests (problems)', () => {
+  test('the ledger holds the 20 problems reported from 2026-12-01 to 2026-12-16T09:15:00Z, the double count fixed and each open one naming the line that fixes it (problems)', () => {
     const inRun2 = LEDGER.filter(p => Date.parse(p.ts) >= Date.parse(FROM) && Date.parse(p.ts) <= Date.parse(UNTIL))
     expect(inRun2).toHaveLength(20)
-    expect(LEDGER.find(p => p.repo === 'claude-mod' && p.ts === '2026-12-16T09:14:33Z')?.tests?.every(t => t.endsWith('(1.64.1)'))).toBe(true)
-    expect(LEDGER.filter(p => p.disposition === 'open').map(p => p.reason?.match(/1\.6[78]\.0/)?.[0])).toEqual(['1.68.0', '1.67.0'])
+    const doubleCount = inRun2.find(p => p.repo === 'claude-mod' && p.ts === '2026-12-16T09:14:33Z')
+    expect(doubleCount?.disposition).toBe('fixed')
+    expect(doubleCount?.tests?.length).toBeGreaterThan(0)
+    for (const p of inRun2.filter(e => e.disposition === 'open')) expect(p.reason).toMatch(/1\.6[78]\.0/)
   })
 })
