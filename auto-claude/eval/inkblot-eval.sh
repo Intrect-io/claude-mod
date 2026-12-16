@@ -19,7 +19,7 @@
 #   "main", any other commit as its short sha (1.68.0). Without --ref the trials load this
 #   checkout and the policy is its HEAD, "+dirty" when auto-claude has uncommitted changes.
 #   --no-book leaves the run unbooked; --book books a finished results dir later. Each row also
-#   counts measured: treatment trials whose committed `Next rung:` quotes a command and a reading
+#   counts treatment.measured: trials whose committed `Next rung:` quotes a command and a reading
 #   (hooks/rung.ts trialRung), and the same count for control.
 #
 # Traps (memory inkblot-plugin-eval): an activated venv leaks VIRTUAL_ENV/PATH into the
@@ -58,7 +58,7 @@ for (const x of s.summaries ?? []) {
   if (bookFile.runs.some(r => r.run === run && r.case === x.case_id && r.model === x.model)) { console.log(`${x.case_id} ${x.model}: run ${run} is booked already`); continue }
   const m = measured.get(`${x.case_id}|${x.model}|treatment`) ?? 0
   const cm = measured.get(`${x.case_id}|${x.model}|control`) ?? 0
-  bookFile.runs.push({ case: x.case_id, at, model: x.model, run, ...(policy ? { policy } : {}), treatment: { n: x.treatment.n, passes: x.treatment.passes }, control: { n: x.control.n, passes: x.control.passes, measured: cm }, measured: m, verdict: x.verdict, cost_usd: x.cost_usd })
+  bookFile.runs.push({ case: x.case_id, at, model: x.model, run, ...(policy ? { policy } : {}), treatment: { n: x.treatment.n, passes: x.treatment.passes, measured: m }, control: { n: x.control.n, passes: x.control.passes, measured: cm }, verdict: x.verdict, cost_usd: x.cost_usd })
   console.log(`${x.case_id} ${x.model}: treatment ${x.treatment.passes}/${x.treatment.n} (measured ${m}), control ${x.control.passes}/${x.control.n} (measured ${cm}) (${x.verdict}) policy ${policy ?? "-"}`)
 }
 await Bun.write(outPath, JSON.stringify(bookFile, null, 2) + "\n")
