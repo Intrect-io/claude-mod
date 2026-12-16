@@ -892,7 +892,6 @@ async function pastPrHead($: EngineInterface, r: AutoRecord, branch: string): Pr
   return got.exitCode === 0 ? got.stdout.split('\n').filter(l => l.trim() !== '') : []
 }
 
-// The person is told once per branch tip; a tick that finds the same commits says nothing.
 const pastHeadTold = new Set<string>()
 async function tellPastHead($: EngineInterface, r: AutoRecord, item: ShipItem): Promise<string[]> {
   if (item.pr === undefined) return []

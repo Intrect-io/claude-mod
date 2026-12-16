@@ -3018,14 +3018,12 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(told[0]).toContain('PR #7')
     expect(told[0]).toContain(BR1)
     expect(w.files.get(LOG)).toContain('"event":"past-pr-head"')
-    // Told once per tip, not every tick.
     await w.clock.advance(TICK)
     expect(w.notifies.filter(n => n.includes('6749237'))).toHaveLength(1)
     const approve = String((await cmd($, 'approve 7')).text)
     expect(approve).toContain('Approved PR #7')
     expect(approve).toContain('6749237')
     expect(approve).toContain('does not carry')
-    // A branch level with its PR says nothing.
     w.pastPr = ''
     w.notifies.length = 0
     await w.clock.advance(TICK)

@@ -330,7 +330,6 @@ export function currentPrompt(text: string, rec: LoopRecord | undefined): { text
 export function staleTurn(rec: LoopRecord | undefined): string | undefined {
   if (turnMilestone === undefined || rec === undefined) return undefined
   if (rec.current !== undefined && rec.seq === turnMilestone) return undefined
-  // With nothing current there is no Stop to hand over a kickoff.
   const open = rec.current !== undefined
   const now = rec.current === undefined ? 'no milestone is being built now (the loop is waiting or done)' : `the current one is #${rec.seq}: ${clip(rec.current.condition, 160)} (worktree ${rec.current.worktree})`
   return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and ${now}. Do not act on #${turnMilestone}: nothing it asks applies now.${open ? '' : ' End this turn without changing anything.'}`
