@@ -138,13 +138,6 @@ export const READY_TOOL = 'auto_plan_ready'
 // A run being planned that finds nothing worth a run left ends with this instead.
 export const RUN_DONE_TOOL = 'auto_run_done'
 
-// How every plan sets its bar (1.48.0): not the adequate answer at the adequate
-// level, but a recursive climb above the aim. A draft that satisfies the aim is
-// rung 1; each rung asks what would make the last one look small and becomes
-// the Goal; the climb ends only where the next rung needs the person or cannot
-// be written as a runnable check, so the Final check enforces the top rung.
-// Higher means higher on the measure the aim cares about, never features the
-// aim did not ask for (the plan review still prunes those as drift).
 // The advisor is a server tool: $.tool.list() does not name it, so its presence is read from the
 // advisorModel setting and from a step that called it (claude 2.1.347, probed 2026-12-15).
 export const ADVISOR_RULE =
@@ -159,11 +152,14 @@ export function advisorEnabled(): boolean {
 
 export const AMBITION_LADDER = [
   'Set the bar by climbing, never by settling. A plan that merely satisfies the aim is the first rung, not the answer:',
-  '1. Draft the end state that fully meets the aim.',
-  '2. Ask what end state would make that draft look small: an order of magnitude better on the measure the aim cares about (correct in the general case, not only the checked one; measured, not assumed; faster, broader, harder to break; usable by more people and other tools). Not more features beside the aim: those are drift, not ambition.',
-  '3. Make that the Goal and ask the same question of it. Repeat.',
-  '4. Stop climbing only where the next rung needs the person (credentials, money, hardware, an irreversible step) or cannot be proven by a runnable shell command. The highest rung that still has such a command is the ## Goal; that command is the Final check; every milestone check is held to that rung, never to the first draft.',
-  'Under ## Decisions write the rungs you climbed, one line each, and why you stopped where you did.',
+  '1. Draft the end state that fully meets the aim, and name the measure the aim cares about: the one it states (a speed, an error rate, a size), or, where it states none, all-or-none over the cases its own words imply. Never invent a metric the aim does not imply. With no aim given, write the measure you inferred under ## Decisions.',
+  '2. Look for the next rung by trying to break the last one: a case the aim\'s own words imply (an input, a load, a failure) and one shell command that runs that case against the real thing (the real program, service or data, not a mock). Where the aim has a measure, the rung is a value: the command prints today\'s value, and the rung names the value it must reach. Not more features beside the aim: those are drift, not ambition.',
+  '3. Run that command on the default branch first and read what it prints. A case the default branch already survives (or a value it already reaches) is not a rung but a failed candidate, and so is a case no command can run against the real thing. A case it fails is the next rung: make it the Goal and ask the same question of it. Repeat.',
+  '4. Stop climbing only where the next rung needs the person (credentials, money, hardware, an irreversible step), or by saturation, never by judgment: after 3 candidates in a row failed, each tried by a different approach. The highest rung with a command is the ## Goal; its command is in the Final check, which finishes inside ten minutes; every milestone check is held to that rung, never to the first draft.',
+  '5. A number in a rung or a check comes from a command run against the real thing: never one typed into the plan, echoed, or read from a file only the branch wrote.',
+  'Under ## Decisions write the rungs you climbed, one line each, then the failed candidates that stopped the climb, one line each, last. Put the command in backticks, exactly as it stands in the Final check or the milestone check that holds it, and write what it printed on the default branch:',
+  '- Rung N: <the case> - `<command>` prints <value, or exits N> on the default branch; the rung needs <value>.',
+  '- Candidate (not a rung): <the case> - `<command>` prints <value, or exits N> on the default branch: <already survives | no command runs it>.',
 ].join('\n')
 
 // The run before a continued one: its number, its archived plan and queue, its Result line.
@@ -277,9 +273,9 @@ export function reviewText(why: string, merged: readonly string[], defaultRef: s
     `1. Read ## Goal and ## Decisions in .claude/auto-plan.md, .claude/goals.md, and what landed since (\`git log --oneline -20 ${defaultRef}\`).`,
     ...(merged.length > 0 ? [`   Merged since the last plan: ${merged.slice(-10).join('; ')}`] : []),
     '2. Attack the premise of the pending lines: do they still lead to the Goal? Did what merged change what the rest needs? Is a line drifting from the aim, now unneeded, or missing something the Goal needs?',
-    '   Then climb: is a pending line aimed lower than the Goal\'s top rung, or below what the merged work showed is possible (read the "next rung" notes in the commit messages)? Raise its end state and its check, ask the same of the raised line, and stop only where the next rise needs the person or has no runnable check. Higher means further toward the Goal, never features it did not ask for: those you remove as drift.',
-    '3. Change only the pending lines in goals.md (edit, reorder, remove, add). Leave ## Goal, the Final check, Deploy, Smoke check and CodeQL lines, and every done or blocked line as they are; auto_plan_ready refuses a review that changes them.',
-    '4. Under ## Decisions write one dated line: what you checked and what you changed, or "no change" and why.',
+    '   Then climb: is a pending line aimed lower than the Goal\'s top rung, or below what the merged work showed is possible (read the "next rung" notes in the commit messages)? Raise it the way the plan climbed: name a case the Goal\'s own words imply and the command that runs it against the real thing, run that command on the default branch first, and raise the line\'s end state and check only for a case it fails (one the default branch already survives is no raise). Ask the same of the raised line, and stop only where the next rise needs the person, or after 3 candidates in a row failed. Higher means further toward the Goal, never features it did not ask for: those you remove as drift.',
+    '3. Change only the pending lines in goals.md (edit, reorder, remove, add). Leave ## Goal where it stands, the Final check, Deploy, Smoke check and CodeQL lines, every done or blocked line, and every line auto-claude wrote (a fix line for a PR or a deploy) word for word and in its place; auto_plan_ready refuses a review that changes them.',
+    '4. Under ## Decisions write one dated line: what you checked and what you changed, or "no change" and why; for a raised line, the command and what it printed on the default branch.',
     ...(advisor ? [ADVISOR_RULE] : []),
     `Then call mcp__auto-claude__${READY_TOOL}; the run goes on. Decide yourself; nobody is watching.`,
   ].join('\n')
