@@ -2936,9 +2936,11 @@ describe('waits on compute (:: after:, wait_until)', () => {
   // inside the plan-review turn, whose Stops built and met it at 08:34:15. Its kickoff, sent at 07:51:49,
   // queued behind that turn and opened the next one at 08:34:30 with nothing current; that turn committed
   // 6749237 on goal/134 while PR #137 awaited the person at 419f074.
-  const ONE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n'
+  const LATER = 'test -f /data/sub.ready'
+  const ONE = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub :: after: ${LATER}\n`
   async function metInsideLongTurn($: Engine, w: W, protect = true) {
     w.github = true
+    w.cmdExit.set(LATER, 1)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start --once')
     w.files.set('/repo/.claude/auto-plan.md', PLAN)
