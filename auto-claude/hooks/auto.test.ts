@@ -2943,11 +2943,12 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await cmd($, 'start --once')
     w.files.set('/repo/.claude/auto-plan.md', PLAN)
     w.files.set(GOALS, ONE)
-    await $.turn.start({ text: '[auto-claude] Plan review: 17 h since the plan was last accepted.', turnId: 'review' } as never)
     await ready($)
     await w.clock.advance(1_200)
     const kickoff = w.prompts.at(-1)!
     expect(kickoff).toContain('Milestone #1: add() returns a+b')
+    // The kickoff is queued behind a turn that is no kickoff of its own; that turn's Stops build and meet it.
+    await $.turn.start({ text: '[auto-claude] Plan review: 17 h since the plan was last accepted.', turnId: 'review' } as never)
     if (protect) w.nameStatus = 'M\t.github/workflows/ci.yml'
     await meet($, w)
     return kickoff
