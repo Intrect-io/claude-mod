@@ -2519,6 +2519,116 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect((await cmd($, 'status')).text).toContain('1 merged, 0 held, 1 blocked')
   })
 
+  // The sequence of claude-mod's 2026-12-15T11:14:35Z problem: #124's alive check
+  // failed twice, the driver asked the session to look, no milestone was current,
+  // and the wait the builder recorded for its relaunched job was refused as only
+  // for milestones of a running loop.
+  test('a builder handed a waited-on job that died waits for its relaunch: the ask turn re-points the asked line and it keeps waiting on its branch (1.64.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    // As long as this repository's own lines: the ask quotes only the first 160 characters.
+    const LONG = 'add() returns a+b for every pair of ints its callers pass, negative ones, zero and the largest a 64-bit int holds included, with no overflow and no float in between'
+    const BRL = 'goal/01-add-returns-a-b-for-every-pair'
+    const UNTIL = 'test -f /data/m22/final.json'
+    const ALIVE1 = 'tmux has-session -t m22'
+    const RELAUNCHED = 'test -f /data/m22b/final.json'
+    const ALIVE2 = 'tmux has-session -t m22b'
+    const PROGRESS2 = 'tail -1 /data/m22b/train.log'
+    const line = () => parseQueue(w.files.get(GOALS) ?? '').find(i => i.condition === LONG)!
+    expect(LONG.length).toBeGreaterThan(160)
+    w.cmdExit.set(UNTIL, 1)
+    w.cmdExit.set(ALIVE1, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `- [ ] ${LONG} :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n`)
+    await ready($)
+    await w.clock.advance(1_200)
+    const call = (input: Record<string, string>) => $.tool.call({ tool: 'mcp__auto-claude__wait_until', ...input } as never) as Promise<{ deny?: string; result?: string }>
+    expect(String((await call({ until: UNTIL, alive: ALIVE1, within: '1h', reason: 'M22 training' })).result)).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(TICK)
+    expect(line()).toMatchObject({ mark: ' ', after: UNTIL, base: BRL })
+    expect(w.adds.at(-1)).toBe(`git -C /repo worktree add ${WT2} -b ${BR2} origin/main`)
+    await meet($, w)
+    await w.clock.advance(45 * MIN)
+    expect(w.prompts.some(p => p.includes('A wait looks'))).toBe(false)
+    // The job dies: two polls in a row fail, and the model is asked with no milestone current.
+    w.cmdExit.set(ALIVE1, 1)
+    await w.clock.advance(7 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks dead'))
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain(LONG.slice(0, 160))
+    expect(asked[0]).not.toContain(LONG)
+    // Its turn relaunches the job and records the wait on it: the line is re-pointed at once.
+    w.cmdExit.set(RELAUNCHED, 1)
+    w.cmdExit.set(ALIVE2, 0)
+    w.cmdExit.set(PROGRESS2, 0)
+    w.cmdOut.set(PROGRESS2, 'epoch 1/40 loss 2.31')
+    await $.turn.start({ text: `The auto-claude plugin sent a message:\n${asked[0]!}`, turnId: 'ask' } as never)
+    const recorded = await call({ until: RELAUNCHED, alive: ALIVE2, progress: PROGRESS2, within: '1h', reason: 'relaunched M22 as m22b after the crash' })
+    expect(recorded.deny).toBeUndefined()
+    expect(recorded.result).toContain('Wait recorded')
+    expect(recorded.result).toContain(LONG.slice(0, 60))
+    expect(recorded.result).toContain(BRL)
+    expect(asked[0]).toContain('re-points this line')
+    expect(line()).toMatchObject({ mark: ' ', after: RELAUNCHED, alive: ALIVE2, progress: PROGRESS2, withinMs: 3_600_000, base: BRL })
+    expect(w.files.get(LOG)!.match(/"event":"waiting"/g)).toHaveLength(2)
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    // The relaunched job is a new wait: 90 min on, past twice the first wait's within but
+    // not this one's, the line still waits, and its alive passing asks nothing more.
+    await w.clock.advance(90 * MIN)
+    expect(line().mark).toBe(' ')
+    expect(w.prompts.filter(p => p.includes('A wait looks dead'))).toHaveLength(1)
+    expect(w.notifies.some(n => n.includes('epoch 1/40 loss 2.31'))).toBe(true)
+    // It dies again: asked again, as a new wait's job.
+    w.cmdExit.set(ALIVE2, 1)
+    await w.clock.advance(7 * MIN)
+    expect(w.prompts.filter(p => p.includes('A wait looks dead'))).toHaveLength(2)
+    // Relaunched and done: the line starts again from its own branch.
+    w.cmdExit.set(ALIVE2, 0)
+    w.cmdExit.set(RELAUNCHED, 0)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.adds.at(-1)).toBe(`git -C /repo worktree add /repo/worktrees/goal-03-add-returns-a-b-for-every-pair -b goal/03-add-returns-a-b-for-every-pair ${BRL}`)
+    expect(w.prompts.at(-1)).toContain(`Milestone #3: ${LONG.slice(0, 40)}`)
+  })
+
+  test('a wait_until with no asked line and no current milestone is still refused, and the refusal names the waiting lines and how to fix them (1.64.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const UNTIL = 'test -f /data/cache2.done'
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    w.cmdExit.set(UNTIL, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, WAITQ)
+    await ready($)
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    const call = () => $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: UNTIL, reason: 'the cache build again' } as never) as Promise<{ deny?: string; result?: string }>
+    // A turn the person opened: no milestone is current, and nothing was asked.
+    await $.turn.start({ text: 'please look at the cache', turnId: 'person' } as never)
+    const refused = await call()
+    expect(refused.result).toBeUndefined()
+    expect(refused.deny).toContain('only for milestones of a running auto-claude loop')
+    expect(refused.deny).toContain('"record the cache" :: after: grep -q "CACHE DONE" /data/cache.log')
+    expect(refused.deny).toContain('in .claude/goals.md')
+    // The driver asks about the line; a later turn of the person's does not inherit that ask.
+    w.cmdExit.set(ALIVE, 1)
+    await w.clock.advance(7 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks dead'))
+    expect(asked).toHaveLength(1)
+    await $.turn.start({ text: asked[0]!, turnId: 'ask' } as never)
+    await $.turn.start({ text: 'what did you find?', turnId: 'person-2' } as never)
+    expect((await call()).deny).toContain('only for milestones of a running auto-claude loop')
+    // An ask about a line that no longer waits re-points nothing.
+    await $.turn.start({ text: asked[0]!, turnId: 'ask-2' } as never)
+    w.files.set(GOALS, (w.files.get(GOALS) ?? '').replace('- [ ] record the cache', '- [!] record the cache'))
+    expect((await call()).deny).toContain('no longer waits in .claude/goals.md')
+    expect(w.files.get(GOALS)).toContain(`:: after: ${AFTER}`)
+  })
+
   test('a wait that reads a removed milestone worktree is put to the model at once, not hours later; plan and wait_until refuse such paths (kyte-portal 2026-11-17)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const GONE = '/repo/worktrees/goal-77-milestones'
