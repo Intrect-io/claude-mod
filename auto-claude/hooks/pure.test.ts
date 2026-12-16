@@ -547,7 +547,8 @@ describe('waits (:: after:)', () => {
   test('a line never built, re-pointed to wait, gets no base and starts from the run\'s base (1.64.0)', () => {
     const text = requeueItem('- [ ] a :: check: x :: after: test -f old\n', 'a', { after: 'test -f new', alive: 'tmux has-session -t new' }, undefined, 'waiting since now: relaunched')
     expect(text).not.toContain(':: base:')
-    expect(parseQueue(text)[0]).toMatchObject({ mark: ' ', condition: 'a', check: 'x', after: 'test -f new', alive: 'tmux has-session -t new', base: undefined })
+    expect(parseQueue(text)[0]).toMatchObject({ mark: ' ', condition: 'a', check: 'x', after: 'test -f new', alive: 'tmux has-session -t new' })
+    expect(parseQueue(text)[0]!.base).toBeUndefined()
   })
 
   test('a prose start condition is refused at planning; a line put back to wait may keep its base', () => {

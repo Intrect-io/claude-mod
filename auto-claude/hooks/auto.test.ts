@@ -2629,6 +2629,35 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.files.get(GOALS)).toContain(`:: after: ${AFTER}`)
   })
 
+  test('a turn that asked about two waiting lines re-points neither and names both (1.64.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const AFTER2 = 'test -f /data/index.done'
+    const ALIVE2 = 'tmux has-session -t index'
+    const UNTIL = 'test -f /data/cache2.done'
+    for (const [c, code] of [[AFTER, 1], [ALIVE, 0], [AFTER2, 1], [ALIVE2, 0], [UNTIL, 1]] as const) w.cmdExit.set(c, code)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `${WAITQ}- [ ] build the index :: check: true :: after: ${AFTER2} :: alive: ${ALIVE2}\n`)
+    await ready($)
+    await w.clock.advance(1_200)
+    await meet($, w)
+    w.cmdExit.set(ALIVE, 1)
+    w.cmdExit.set(ALIVE2, 1)
+    await w.clock.advance(7 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks dead'))
+    expect(asked).toHaveLength(2)
+    const before = w.files.get(GOALS)
+    // The engine joins prompts queued while the session was busy into one turn.
+    await $.turn.start({ text: `The auto-claude plugin sent a message:\n${asked.join('\n')}`, turnId: 'asks' } as never)
+    const refused = (await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: UNTIL, reason: 'relaunched' } as never)) as { deny?: string; result?: string }
+    expect(refused.result).toBeUndefined()
+    expect(refused.deny).toContain('asked about 2 waiting lines')
+    expect(refused.deny).toContain('"record the cache"')
+    expect(refused.deny).toContain('"build the index"')
+    expect(w.files.get(GOALS)).toBe(before)
+  })
+
   test('a wait that reads a removed milestone worktree is put to the model at once, not hours later; plan and wait_until refuse such paths (kyte-portal 2026-11-17)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     const GONE = '/repo/worktrees/goal-77-milestones'

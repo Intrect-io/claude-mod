@@ -308,7 +308,6 @@ export function forgetTurn(): void {
   turnAsks = []
 }
 
-// The waiting lines this turn's prompt asked about.
 function askedLines(waiting: readonly QueueItem[]): QueueItem[] {
   return waiting.filter(item => turnAsks.some(piece => WAIT_WHYS.some(why => piece.startsWith(waitAskHead(why, item.condition)))))
 }
