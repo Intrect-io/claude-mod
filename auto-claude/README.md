@@ -888,8 +888,8 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.62.0**: an accepted plan review stores the reviewed plan's Deploy, Smoke check and Scan lines (unless .claude/auto-deploy.json fixes the deploy) and tells the person the change; a deploy change by a review used to be ignored
 - **1.63.0**: the deny file's `gh release` line allows view, list and download (past `-R`/`--repo`) and refuses every other subcommand; run start rewrites the old blanket `\bgh\s+release\b` line in place and keeps the person's lines
 - **1.63.0**: the problems ledger `auto-claude/eval/problems.json` gives each reported problem a disposition, guarded by the `(problems)` tests; `scripts/sync-shared.ts` copies it into `problems-ledger.ts`
-- **1.64.1**: a re-pointed wait is logged as a `waiting` event marked `repointed`, which the driver tells the person but counts as no finished build: it had made `finished` one above `started`, so a later milestone being built read as idle ("idle 15 min: nothing was started")
 - **1.64.0**: `wait_until` in the turn auto-claude opens to ask about a waiting line re-points that line at the relaunched job, keeping its branch; a re-pointed or hand-edited waiting line is polled as a new wait; `wait_until` outside a milestone and an ask is refused with the waiting lines named
+- **1.64.1**: a re-pointed wait is logged as a `waiting` event marked `repointed`, which the driver tells the person but counts as no finished build: it had made `finished` one above `started`, so a later milestone being built read as idle ("idle 15 min: nothing was started")
 
 ## The loop
 
