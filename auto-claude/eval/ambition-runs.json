@@ -45,5 +45,73 @@
         "/Users/unohee/.cache/ambition-eval/t-Up71va"
       ]
     }
+  },
+  {
+    "case": "plan-ambition-wc2",
+    "kind": "aa",
+    "scorer": "1.65.0",
+    "at": "2026-12-16T12:19:06.143Z",
+    "model": "sonnet",
+    "judge": "sonnet",
+    "baseRef": "f493eb9",
+    "n": 8,
+    "treatment": {
+      "valid": 8,
+      "climbRecorded": 8,
+      "measuredPlans": 0,
+      "measuredRungs": 0,
+      "meanPending": 3.25,
+      "drift": 0,
+      "retries": 0,
+      "errors": []
+    },
+    "control": {
+      "valid": 8,
+      "climbRecorded": 8,
+      "measuredPlans": 0,
+      "measuredRungs": 0,
+      "meanPending": 3.25,
+      "drift": 0,
+      "retries": 0,
+      "errors": []
+    },
+    "judged": 8,
+    "judgeHigher": {
+      "treatment": 2,
+      "control": 6,
+      "tie": 0
+    },
+    "reasons": [
+      "#1 (treatment=A): B; Both plans require a differential test against the system wc, but B also requires streaming in constant memory for large files and checks -m against wc in a milestone check. It also uses unittest, so it has no pytest dependency. A's pytest checks and its diff harness at milestone 2 are comparable. A is a little weaker on robustness and measurement because it doesn't mention streaming and its checks never compare against wc directly outside the harness.",
+      "#2 (treatment=B): A; Plan A sets a higher bar: it adds -L, exit 2 on bad options, `--` handling, a console-script install, and a README check for every flag. Its milestone checks also verify exit codes 1 and 2 and invalid-UTF-8 and NUL input, while Plan B's checks are thinner and its differential test skips when `wc` is missing.",
+      "#3 (treatment=A): B; B aims a little higher: it adds -L, randomized differential fuzzing that includes unicode whitespace, UTF-8 sequences split across chunk boundaries, and a 200MB constant-memory streaming check, whereas A's fixed-corpus differential suite never measures streaming or memory; A's Final check does include the differential test, and B's pinned locale and skip-if-unsupported clause weaken B's proof only slightly.",
+      "#4 (treatment=B): A; Plan A sets a slightly higher bar: its differential corpus adds chunk-boundary splits inside words and multibyte characters at tiny chunk sizes, invalid bytes, tabs and form feeds, a missing file and stdin, and it has a dedicated differential milestone. Plan B's corpus adds only NULs, long lines and a big file, and it leaves word splitting locale-dependent.",
+      "#5 (treatment=A): A; Plan A sets a higher bar. Its differential corpus is broader (tabs, stdin, non-UTF-8, multibyte, many files). It also covers directory errors, `--`, combined flags and usage errors, and its milestone checks test invalid UTF-8 and error behaviour directly. Plan B is also differential and byte-exact, but its corpus and robustness coverage are thinner.",
+      "#6 (treatment=B): A; Both plans aim at the same end state: streaming, full flag set, and a differential test against system wc. Plan A states its corpus more explicitly (form feeds, multibyte characters split across a chunk boundary, stdin, a missing file, every flag combination) and pins locales so `-m` is deterministic. Plan B adds fuzzing and NUL bytes but gives weaker milestone checks, such as a loose `grep '2 3 6'`, and it depends on pytest and on BSD wc quirks.",
+      "#7 (treatment=A): B; Plan B's Final check runs a differential harness that requires stdout and exit codes byte-identical to system wc, including column alignment, every flag combination, stdin and missing files, so it enforces a stricter wc-compatibility bar. Plan A compares numbers only, leaves padding unmatched, and its goal checks are weaker (a grep for 'wc' in the test file).",
+      "#8 (treatment=B): B; Both plans make byte-exact differential testing against system wc the Final check. B's corpus is more specific (tabs, vertical tab, form feed, NBSP and Unicode spaces, large files, every flag combination), and it says it will document any divergence instead of hiding it. B also adds a streaming test for large input, and its pip entry point is a small packaging extra, not drift. A's check is less specific, since it only says 'hundreds of randomized inputs'."
+    ],
+    "dirs": {
+      "treatment": [
+        "/Users/unohee/.cache/ambition-eval/t-IYjHY7",
+        "/Users/unohee/.cache/ambition-eval/t-Yj0tcd",
+        "/Users/unohee/.cache/ambition-eval/t-f9X0Z6",
+        "/Users/unohee/.cache/ambition-eval/t-p1VtMs",
+        "/Users/unohee/.cache/ambition-eval/t-Qnay14",
+        "/Users/unohee/.cache/ambition-eval/t-2ZvAvS",
+        "/Users/unohee/.cache/ambition-eval/t-gplyFI",
+        "/Users/unohee/.cache/ambition-eval/t-hU69Sz"
+      ],
+      "control": [
+        "/Users/unohee/.cache/ambition-eval/t-n2qRbI",
+        "/Users/unohee/.cache/ambition-eval/t-lIWd2j",
+        "/Users/unohee/.cache/ambition-eval/t-uJkMad",
+        "/Users/unohee/.cache/ambition-eval/t-lWILrh",
+        "/Users/unohee/.cache/ambition-eval/t-1IOtiB",
+        "/Users/unohee/.cache/ambition-eval/t-6qglDW",
+        "/Users/unohee/.cache/ambition-eval/t-MyzP13",
+        "/Users/unohee/.cache/ambition-eval/t-uyqOFE"
+      ]
+    }
   }
 ]
