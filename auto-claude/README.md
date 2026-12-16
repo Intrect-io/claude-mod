@@ -243,6 +243,15 @@ A problem a run reports with `report_problem` (the `problem` event in `.claude/g
 
 A problem enters the ledger by hand, when a run's `problem` events are collected: copy `repo`, `ts`, `kind` and the start of `detail` from the event, then write its disposition. The `(problems)` tests read `auto-claude/hooks/problems-ledger.ts`, a copy of the ledger that `bun scripts/sync-shared.ts` writes with the tests and file paths the ledger names that exist (a plugin test cannot read a file), so after editing `problems.json` run `bun scripts/sync-shared.ts`, and `scripts/ci.sh` fails until you do. The tests fail on an entry with no disposition, one naming a test that does not exist or is shorter than 20 characters, a command naming a file that does not exist, a fixed entry with no guard, a reason that is not a sentence, or a `repo` and `ts` that repeat. The first ledger (1.63.0) holds the 14 problems that runs on this Mac reported between 2026-12-01 and 2026-12-15T14:03:57Z, taken from the snapshots in `~/.cache/auto-claude/problems-20261215/` (each log keeps only its last 2000 lines).
 
+The scan checks the ledger against the logs themselves, so no list of keys typed by hand can stand in for it:
+
+```bash
+t=$(mktemp) && bash scripts/plugin-test.sh auto-claude > "$t"
+bun auto-claude/eval/problems-scan.ts --until 2026-12-16T09:15:00Z --pass "$t"
+```
+
+It reads every `~/dev/<repo>/.claude/goal-loop.log` and every snapshot `~/.cache/auto-claude/problems-*/<repo>/goal-loop.log` (an event trimmed from a live log may be only in a snapshot). It takes each `problem` event from `--from` (2026-12-01 by default) to `--until`, and exits 1 naming every event with no entry, every entry in that window that matches no event (a mistyped `ts`), and every test a `fixed` entry names that is not a `(pass)` line of the plugin test output given with `--pass`. It also exits 1 when it reads no log at all or the `--pass` file has no `(pass)` line, so it cannot pass by reading nothing. `--ledger`, `--dev` and `--cache` point it at other files. It needs this Mac's logs, so it runs in a run's Final check, not in `scripts/ci.sh`. The matching is `problemEvents`, `passedTitles` and `scanIssues` in `hooks/problems.ts`, under the `(problems)` tests. Run 2 added the six problems reported up to 2026-12-16T09:15:00Z, which makes 20.
+
 ## The builder consults the advisor (1.58.0)
 
 Claude Code can give a session an advisor: a stronger model that reads the whole transcript when the session calls it. Before 1.58.0 nothing in auto-claude's prompts named it, so a builder called it only when its own system prompt moved it to. From 1.58.0 the milestone kickoff (a new milestone and a resumed one), the retry prompt and the planning kickoff carry one rule: call the advisor once the situation is read and before committing to an approach, that is before the first edit, however clear the fix looks (before `auto_plan_ready` when planning), and again once the work is committed, before the turn ends; follow its advice or write why not in the commit message (under `## Decisions` when planning).
