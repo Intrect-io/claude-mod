@@ -1,6 +1,9 @@
-// How measurable a plan's climb is (1.65.0): ambition-eval's score of a plan, beside the
-// judge's opinion. A rung is measured when its line under ## Decisions names a reading and a
-// command that one of the plan's checks runs, so the climb it claims can be re-run.
+// Created: 2026-12-16
+// Purpose: How measurable a plan's climb is (1.65.0), the score ambition-eval gives a plan beside
+//   its judge: a rung bullet under ## Decisions is measured when it names a reading and quotes a
+//   command one of the plan's checks runs.
+// Dependencies: hooks/plan.ts (finalCheckOf), hooks/queue.ts (parseQueue)
+// Test Status: hooks/ambition.test.ts, the (1.65.0) plugin tests
 import { finalCheckOf } from './plan'
 import { parseQueue } from './queue'
 
@@ -34,11 +37,12 @@ export function hasReading(item: string): boolean {
   const prose = item
     .replace(/`[^`]*`/g, ' ')
     .replace(/^(?:[-*]|\d+\.)\s+/, '')
-    .replace(/\brungs?\s*\d+/gi, ' ')
+    .replace(/\b(?:rungs?|milestones?|steps?|phases?|rounds?|runs?)\s*#?\d+/gi, ' ')
+    .replace(/\(\d+\)|(?<![\w.])\d+\)/g, ' ')
     .replace(/\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?/g, ' ')
     .replace(/\bv?\d+\.\d+\.\d+\b/g, ' ')
     .replace(/#\d+/g, ' ')
-  if (/\d/.test(prose)) return true
+  if (/(?<![\w.-])\d+(?:\.\d+)?(?:%|\/\d+)?(?![\w-])/.test(prose)) return true
   const verdict = '(?:pass(?:es|ed)?|fail(?:s|ed)?|match(?:es|ed)?|exit(?:s|ed)? 0|agree[sd]?)'
   return new RegExp(`\\b(?:all|every|none of|no)\\b[^.;]{0,80}?\\b${verdict}\\b|\\b${verdict}\\b[^.;]{0,40}?\\b(?:on|for|over) (?:all|every|each)\\b`, 'i').test(prose)
 }

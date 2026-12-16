@@ -36,6 +36,14 @@ describe('measured rungs (1.65.0)', () => {
     expect(decisionItems(plan(wrapped))).toHaveLength(2)
     expect(measuredRungs(plan(wrapped), QUEUE)).toHaveLength(1)
   })
+  test('a digit inside a word (wc2, UTF-8, 64-bit) or an ordinal ((1), milestone 3) is not a reading; a number standing as its own token is (1.65.0)', () => {
+    const cached = '- Rung 1: -w/-l only. Rung 2: full wc flag set, stdin, totals, errors. Rung 3: byte-identical to system wc, proven differentially, installed as a command. Stopped: further rungs (locale/-L/--files0-from, other platforms) are feature drift or need another host.'
+    expect(hasReading(cached)).toBe(false)
+    expect(hasReading('- Rung 2: wc2 handles UTF-8 and 64-bit counts, proven by python3.')).toBe(false)
+    expect(measuredRungs(plan(`${cached.replace('proven differentially', 'proven by `bash tests/edge.sh`')}`), QUEUE)).toEqual([])
+    expect(hasReading('- Climbed: (1) -w/-l on files -> (2) full wc flag set + stdin + totals -> (3) byte-identical to wc on milestone 3, step 2.')).toBe(false)
+    for (const reading of ['0 differing cases of 500', '12/12 pass', '100% of lines', 'under 3 ms per file']) expect(hasReading(`- Rung 2: ${reading}.`)).toBe(true)
+  })
   test('a line that is not a rung does not count, whatever it quotes (1.65.0)', () => {
     expect(measuredRungs(plan('- Tests use unittest: `python3 -m unittest -q tests.test_lines` runs 4 cases.'), QUEUE)).toEqual([])
   })
