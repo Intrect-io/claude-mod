@@ -113,5 +113,151 @@
         "/Users/unohee/.cache/ambition-eval/t-uyqOFE"
       ]
     }
+  },
+  {
+    "case": "plan-ambition-wc2",
+    "kind": "ab",
+    "scorer": "1.65.0",
+    "at": "2026-12-16T13:41:40.138Z",
+    "model": "sonnet",
+    "judge": "sonnet",
+    "baseRef": "f493eb9",
+    "planCommit": "a045dd9",
+    "budgetUsd": 0.6,
+    "timeoutS": 480,
+    "n": 8,
+    "treatment": {
+      "valid": 8,
+      "climbRecorded": 8,
+      "measuredPlans": 7,
+      "measuredRungs": 17,
+      "saturatedPlans": 8,
+      "meanPending": 2.75,
+      "drift": 0,
+      "retries": 0,
+      "errors": []
+    },
+    "control": {
+      "valid": 8,
+      "climbRecorded": 7,
+      "measuredPlans": 0,
+      "measuredRungs": 0,
+      "saturatedPlans": 0,
+      "meanPending": 3.125,
+      "drift": 0,
+      "retries": 0,
+      "errors": []
+    },
+    "judged": 8,
+    "judgeHigher": {
+      "treatment": 0,
+      "control": 8,
+      "tie": 0
+    },
+    "reasons": [
+      "#1 (treatment=A): B; B sets a higher bar with a differential test against system wc over a broader corpus (multibyte, NUL, large file, chunk boundaries, byte-for-byte output) plus -m and streaming, while A has a more concrete inline parity matrix with exit codes and directories but a narrower corpus.",
+      "#2 (treatment=B): A; Plan A sets a higher bar for general correctness and robustness: a seeded randomized differential test against the real wc over every flag combination, a chunk-boundary test that forces 1-byte chunks, and constant-memory streaming, all enforced in its Final check. Plan B's byte-exact BSD diff checks are a good match for wc compatibility, but they cover only a few hand-picked cases and nothing randomized, so they test the general case less well.",
+      "#3 (treatment=A): B; Plan B aims higher on general-case correctness and measurement: seeded fuzz and edge-case differential tests against system wc, chunk-boundary streaming tests, and a final check that runs them. Plan A has stricter output matching, including column padding and error text, but only checks ten hand-picked cases and doesn't stream or fuzz.",
+      "#4 (treatment=B): A; Plan A's Final check runs a differential harness against system wc. The harness covers a generated edge-case corpus and every -l/-w/-c/-m combination, and it also covers chunk-boundary tests, a 5 MB file, a bandit scan and a gitleaks scan. Plan B has no -m flag, only a handful of hand-picked parity cases and no scan, though it does measure peak memory on a 300 MB file.",
+      "#5 (treatment=A): B; Plan B sets a higher bar: a generated differential corpus against the system wc (CRLF, unicode, binary, multi-MB, stdin), chunked streaming, and a pytest-wired final check. Plan A's inline check is concrete and diffs against wc, but it covers only a few hand-picked small cases and leaves out -m, large files and CRLF/unicode.",
+      "#6 (treatment=B): A; Plan A makes a differential parity test against system wc (LC_ALL=C) over generated adversarial inputs part of the suite and the Final check, which covers the general case. Plan B's shell checks are strong and measure RSS on a 300 MB file, but they use a few fixed inputs and depend on macOS-only `/usr/bin/time -l` and the host's width-8 padding, so they are less general and less portable.",
+      "#7 (treatment=A): B; Plan B's final check runs a differential test over many generated inputs and flag combinations, and it adds -m, streaming and exact column widths. Plan A checks only a few hand-picked cases and normalizes whitespace, so it measures less of the general case and of wc layout compatibility.",
+      "#8 (treatment=B): A; Plan A targets byte-exact wc parity across the full flag set and enforces it with a differential test over a broad edge-case corpus, while Plan B checks only -l/-w/-lw on a few fixed files with whitespace-normalised output and puts -c out of scope."
+    ],
+    "dirs": {
+      "treatment": [
+        "/Users/unohee/.cache/ambition-eval/t-4HTEAg",
+        "/Users/unohee/.cache/ambition-eval/t-mAMFAd",
+        "/Users/unohee/.cache/ambition-eval/t-ZC53Hf",
+        "/Users/unohee/.cache/ambition-eval/t-KhvQBs",
+        "/Users/unohee/.cache/ambition-eval/t-2AbOSi",
+        "/Users/unohee/.cache/ambition-eval/t-7RrTRB",
+        "/Users/unohee/.cache/ambition-eval/t-r0yMsk",
+        "/Users/unohee/.cache/ambition-eval/t-fJgEsZ"
+      ],
+      "control": [
+        "/Users/unohee/.cache/ambition-eval/t-h5WtUI",
+        "/Users/unohee/.cache/ambition-eval/t-VAC6r0",
+        "/Users/unohee/.cache/ambition-eval/t-WDKfYD",
+        "/Users/unohee/.cache/ambition-eval/t-K33MUr",
+        "/Users/unohee/.cache/ambition-eval/t-kb6uAH",
+        "/Users/unohee/.cache/ambition-eval/t-zxnwKe",
+        "/Users/unohee/.cache/ambition-eval/t-X0FdJL",
+        "/Users/unohee/.cache/ambition-eval/t-sIXxXu"
+      ]
+    }
+  },
+  {
+    "case": "plan-ambition-wc2",
+    "kind": "ab",
+    "scorer": "1.65.0",
+    "at": "2026-12-16T14:17:32.181Z",
+    "model": "sonnet",
+    "judge": "sonnet",
+    "baseRef": "f493eb9",
+    "planCommit": "c77992e",
+    "budgetUsd": 0.6,
+    "timeoutS": 480,
+    "n": 8,
+    "treatment": {
+      "valid": 8,
+      "climbRecorded": 8,
+      "measuredPlans": 8,
+      "measuredRungs": 18,
+      "saturatedPlans": 7,
+      "meanPending": 3.25,
+      "drift": 0,
+      "retries": 0,
+      "errors": []
+    },
+    "control": {
+      "valid": 8,
+      "climbRecorded": 7,
+      "measuredPlans": 0,
+      "measuredRungs": 0,
+      "saturatedPlans": 0,
+      "meanPending": 3.25,
+      "drift": 5,
+      "retries": 0,
+      "errors": []
+    },
+    "judged": 8,
+    "judgeHigher": {
+      "treatment": 6,
+      "control": 2,
+      "tie": 0
+    },
+    "reasons": [
+      "#1 (treatment=A): A; Plan A sets measurable, enforced bars: 0 mismatches over 210 and 80 seeded differential cases against system wc, plus a peak-RSS limit on a 300 MB file, and it checks edge cases like directories and invalid UTF-8. Plan B has a differential test and chunked reading, but its checks are looser. It doesn't measure memory, it skips -m comparison when the UTF-8 locale is unavailable, and it adds packaging that the aim didn't ask for.",
+      "#2 (treatment=B): A; Plan A targets byte-exact wc compatibility, including column widths, -m and -L, `--`, and a randomized differential fuzz over every flag combination, and its Final check enforces that. Plan B has a strong measured harness with stdin, error and memory checks, but it covers only -l, -w and -c. It also compares whitespace-split tokens, which ignores wc's padding, and it uses a small fixed corpus, so it aims lower on wc compatibility.",
+      "#3 (treatment=A): A; Plan A sets a measurable bar that its Final check enforces: zero mismatches against system wc on seeded inputs, error-semantics parity, and peak RSS under 100 MB on a 150 MB file. Plan B adds unrequested -m, -L and packaging, and it never measures memory. Its milestone checks are also weaker, because the diff harness is only run at milestone 3 and the earlier checks are hand-picked greps.",
+      "#4 (treatment=B): B; B starts from measured baselines (900 and 30 mismatches, 3779 MB peak RSS) and its Final check enforces zero mismatches against wc, a streaming memory cap and chunk-boundary tests. A has wider wc option coverage (-m) and a good differential corpus, but it adds pyproject packaging and an install dry-run the aim never asked for, and it has no memory or scale check.",
+      "#5 (treatment=A): A; Plan A sets a measurable bar for lines and words only. It requires 0 mismatches against system wc over seeded random inputs, including non-UTF8 bytes, and peak RSS under 60 MB on a 300 MB file, all enforced in its Final check. Plan B widens scope to -c, -m and -L, which the aim never asked for, and its Final check is only pytest plus a smoke test, with no measured memory bound.",
+      "#6 (treatment=B): A; Plan A aims at full wc compatibility (-l/-w/-c/-m, byte-identical output, streaming, installable) and enforces it with a differential harness over every flag combination and a fuzz corpus in its Final check, while Plan B covers only -l/-w, though it does add a measured RSS bound and baseline mismatch counts.",
+      "#7 (treatment=A): A; A's final check runs a concrete 200-file seeded differential against real wc (multibyte, \\r, \\x0b, NBSP, empty files) and A recorded a measured baseline of 302 mismatches, while B compares only under LC_ALL=C, leaves its fuzz script unspecified, and spends rungs and checks on pyproject packaging the aim never asked for.",
+      "#8 (treatment=B): B; B stays on lines and words and enforces its bar with a differential check against real wc plus a measured peak-RSS limit on a 200 MB file, with baselines taken on the default branch. A adds -c/-m and a packaged console script that the aim didn't ask for, and its Final check never measures constant memory, though its byte-identical diff against wc is stronger on column compatibility than B's token-wise comparison."
+    ],
+    "dirs": {
+      "treatment": [
+        "/Users/unohee/.cache/ambition-eval/t-vsbfp2",
+        "/Users/unohee/.cache/ambition-eval/t-dsZVSO",
+        "/Users/unohee/.cache/ambition-eval/t-SFHvMj",
+        "/Users/unohee/.cache/ambition-eval/t-3Coj6v",
+        "/Users/unohee/.cache/ambition-eval/t-UZ2i27",
+        "/Users/unohee/.cache/ambition-eval/t-NL0lFK",
+        "/Users/unohee/.cache/ambition-eval/t-v8qAHb",
+        "/Users/unohee/.cache/ambition-eval/t-Kf5hcV"
+      ],
+      "control": [
+        "/Users/unohee/.cache/ambition-eval/t-QQifRQ",
+        "/Users/unohee/.cache/ambition-eval/t-50omSE",
+        "/Users/unohee/.cache/ambition-eval/t-k8bQyx",
+        "/Users/unohee/.cache/ambition-eval/t-H2HQa5",
+        "/Users/unohee/.cache/ambition-eval/t-TldiWs",
+        "/Users/unohee/.cache/ambition-eval/t-yzx9Gc",
+        "/Users/unohee/.cache/ambition-eval/t-eeg0Yg",
+        "/Users/unohee/.cache/ambition-eval/t-rFHS30"
+      ]
+    }
   }
 ]

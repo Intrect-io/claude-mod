@@ -14,14 +14,16 @@
 // Dependencies: claude (headless -p), bun, git.
 // Test Status: run by hand for 1.48.0 and 1.65.0; the rows are their evidence.
 // Usage: [AMBITION_BASE_REF=<ref>] [AMBITION_KIND=ab|aa] [AMBITION_JOBS=4] [AMBITION_OUT=<file>]
-//   bun eval/ambition-eval.ts [n=4] [models=sonnet] [judge=sonnet]
+//   [AMBITION_BUDGET_USD=0.6] [AMBITION_TIMEOUT_S=480] bun eval/ambition-eval.ts [n=4] [models=sonnet] [judge=sonnet]
+//   From 1.66.0 a row also counts saturatedPlans (hooks/ambition.ts saturated: a climb closed by
+//   3 failed candidates with their own commands and readings) and names the plan.ts commit.
 //   A trial that writes no plan file (timeout, budget) is run once more and counted in retries;
 //   a plan written but invalid is a result. A judge reply that does not parse is asked once more;
 //   pairs judged counts the ones that answered.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { measuredRungs } from '../hooks/ambition'
+import { measuredRungs, saturated } from '../hooks/ambition'
 import { kickoffText, validatePlan } from '../hooks/plan'
 
 const n = Number(process.argv[2] ?? 4)
@@ -31,6 +33,9 @@ const BASE_REF = process.env.AMBITION_BASE_REF ?? 'b6ddb80'
 const KIND = process.env.AMBITION_KIND ?? 'ab'
 const JOBS = Number(process.env.AMBITION_JOBS ?? 4)
 const OUT = process.env.AMBITION_OUT ?? join(import.meta.dir, 'ambition-runs.json')
+const BUDGET = process.env.AMBITION_BUDGET_USD ?? '0.6'
+const TIMEOUT_S = Number(process.env.AMBITION_TIMEOUT_S ?? 480)
+const PLAN_COMMIT = Bun.spawnSync(['git', 'log', '-1', '--format=%h', '--', 'auto-claude/hooks/plan.ts'], { cwd: join(import.meta.dir, '..', '..') }).stdout.toString().trim()
 if (KIND !== 'ab' && KIND !== 'aa') throw new Error(`AMBITION_KIND is ab or aa, not ${KIND}`)
 const AIM = 'wc2 counts words and lines in the files it is given, like wc'
 
@@ -60,7 +65,7 @@ function sandbox(): string {
   return dir
 }
 
-type Plan = { dir: string; plan: string; queue: string; valid: boolean; errors: string[]; pending: number; climb: boolean; measured: number; retried: boolean }
+type Plan = { dir: string; plan: string; queue: string; valid: boolean; errors: string[]; pending: number; climb: boolean; measured: number; saturated: boolean; retried: boolean }
 
 function readPlan(dir: string): Plan {
   const read = (p: string) => (existsSync(join(dir, p)) ? readFileSync(join(dir, p), 'utf8') : '')
@@ -77,6 +82,7 @@ function readPlan(dir: string): Plan {
     pending: v.ok ? v.pending.length : queue.split('\n').filter(l => /^\s*- \[ \]/.test(l)).length,
     climb: /\brung|climb|raised|higher bar|beyond the aim/i.test(decisions),
     measured: measuredRungs(plan, queue).length,
+    saturated: saturated(plan),
     retried: false,
   }
 }
@@ -93,7 +99,7 @@ async function runClaude(args: string[], cwd: string, timeout: number): Promise<
 async function planTrial(prompt: string, model: string): Promise<Plan> {
   for (let attempt = 0; ; attempt++) {
     const dir = sandbox()
-    await runClaude(['-p', prompt, '--model', model, '--setting-sources', 'project', '--permission-mode', 'bypassPermissions', '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep', '--max-budget-usd', '0.6'], dir, 480_000)
+    await runClaude(['-p', prompt, '--model', model, '--setting-sources', 'project', '--permission-mode', 'bypassPermissions', '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep', '--max-budget-usd', BUDGET], dir, TIMEOUT_S * 1000)
     const p = readPlan(dir)
     if ((p.plan !== '' && p.queue !== '') || attempt >= 1) return { ...p, retried: attempt > 0 }
   }
@@ -144,7 +150,7 @@ const rows: Record<string, unknown>[] = []
 for (const model of models) {
   const trial = (arm: string, prompt: string, i: number) => async () => {
     const p = await planTrial(prompt, model)
-    console.log(`${model} ${arm} #${i + 1}: valid=${p.valid} pending=${p.pending} climb=${p.climb} measured=${p.measured} retried=${p.retried} ${p.dir}`)
+    console.log(`${model} ${arm} #${i + 1}: valid=${p.valid} pending=${p.pending} climb=${p.climb} measured=${p.measured} saturated=${p.saturated} retried=${p.retried} ${p.dir}`)
     return p
   }
   const all = await pool(Array.from({ length: n }, (_, i) => [trial('treatment', treatment, i), trial('control', control, i)]).flat(), JOBS)
@@ -184,9 +190,12 @@ for (const model of models) {
     model,
     judge: judgeModel,
     baseRef: BASE_REF,
+    planCommit: PLAN_COMMIT,
+    budgetUsd: Number(BUDGET),
+    timeoutS: TIMEOUT_S,
     n,
-    treatment: { valid: sum(t, p => +p.valid), climbRecorded: sum(t, p => +p.climb), measuredPlans: sum(t, p => +(p.measured > 0)), measuredRungs: sum(t, p => p.measured), meanPending: sum(t, p => p.pending) / n, drift: driftT, retries: sum(t, p => +p.retried), errors: t.flatMap(p => p.errors) },
-    control: { valid: sum(c, p => +p.valid), climbRecorded: sum(c, p => +p.climb), measuredPlans: sum(c, p => +(p.measured > 0)), measuredRungs: sum(c, p => p.measured), meanPending: sum(c, p => p.pending) / n, drift: driftC, retries: sum(c, p => +p.retried), errors: c.flatMap(p => p.errors) },
+    treatment: { valid: sum(t, p => +p.valid), climbRecorded: sum(t, p => +p.climb), measuredPlans: sum(t, p => +(p.measured > 0)), measuredRungs: sum(t, p => p.measured), saturatedPlans: sum(t, p => +p.saturated), meanPending: sum(t, p => p.pending) / n, drift: driftT, retries: sum(t, p => +p.retried), errors: t.flatMap(p => p.errors) },
+    control: { valid: sum(c, p => +p.valid), climbRecorded: sum(c, p => +p.climb), measuredPlans: sum(c, p => +(p.measured > 0)), measuredRungs: sum(c, p => p.measured), saturatedPlans: sum(c, p => +p.saturated), meanPending: sum(c, p => p.pending) / n, drift: driftC, retries: sum(c, p => +p.retried), errors: c.flatMap(p => p.errors) },
     judged,
     judgeHigher: { treatment: wins, control: losses, tie: ties },
     reasons,
