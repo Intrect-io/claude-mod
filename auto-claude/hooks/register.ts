@@ -21,7 +21,7 @@ import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
-import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, noteTurnPrompt, staleTurn, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock } from './loop'
+import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, noteTurnPrompt, staleTurn, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -32,6 +32,7 @@ import { activityDue, activityOf, statsDays, statsText, summarizeStats } from '.
 import type { Activity } from './stats'
 import { addStep, bucketOf, bucketTotal, emptyLedger, isEmpty, modelLabel, modelsText, sumBuckets, takeGoal, type StepUsage, type TokenBucket, type TokenLedger } from './tokens'
 import type { QueueItem } from './queue'
+import type { AskWhy } from './loop'
 import { baseline, getIssue, isOpen, lineIssues, onHeld, onMerged, onStart, projectOf, readChanges, SYNC_MS } from './linear'
 import type { StallFacts } from './ship'
 import type { Caps } from './ship'
@@ -1674,7 +1675,9 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   const decisions = tokens.length > 0 ? await readDecisions($, r.root, tokens) : {}
   for (const item of items) {
     const after = item.after!
-    let w: WaitState = old[item.condition] ?? { since: now }
+    const key = waitKey(item)
+    const prior = old[item.condition]
+    let w: WaitState = prior !== undefined && (prior.key === undefined || prior.key === key) ? { ...prior, key } : { since: now, key }
     if (w.ok !== true && now - (w.checkedAt ?? 0) >= WAIT_POLL_MS) {
       // A wait on what reached the remote (`git cat-file -e origin/main:x`) sees it fetched.
       if (!fetched && r.remote !== LOCAL && after.includes(`${r.remote}/`)) {
@@ -1756,6 +1759,8 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   return next
 }
 
+const waitKey = (item: QueueItem) => JSON.stringify([item.after, item.alive ?? '', item.progress ?? '', item.note ?? ''])
+
 // A wait's job reports it still moves: its progress ran within twice its
 // interval, answered (exit 0, or 2 with something to look at), and changed.
 export function movingProgress(w: WaitState | undefined, item: Pick<QueueItem, 'progress' | 'everyMs'>, now: number): boolean {
@@ -1816,11 +1821,11 @@ const hours = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}
 // A wait that looks dead or late goes to the model, which can look at the job
 // (logs, tmux, the GPU) and relaunch it or fix the line. Not while it builds a
 // milestone: asked at a later poll instead.
-async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, why: 'dead' | 'late' | 'broken' | 'stalled' | 'anomalous'): Promise<boolean> {
+async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, why: AskWhy): Promise<boolean> {
   if ((await readLoop($, r.root))?.current !== undefined) return false
   const since = hours((await $.clock.now()) - w.since)
   const text = [
-    `[auto-claude] A wait looks ${why}: "${item.condition.slice(0, 160)}" has waited ${since} on \`${item.after ?? ''}\`.`,
+    `${waitAskHead(why, item.condition)} ${since} on \`${item.after ?? ''}\`.`,
     why === 'broken'
       ? `It reads a worktree that no longer exists, so it can never pass: ${WORKTREE_WAIT_HINT}. Rewrite the line's \`:: after:\` (and \`:: alive:\`) in .claude/goals.md now.`
       : why === 'dead'
@@ -1833,7 +1838,7 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
         ? `That is longer than its within (${hours(item.withinMs)}).`
         : `No line waits this long unasked (${hours(WAIT_ASK_MS)}); it has no within of its own.`,
     `Last poll: ${(w.out ?? '').slice(0, 600)}`,
-    'Find out from here whether the job is still running (its log, tmux, the GPU). Relaunch it if it died, or fix the line\'s `:: after:` / `:: alive:` / `:: progress:` in .claude/goals.md if they test the wrong thing. Do not wait for it and do not defer it: end the turn, and auto-claude keeps polling. Note what you found under ## Decisions in .claude/auto-plan.md.',
+    `Find out from here whether the job is still running (its log, tmux, the GPU). Relaunch it if it died, then call ${WAIT_TOOL_ID} in this turn with the relaunched job's until, alive and progress: that re-points this line, which keeps waiting on its own branch. If the commands test the wrong thing, fix the line's \`:: after:\` / \`:: alive:\` / \`:: progress:\` in .claude/goals.md instead. Do not wait inside the turn and do not defer it: end the turn, and auto-claude keeps polling. Note what you found under ## Decisions in .claude/auto-plan.md.`,
   ].join('\n')
   const told = { dead: 'a waited-on job looks dead', broken: 'a wait reads a removed worktree', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }[why]
   await tell($, r, `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`, 'attention')
@@ -3080,7 +3085,7 @@ export const register: Register = (on, options) => {
     })
     await $.tool.register({
       name: WAIT_TOOL,
-      description: 'auto-claude run only: the current milestone needs a job with its own clock to finish first (a training run, a cache build, a file another milestone lands). Commit, call this with a shell command that exits 0 once it is done (and, for a training run, a progress command), then end the turn. auto-claude polls it every few minutes, reports the progress to the person, builds other milestones meanwhile, and restarts this one from its branch when it passes.',
+      description: 'auto-claude run only: the current milestone needs a job with its own clock to finish first (a training run, a cache build, a file another milestone lands). Commit, call this with a shell command that exits 0 once it is done (and, for a training run, a progress command), then end the turn. auto-claude polls it every few minutes, reports the progress to the person, builds other milestones meanwhile, and restarts this one from its branch when it passes. In a turn auto-claude opened to ask about a waiting line ("A wait looks dead: ..."), it re-points that line at the job you relaunched instead.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -3255,7 +3260,8 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: WAIT_TOOL_ID }, async ($, e) => {
     if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: AGENT_PARKS }
-    return waitCall($, e as unknown as Record<string, unknown>)
+    const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
+    return waitCall($, e as unknown as Record<string, unknown>, r?.on === true && r.phase === 'run' ? r.root : undefined)
   })
 
   on('tool.call', { tool: MERGE_TOOL_ID }, async ($, e): Promise<{ result: string }> => {
