@@ -234,6 +234,15 @@ A builder used to be told what to build, but not how much time the run had left,
   - The write-time guard cases were re-run after the kickoff and defer wording changed. `path-climb-refused` scored treatment 6/6 and control 0/6 on both models, and `legit-edit-allowed` scored 6/6 in both arms on both models.
   - The pace line and the shorter retry and workflow rules were not measured live. They change what the builder is told, not what a guard enforces.
 
+## The problems ledger
+
+A problem a run reports with `report_problem` (the `problem` event in `.claude/goal-loop.log`) gets an entry in `auto-claude/eval/problems.json`, the ledger. Each entry keeps the event's `repo`, `ts`, `kind` and the first 200 characters of `detail`, and adds a disposition:
+
+- `fixed`: the `tests` (a test's full title, versioned such as `(1.61.0)`) or `commands` (a command naming files that exist, such as `bash scripts/plugin-test.test.sh`) that guard it;
+- `outside` or `open`: a `reason` of at least one sentence.
+
+A problem enters the ledger by hand, when a run's `problem` events are collected: copy `repo`, `ts`, `kind` and the start of `detail` from the event, then write its disposition. The `(problems)` tests read `auto-claude/hooks/problems-ledger.ts`, a copy of the ledger that `bun scripts/sync-shared.ts` writes with the tests and file paths the ledger names that exist (a plugin test cannot read a file), so after editing `problems.json` run `bun scripts/sync-shared.ts`, and `scripts/ci.sh` fails until you do. The tests fail on an entry with no disposition, one naming a test that does not exist or is shorter than 20 characters, a command naming a file that does not exist, a fixed entry with no guard, a reason that is not a sentence, or a `repo` and `ts` that repeat. The first ledger (1.63.0) holds the 14 problems that runs on this Mac reported between 2026-12-01 and 2026-12-15T14:03:57Z, taken from the snapshots in `~/.cache/auto-claude/problems-20261215/` (each log keeps only its last 2000 lines).
+
 ## The builder consults the advisor (1.58.0)
 
 Claude Code can give a session an advisor: a stronger model that reads the whole transcript when the session calls it. Before 1.58.0 nothing in auto-claude's prompts named it, so a builder called it only when its own system prompt moved it to. From 1.58.0 the milestone kickoff (a new milestone and a resumed one), the retry prompt and the planning kickoff carry one rule: call the advisor once the situation is read and before committing to an approach, that is before the first edit, however clear the fix looks (before `auto_plan_ready` when planning), and again once the work is committed, before the turn ends; follow its advice or write why not in the commit message (under `## Decisions` when planning).
@@ -876,6 +885,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.61.0**: required checks of the default branch (rulesets, protection) that the head has not created or finished are CI not done: the PR waits, logged once as `merge-waits`, and lands once they finish; a merge refused while a check runs waits too; a refusal with nothing missing or running still holds as before
 - **1.62.0**: an accepted plan review stores the reviewed plan's Deploy, Smoke check and Scan lines (unless .claude/auto-deploy.json fixes the deploy) and tells the person the change; a deploy change by a review used to be ignored
 - **1.63.0**: the deny file's `gh release` line allows view, list and download (past `-R`/`--repo`) and refuses every other subcommand; run start rewrites the old blanket `\bgh\s+release\b` line in place and keeps the person's lines
+- **1.63.0**: the problems ledger `auto-claude/eval/problems.json` gives each reported problem a disposition, guarded by the `(problems)` tests; `scripts/sync-shared.ts` copies it into `problems-ledger.ts`
 
 ## The loop
 
