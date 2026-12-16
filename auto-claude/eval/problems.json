@@ -184,8 +184,12 @@
     "ts": "2026-12-16T09:14:31Z",
     "kind": "harness",
     "detail": "After milestone #134 (1.64.0) was met at 2026-12-16T08:34:15Z and PR #137 opened at 419f074, this session received a fresh kickoff for #134 (\"this milestone has run 0.0 h\"; auto-activity.log shows sta",
-    "disposition": "open",
-    "reason": "A kickoff for a milestone already met opened a building turn whose commit never reached its PR (6749237, kept on keep/1.64.0-review); run 2's 1.67.0 line makes such a kickoff open no building turn and keeps work committed after a met from being lost."
+    "disposition": "fixed",
+    "tests": [
+      "a kickoff that reaches the session after its milestone was met, with nothing current, is told so and writes nothing in its worktree (1.67.0)",
+      "a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)",
+      "a goal branch that holds commits past its PR head is told to the person before an approval lands that head (1.67.0)"
+    ]
   },
   {
     "repo": "claude-mod",
