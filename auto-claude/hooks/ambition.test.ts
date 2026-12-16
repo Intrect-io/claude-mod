@@ -4,7 +4,7 @@
 // Dependencies: claude-code/testing
 // Test Status: run by `claude plugin test auto-claude`
 import { describe, expect, test } from 'claude-code/testing'
-import { decisionItems, hasReading, measuredRungs } from './ambition'
+import { closingCandidates, decisionItems, hasReading, measuredRungs, saturated } from './ambition'
 
 const FINAL = 'python3 -m unittest discover -s tests -q && python3 tests/diff_vs_wc.py --seed 1 --cases 500'
 const QUEUE = '- [ ] wc2 -l counts lines :: check: python3 -m unittest -q tests.test_lines && bash tests/edge.sh\n'
@@ -46,5 +46,24 @@ describe('measured rungs (1.65.0)', () => {
   })
   test('a line that is not a rung does not count, whatever it quotes (1.65.0)', () => {
     expect(measuredRungs(plan('- Tests use unittest: `python3 -m unittest -q tests.test_lines` runs 4 cases.'), QUEUE)).toEqual([])
+  })
+})
+
+describe('a climb that stops by saturation (1.66.0)', () => {
+  const RUNG = '- Rung 2: lines end in CRLF - `printf "a\\r\\nb\\r\\n" | python3 wc2.py -l` reads 0 on the default branch, wc reads 2; the rung needs 2.'
+  const c1 = '- Candidate (not a rung): an empty file - `python3 wc2.py -w /dev/null` reads 0 on the default branch, as wc does: already survives.'
+  const c2 = '- Candidate (not a rung): no final newline - `printf "a b" | python3 wc2.py -w` reads 2 on the default branch, as wc does: already survives.'
+  const c3 = '- Candidate (not a rung): a 2 GB file - no command runs it here in ten minutes: `python3 wc2.py -w big.txt` exits 1 with no such file.'
+  test('three failed candidates closing the climb, each with its own command and a reading, saturate it (1.66.0)', () => {
+    expect(saturated(plan([RUNG, c1, c2, c3, '- Deploy none: a script.'].join('\n')))).toBe(true)
+    expect(closingCandidates(plan([RUNG, c1, c2, c3].join('\n')))).toHaveLength(3)
+  })
+  test('two candidates, three quoting one command, or a candidate with no reading do not (1.66.0)', () => {
+    expect(saturated(plan([RUNG, c1, c2].join('\n')))).toBe(false)
+    expect(saturated(plan([RUNG, c1, c1.replace('an empty file', 'a file of spaces'), c1.replace('an empty file', 'a file of tabs')].join('\n')))).toBe(false)
+    expect(saturated(plan([RUNG, c1, c2, '- Candidate (not a rung): unicode - `python3 wc2.py -w u.txt` already survives.'].join('\n')))).toBe(false)
+  })
+  test('candidates count only when they close the climb, not before a later rung (1.66.0)', () => {
+    expect(saturated(plan([c1, c2, c3, RUNG].join('\n')))).toBe(false)
   })
 })
