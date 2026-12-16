@@ -1,0 +1,42 @@
+// Created: 2026-12-16
+// Purpose: The measured-rung score ambition-eval gives a plan (hooks/ambition.ts): a rung under
+//   ## Decisions counts only when it names a reading and a command one of the plan's checks runs.
+// Dependencies: claude-code/testing
+// Test Status: run by `claude plugin test auto-claude`
+import { describe, expect, test } from 'claude-code/testing'
+import { decisionItems, hasReading, measuredRungs } from './ambition'
+
+const FINAL = 'python3 -m unittest discover -s tests -q && python3 tests/diff_vs_wc.py --seed 1 --cases 500'
+const QUEUE = '- [ ] wc2 -l counts lines :: check: python3 -m unittest -q tests.test_lines && bash tests/edge.sh\n'
+const plan = (decisions: string): string => `# Plan\n\n## Goal\n\nwc2 matches wc.\n\nFinal check: \`${FINAL}\`\n\n## Milestones\n\n1. lines\n\n## Decisions\n\n${decisions}\n`
+
+describe('measured rungs (1.65.0)', () => {
+  test('a rung that only says it raised the bar scores 0 (1.65.0)', () => {
+    expect(measuredRungs(plan('- Rung 1: -w and -l. Rung 2: raised the bar to full wc compatibility.\n- Deploy none: a script.'), QUEUE)).toEqual([])
+  })
+  test('a rung quoting its Final check command and a number scores 1 (1.65.0)', () => {
+    const rung = '- Rung 3: byte-identical to wc, `python3 tests/diff_vs_wc.py --seed 1 --cases 500` reads 0 differing cases of 500 on main today.'
+    expect(measuredRungs(plan(`${rung}\n- Deploy none: a script.`), QUEUE)).toEqual([rung])
+  })
+  test('a command named in a rung but in no check scores 0 (1.65.0)', () => {
+    expect(measuredRungs(plan('- Rung 3: `python3 tests/fuzz.py --cases 900` finds 0 crashes in 900 inputs.'), QUEUE)).toEqual([])
+    expect(measuredRungs(plan('- Rung 3: `python3` reads 0 failures of 12 cases.'), QUEUE)).toEqual([])
+  })
+  test('the rung label and the numbers inside the quoted command are not a reading (1.65.0)', () => {
+    expect(hasReading('- Rung 3: proven by `python3 tests/diff_vs_wc.py --seed 1 --cases 500`, released in 1.48.0 on 2026-12-14.')).toBe(false)
+    expect(measuredRungs(plan('- Rung 3: proven by `python3 tests/diff_vs_wc.py --seed 1 --cases 500`.'), QUEUE)).toEqual([])
+  })
+  test('a rung wrapped over several lines is one item, and an all-or-none verdict over named cases is a reading (1.65.0)', () => {
+    const wrapped = [
+      '- Rung 1: counts words and lines. Rung 2: wc-compatible flags and output. Rung 3: proven byte-identical',
+      '  against the system wc: `bash tests/edge.sh` passes on every case of the empty, CRLF and',
+      '  no-final-newline corpus. Stopped there: the next rung is not provable by a portable command.',
+      '- Deploy none: there is no service.',
+    ].join('\n')
+    expect(decisionItems(plan(wrapped))).toHaveLength(2)
+    expect(measuredRungs(plan(wrapped), QUEUE)).toHaveLength(1)
+  })
+  test('a line that is not a rung does not count, whatever it quotes (1.65.0)', () => {
+    expect(measuredRungs(plan('- Tests use unittest: `python3 -m unittest -q tests.test_lines` runs 4 cases.'), QUEUE)).toEqual([])
+  })
+})
