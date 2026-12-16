@@ -12,9 +12,6 @@ export type LogEntry = { event: string; goal?: string; branch?: string; worktree
 // blocked, deferred) or back in the queue waiting on its command.
 export const END_EVENTS: ReadonlySet<string> = new Set(['met', 'blocked', 'deferred', 'waiting'])
 
-// A 'waiting' a turn logs when it re-points a line that already waits (1.64.0,
-// loop.ts repointWait) ends nothing: that line's build ended when it first
-// waited, and the branch it carries is the line's `:: base:`.
 export const endsStart = (e: LogEntry): boolean => END_EVENTS.has(e.event) && e.repointed !== true
 
 // Starts no end will ever follow (1.22.1). Two Claude Code processes on one
