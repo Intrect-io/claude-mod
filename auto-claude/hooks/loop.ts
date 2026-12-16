@@ -298,7 +298,8 @@ export function kickoffMilestone(text: string): number | undefined {
 }
 
 export function noteTurnPrompt(text: string): void {
-  if (text === '') return
+  // A background job's notification continues the turn that started the job, like a hook's continuation.
+  if (text === '' || text.trimStart().startsWith('<task-notification>')) return
   turnMilestone = kickoffMilestone(text)
   turnWorktree = [...text.matchAll(/Work in the git worktree (\S+) \(branch /g)].at(-1)?.[1]
   const body = text.replace(PLUGIN_FRAME, '')

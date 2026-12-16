@@ -2975,11 +2975,37 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(commit.deny).toContain(WT1)
     await $.classic.CwdChanged({ new_cwd: WT1 } as never)
     expect(((await $.tool.call({ tool: 'Bash', command: 'git add -A && git commit -qm fix' } as never)) as { deny?: string }).deny).toContain('no longer current')
+    // A background job the stale turn started wakes the session; that turn is still the stale one.
+    await $.turn.start({ text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>', turnId: 'bg' } as never)
+    expect(((await $.tool.call({ tool: 'Bash', command: 'git add -A && git commit -qm fix' } as never)) as { deny?: string }).deny).toContain('no longer current')
     // Reading stays open, and a turn the person opens is not stale.
     expect(((await $.tool.call({ tool: 'Bash', command: `git -C ${WT1} log --oneline -3` } as never)) as { deny?: string }).deny).toBeUndefined()
     await $.turn.start({ text: 'what is the run doing?', turnId: 'person' } as never)
     expect(JSON.stringify(await compose($))).not.toContain('no longer current')
     expect(((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }).deny).toBeUndefined()
+  })
+
+  // #143 and #144 (claude-mod 2026-12-16 13:52, 14:04): their kickoffs came after the milestone went to wait.
+  test('a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const JOB = 'grep -q EXIT /data/eval.log'
+    w.cmdExit.set(JOB, 1)
+    w.cmdExit.set(LATER, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, ONE)
+    await ready($)
+    await w.clock.advance(1_200)
+    const kickoff = w.prompts.at(-1)!
+    await $.turn.start({ text: kickoff, turnId: 't1' } as never)
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: JOB, reason: 'the eval' } as never)).result)).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(TICK)
+    expect(w.files.get(LOG)).toContain('"event":"waiting"')
+    await $.turn.start({ text: framed(kickoff), turnId: 'late' } as never)
+    expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
+    expect(((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }).deny).toContain(WT1)
   })
 
   test('a goal branch that holds commits past its PR head is told to the person before an approval lands that head (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
