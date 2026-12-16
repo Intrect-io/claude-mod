@@ -21,7 +21,7 @@ import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
-import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffMilestone, kickoffWorktree, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
+import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -3171,7 +3171,7 @@ export const register: Register = (on, options) => {
       noteTurnPrompt(e.text)
       // With nothing current no Stop is judged, so the stale turn is logged as it opens.
       const rec = e.text !== '' && activeRoot !== undefined ? await readLoop($, activeRoot) : undefined
-      if (rec !== undefined && rec.current === undefined && staleTurn(rec) !== undefined) await appendLog($, activeRoot!, { event: 'stale-turn', turn: kickoffMilestone(e.text), current: 'none' })
+      if (rec !== undefined && rec.current === undefined && staleTurn(rec) !== undefined) await appendLog($, activeRoot!, { event: 'stale-turn', turn: turnKickoff(), current: 'none' })
       await noteAdvisor($)
       watch.turnActive = true
       watch.turnSince = await $.clock.now()
@@ -3395,7 +3395,7 @@ export const register: Register = (on, options) => {
     const input = e as unknown as Record<string, unknown>
     let refusal = guardRefusal(input, view, runOn)
     const stale = view === null && runOn ? staleTurn(await readLoop($, r!.root)) : undefined
-    if (refusal === undefined && stale !== undefined && staleWrite(e.tool, input)) {
+    if (refusal === undefined && stale !== undefined && staleWrite(e.tool, input, r!.root)) {
       refusal = `${stale} Writes are refused here and in that milestone's worktree${kickoffWorktree() !== undefined ? ` ${kickoffWorktree()}` : ''}: a commit made there lands on a branch its PR already has a head for. Tell the person what it would have changed, and why it does not apply now.`
     }
     if (refusal === undefined && view !== null) {
@@ -3403,7 +3403,8 @@ export const register: Register = (on, options) => {
       refusal = await writeRefusal($, input, view, line, loopViewNow !== null ? r : undefined)
     }
     if (refusal === undefined) return next(e)
-    if (loopViewNow !== null) await appendLog($, loopViewNow.repoRoot, { event: 'denied', tool: e.tool, reason: refusal })
+    const deniedIn = loopViewNow?.repoRoot ?? (stale !== undefined ? r!.root : undefined)
+    if (deniedIn !== undefined) await appendLog($, deniedIn, { event: 'denied', tool: e.tool, reason: refusal })
     return { deny: refusal }
   })
 

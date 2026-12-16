@@ -13,7 +13,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Goal, LoopCurrent, LoopRecord, LoopView } from '../types'
 import { clip, evaluate } from './evaluator'
 import type { StopFields } from './evaluator'
-import { checkBash, checkPath, stripProse, uncommitted, WAIT_MAX_S, waitsLong } from './guard'
+import { checkBash, checkPath, isInside, lexicalPath, stripProse, uncommitted, WAIT_MAX_S, waitsLong } from './guard'
 import { addedLines, commentsAdded, suppressionsAdded } from './verify'
 import { ADVISOR_RULE, advisorEnabled, HOST_LOAD_HINT, hostLoadWait, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import { workedMs } from './ship'
@@ -330,18 +330,23 @@ export function currentPrompt(text: string, rec: LoopRecord | undefined): { text
 export function staleTurn(rec: LoopRecord | undefined): string | undefined {
   if (turnMilestone === undefined || rec === undefined) return undefined
   if (rec.current !== undefined && rec.seq === turnMilestone) return undefined
-  const open = rec.current !== undefined
-  const now = rec.current === undefined ? 'no milestone is being built now (the loop is waiting or done)' : `the current one is #${rec.seq}: ${clip(rec.current.condition, 160)} (worktree ${rec.current.worktree})`
-  return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and ${now}. Do not act on #${turnMilestone}: nothing it asks applies now.${open ? '' : ' End this turn without changing anything.'}`
+  if (rec.current === undefined) {
+    return `Milestone #${turnMilestone} is no longer current: the loop moved on since this turn's kickoff (it was met, waits or was held), and no milestone is being built now (the loop is waiting or done). Do not act on #${turnMilestone}: nothing it asks applies now. End this turn without changing anything.`
+  }
+  return `Milestone #${turnMilestone} is no longer current: its kickoff reached this session after the loop moved on, and the current one is #${rec.seq}: ${clip(rec.current.condition, 160)} (worktree ${rec.current.worktree}). Do not act on #${turnMilestone}: nothing it asks applies now.`
 }
 
 // What a turn on a milestone that is no longer current, with nothing current, may
-// still run: reads. A write would land in a worktree the loop has finished with.
-export function staleWrite(tool: string, input: Record<string, unknown>): boolean {
-  if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit') return true
+// still run: reads, and writes outside the repository. A write in it would land in a
+// worktree the loop has finished with. A shell edit other than git's is not caught.
+export function staleWrite(tool: string, input: Record<string, unknown>, repoRoot: string): boolean {
+  const path = tool === 'NotebookEdit' ? input.notebook_path : input.file_path
+  if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit') return typeof path === 'string' && isInside(lexicalPath(path, repoRoot), repoRoot, true)
   if (tool === 'Bash' && typeof input.command === 'string') return GIT_WRITE.test(stripProse(input.command))
   return false
 }
+
+export const turnKickoff = (): number | undefined => turnMilestone
 
 export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
 

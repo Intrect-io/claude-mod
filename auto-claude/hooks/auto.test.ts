@@ -2945,12 +2945,13 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await cmd($, 'start --once')
     w.files.set('/repo/.claude/auto-plan.md', PLAN)
     w.files.set(GOALS, ONE)
+    // The milestone starts inside a turn that is no kickoff of its own; its kickoff queues behind
+    // that turn, whose Stops build and meet it.
+    await $.turn.start({ text: '[auto-claude] Plan review: 17 h since the plan was last accepted.', turnId: 'review' } as never)
     await ready($)
     await w.clock.advance(1_200)
     const kickoff = w.prompts.at(-1)!
     expect(kickoff).toContain('Milestone #1: add() returns a+b')
-    // The kickoff is queued behind a turn that is no kickoff of its own; that turn's Stops build and meet it.
-    await $.turn.start({ text: '[auto-claude] Plan review: 17 h since the plan was last accepted.', turnId: 'review' } as never)
     if (protect) w.nameStatus = 'M\t.github/workflows/ci.yml'
     await meet($, w)
     return kickoff
@@ -2978,6 +2979,8 @@ describe('waits on compute (:: after:, wait_until)', () => {
     // A background job the stale turn started wakes the session; that turn is still the stale one.
     await $.turn.start({ text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>', turnId: 'bg' } as never)
     expect(((await $.tool.call({ tool: 'Bash', command: 'git add -A && git commit -qm fix' } as never)) as { deny?: string }).deny).toContain('no longer current')
+    expect(((await $.tool.call({ tool: 'Write', file_path: '/tmp/notes.md', content: 'x' } as never)) as { deny?: string }).deny).toBeUndefined()
+    expect(w.files.get(LOG)).toContain('"event":"denied"')
     // Reading stays open, and a turn the person opens is not stale.
     expect(((await $.tool.call({ tool: 'Bash', command: `git -C ${WT1} log --oneline -3` } as never)) as { deny?: string }).deny).toBeUndefined()
     await $.turn.start({ text: 'what is the run doing?', turnId: 'person' } as never)
@@ -3003,6 +3006,11 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await $.classic.Stop(STOP)
     await w.clock.advance(TICK)
     expect(w.files.get(LOG)).toContain('"event":"waiting"')
+    // The job the builder waits on reports back in a turn of its own (the race that lost dc15aee).
+    await $.turn.start({ text: '<task-notification>\n<task-id>b2</task-id>\n<status>completed</status>\n</task-notification>', turnId: 'job' } as never)
+    const job = JSON.stringify(await compose($))
+    expect(job).toContain('Milestone #1 is no longer current: the loop moved on since this turn')
+    expect(((await $.tool.call({ tool: 'Bash', command: `git -C ${WT1} commit -qam more` } as never)) as { deny?: string }).deny).toContain('no longer current')
     await $.turn.start({ text: framed(kickoff), turnId: 'late' } as never)
     expect(JSON.stringify(await compose($))).toContain('Milestone #1 is no longer current')
     expect(((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }).deny).toContain(WT1)
