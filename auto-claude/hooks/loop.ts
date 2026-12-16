@@ -146,9 +146,21 @@ export function commentPassText(found: CommentFindings, check?: string): string 
 }
 
 // The branch's own commits as one patch: from the commit the worktree started
-// at (LoopCurrent.baseSha) to HEAD.
-async function branchFindings($: EngineInterface, worktree: string, baseSha: string, check?: string): Promise<CommentFindings | undefined> {
-  const diff = await run($, ['git', '-C', worktree, 'diff', '--no-ext-diff', '--unified=0', `${baseSha}..HEAD`], worktree, 60_000).catch(() => undefined)
+// at (LoopCurrent.baseSha) to HEAD, or from HEAD's merge-base with the default
+// ref when the builder rebased away from that commit or merged the default ref in.
+export async function branchStart($: EngineInterface, worktree: string, baseSha: string, defaultRef?: string): Promise<string> {
+  if (defaultRef === undefined) return baseSha
+  const git = (...args: string[]) => run($, ['git', '-C', worktree, ...args], worktree, 30_000).catch(() => undefined)
+  const mb = await git('merge-base', 'HEAD', defaultRef)
+  const mbSha = mb?.exitCode === 0 ? mb.stdout.trim() : ''
+  if (!/^[0-9a-f]{40}$/.test(mbSha)) return baseSha
+  if ((await git('merge-base', '--is-ancestor', baseSha, 'HEAD'))?.exitCode !== 0) return mbSha
+  return (await git('merge-base', '--is-ancestor', baseSha, mbSha))?.exitCode === 0 ? mbSha : baseSha
+}
+
+async function branchFindings($: EngineInterface, worktree: string, baseSha: string, check?: string, defaultRef?: string): Promise<CommentFindings | undefined> {
+  const from = await branchStart($, worktree, baseSha, defaultRef)
+  const diff = await run($, ['git', '-C', worktree, 'diff', '--no-ext-diff', '--unified=0', `${from}..HEAD`], worktree, 60_000).catch(() => undefined)
   if (diff === undefined || diff.exitCode !== 0) return undefined
   return commentFindings(diff.stdout, check)
 }
@@ -415,7 +427,7 @@ export async function startNext($: EngineInterface, root: string, base: string, 
     }
     const head = await run($, ['git', '-C', worktree, 'rev-parse', 'HEAD'], worktree, 15_000).catch(() => undefined)
     const baseSha = head?.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : undefined
-    const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now(), ...(baseSha !== undefined ? { baseSha } : {}) }
+    const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now(), ...(baseSha !== undefined ? { baseSha, defaultRef: base } : {}) }
     rec = { ...rec, current, retries: 0, wakes: 0 }
     await writeLoop($, rec)
     await setView($, root, current)
@@ -566,7 +578,7 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
   // again on what the pass left.
   const baseSha = rec.current?.baseSha
   if (commentPassOn && goal.commentPass === undefined && baseSha !== undefined) {
-    const found = await branchFindings($, view.worktree, baseSha, goal.check)
+    const found = await branchFindings($, view.worktree, baseSha, goal.check, rec.current?.defaultRef)
     if (found !== undefined && found.comments.length + found.suppressions.length > 0) {
       await update($, goalAtom, g => (g === null ? null : { ...g, commentPass: 'asked' as const }))
       await appendLog($, view.repoRoot, { event: 'comment-pass', goal: goal.condition.slice(0, 80), comments: found.comments.length, suppressions: found.suppressions.length })

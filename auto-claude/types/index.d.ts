@@ -304,6 +304,9 @@ export type LoopCurrent = {
   startedAt: number
   // The commit the worktree started at (1.26.0): the comment pass reads the branch's own diff from it.
   baseSha?: string
+  // The run's default ref the line was started against (1.68.0): after a rebase or a merge of it,
+  // the comment pass reads the branch's own diff from their merge-base instead.
+  defaultRef?: string
 }
 
 // The loop's own state, under `loop:<root>` in this plugin's store.

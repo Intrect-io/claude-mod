@@ -148,6 +148,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // The comment pass (1.26.0): what `git rev-parse HEAD` prints in a new worktree (empty: nothing, so no pass) and the branch's own diff.
     headSha: '',
     branchPatch: '',
+    // 1.68.0: `git merge-base HEAD <default ref>` in the worktree (empty: none), the `A B` pairs
+    // `merge-base --is-ancestor` answers 0 for, and a patch per `git diff` range (else branchPatch).
+    branchBase: '',
+    ancestors: [] as string[],
+    branchPatches: {} as Record<string, string>,
     // `find` in a drill folder (the drill's comment pass).
     findOut: '',
     // The linear-agent Worker behind curl: events served once each, every call, and whether it is down.
@@ -291,6 +296,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.includes('for-each-ref')) return ok(w.branches)
     if (a.includes(' log --format=%h %s origin/')) return ok(w.pastPr)
     if (a.includes(':.claude/protected.json')) return w.protectedJson === '' ? ok('', 128, 'fatal: path does not exist') : ok(w.protectedJson)
+    if (a.includes(' merge-base --is-ancestor ')) return ok('', w.ancestors.includes(e.argv.slice(-2).join(' ')) ? 0 : 1)
+    if (a.includes(' merge-base HEAD ')) return ok(w.branchBase ? `${w.branchBase}\n` : '', w.branchBase ? 0 : 1)
     if (a.includes(' merge-base ')) return ok(w.mergeBase ? `${w.mergeBase}\n` : '', w.mergeBase ? 0 : 1)
     if (a.includes(' diff --name-status ')) return ok(w.nameStatus)
     if (a.includes(' diff -M ')) return ok(w.patch)
@@ -340,7 +347,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.startsWith('gh issue list')) return ok(w.issueList)
     if (e.argv[0] === 'find') return ok(w.findOut)
     if (a.endsWith(' rev-parse HEAD') && w.headSha !== '') return ok(`${w.headSha}\n`)
-    if (a.includes(' diff --no-ext-diff --unified=0 ')) return ok(w.branchPatch)
+    if (a.includes(' diff --no-ext-diff --unified=0 ')) return ok(w.branchPatches[e.argv[e.argv.length - 1]!] ?? w.branchPatch)
     if (/ rev-parse (origin\/)?main$/.test(a)) return ok(`${w.tip}\n`)
     if (e.argv[0] === 'test' && e.argv[1] === '-d') return ok('', w.gone.has(String(e.argv[2])) ? 1 : 0)
     if (e.argv[0] === 'test' && e.argv[1] === '-e') return ok('', w.missing.has(String(e.argv[2])) ? 1 : 0)
@@ -5025,6 +5032,51 @@ describe('the comment pass (1.26.0)', () => {
     expect((await $.tool.call({ tool: 'Write', file_path: '/ws/notes.txt', content: 'x' } as never)).deny).toContain('/ws/worktrees/g1')
     const sections = (await compose($)).sections.map((x: { text: string }) => x.text).join('\n')
     expect(sections).toContain('Before the turn ends, put that next rung in your last commit message')
+  })
+})
+
+describe('the comment pass after a rebase (1.68.0)', () => {
+  const SHA = 'a'.repeat(40)
+  const MB = 'b'.repeat(40)
+  const LANDED = 'diff --git a/scripts/connect.js b/scripts/connect.js\n+++ b/scripts/connect.js\n@@ -0,0 +1 @@\n+// retry the edge once before giving up\n'
+  const OWN = 'diff --git a/src/member.js b/src/member.js\n+++ b/src/member.js\n@@ -0,0 +1 @@\n+// open sign-up for this account only\n'
+
+  async function firstStop($: Engine, w: W): Promise<string> {
+    w.headSha = SHA
+    w.branchBase = MB
+    w.branchPatches = { [`${SHA}..HEAD`]: LANDED + OWN, [`${MB}..HEAD`]: OWN }
+    await planned($, w)
+    return (await $.classic.Stop(STOP)).block ?? ''
+  }
+
+  test('a branch rebased off the commit it started at lists only what it adds over the default ref (1.68.0)', async ($, on) => {
+    const w = world(on)
+    const block = await firstStop($, w)
+    expect(block).toContain('src/member.js: // open sign-up for this account only')
+    expect(block).not.toContain('connect.js')
+    expect(w.runs.some(r => r.includes(`merge-base HEAD origin/main`))).toBe(true)
+    expect(w.runs.some(r => r.includes(`diff --no-ext-diff --unified=0 ${MB}..HEAD`))).toBe(true)
+  })
+
+  test('a branch that merged the default ref in lists only its own lines too (1.68.0)', async ($, on) => {
+    const w = world(on)
+    w.ancestors = [`${SHA} HEAD`, `${SHA} ${MB}`]
+    const block = await firstStop($, w)
+    expect(block).toContain('src/member.js')
+    expect(block).not.toContain('connect.js')
+  })
+
+  test('a stacked branch that was not rebased still reads from the commit it started at, so its parent is not listed (1.68.0)', async ($, on) => {
+    const w = world(on)
+    w.ancestors = [`${SHA} HEAD`]
+    w.headSha = SHA
+    w.branchBase = MB
+    w.branchPatches = { [`${SHA}..HEAD`]: OWN, [`${MB}..HEAD`]: LANDED + OWN }
+    await planned($, w)
+    const block = (await $.classic.Stop(STOP)).block ?? ''
+    expect(block).toContain('src/member.js')
+    expect(block).not.toContain('connect.js')
+    expect(w.runs.some(r => r.includes(`diff --no-ext-diff --unified=0 ${SHA}..HEAD`))).toBe(true)
   })
 })
 
