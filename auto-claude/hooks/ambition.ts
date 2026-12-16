@@ -1,9 +1,3 @@
-// Created: 2026-12-16
-// Purpose: How measurable a plan's climb is (1.65.0), the score ambition-eval gives a plan beside
-//   its judge: a rung bullet under ## Decisions is measured when it names a reading and quotes a
-//   command one of the plan's checks runs.
-// Dependencies: hooks/plan.ts (finalCheckOf), hooks/queue.ts (parseQueue)
-// Test Status: hooks/ambition.test.ts, the (1.65.0) plugin tests
 import { finalCheckOf } from './plan'
 import { parseQueue } from './queue'
 
