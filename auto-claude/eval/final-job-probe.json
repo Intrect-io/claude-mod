@@ -77,6 +77,10 @@
     "stopIdentity": {
       "source": "a job script of the driver's shape, started the driver's way in the milestone worktree (2026-12-18)",
       "measured": "the group leader's ps command names the job (bash worktrees/probe-kill/auto-final.job/job.sh), so a pid read from the record is checked to be this job before it is signalled; TERM then KILL to the group left 0 of the 2 processes"
+    },
+    "cutReproduced": {
+      "source": "the 8-case simulation (slow-1 slow-11 slow-18 slow-25 cut-1 cut-3 hang-0 fail-0) against a detached checkout of b412062, before this change (2026-12-18)",
+      "result": "0/8: every case that outlasts the 600 s process.run wait spent a round on the abort (11, 18 and 25 min checks: one round each, the run left still on), the hanging checks spent one round, and the 1 min check passed but auto-claude.on named no version; the same simulation on this branch is 8/8"
     }
   }
 }
