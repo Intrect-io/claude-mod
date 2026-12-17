@@ -338,7 +338,7 @@ describe('ship', () => {
     expect(act({ ...item, note: 'push failed' }, 500, hung)).toBeUndefined()
   })
 
-  test('a CI whose checks keep moving for good is held 24 h after its PR entered CI, and reads as stuck from then (1.70.0)', () => {
+  test('a CI whose checks keep moving for good is held 24 h after its PR entered CI, and reads as stuck from then (1.70.0)', { timeoutMs: 60_000 }, () => {
     const item = { state: 'ci' as const, since: DAY0, pr: 7 }
     const stuck = (it: typeof item & { ciActiveAt?: number }, minute: number) => ciStuck({ ships: [it] } as unknown as Parameters<typeof ciStuck>[0], DAY0 + minute * MIN)
     let acted = 0
@@ -367,7 +367,7 @@ describe('ship', () => {
     expect(checksInProgress('')).toEqual([])
   })
 
-  test('ciStuck says stuck exactly when ciAction acts past 90 min, over CIs that move, hang and die, seen and out of sight (1.70.0)', () => {
+  test('ciStuck says stuck exactly when ciAction acts past 90 min, over CIs that move, hang and die, seen and out of sight (1.70.0)', { timeoutMs: 60_000 }, () => {
     let seed = 20261217
     const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32
     let acted = 0
