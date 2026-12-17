@@ -6,10 +6,13 @@
 //               148 min, reminded at 04:24:44Z when the 2 h background ceiling ran out)
 //     reload    a plugin reload inside a planning turn (register.ts resets the watch state
 //               at session.start, so the open turn is no longer seen)
+//     shell     a planner that ended its turn to wait for a background shell job it started
+//               (a measurement on the default branch); each reminder opens a 1 min turn
+//               that ends waiting again. Not fixed by 1.69.0: the count is its next rung.
 //   Prints one line with k/N and exits 1 unless no working planner is reminded and the
 //   controls (a workflow that never returns, nothing in flight) are still reminded.
 // Dependencies: bun; auto-claude/hooks/ship.ts
-// Test Status: run by hand (bun auto-claude/eval/plan-reminders.ts workflow|reload)
+// Test Status: run by hand (bun auto-claude/eval/plan-reminders.ts workflow|reload|shell)
 import * as ship from '../hooks/ship'
 import type { PlanWatch } from '../hooks/ship'
 
@@ -80,5 +83,38 @@ if (mode === 'reload') {
   process.exit(reminded === 0 && idle === 20 ? 0 : 1)
 }
 
-console.error('usage: bun auto-claude/eval/plan-reminders.ts workflow|reload')
+if (mode === 'shell') {
+  // A Stop reports a shell task as background work that does not hold the session (loop.ts
+  // WAKING_TASKS leaves shells out), so planNudgeDue sees an idle planner.
+  const MAX = 3
+  const N = 100
+  let stopped = 0
+  let reminded = 0
+  for (let i = 0; i < N; i++) {
+    const job = 5 + rnd() * 55
+    let r: Rec = { phaseAt: 0, nudges: 0, startedAt: 0 }
+    let turnUntil = 0
+    let ended = 30_000
+    let sent = 0
+    let dead = false
+    for (let now = STEP; now < job * MIN && !dead; now += STEP) {
+      const active = now < turnUntil
+      if (!active && turnUntil > 0 && ended < turnUntil) ended = turnUntil
+      const w: PlanWatch = active ? { turnActive: true, turnStartAt: turnUntil - MIN, background: false } : { turnActive: false, lastTurnEndAt: ended, background: false }
+      if (!ship.planNudgeDue(r, now, w)) continue
+      if (r.nudges + 1 > MAX) dead = true
+      else {
+        sent++
+        r = { ...r, phaseAt: now, nudges: r.nudges + 1 }
+        turnUntil = now + MIN
+      }
+    }
+    if (dead) stopped++
+    if (sent > 0) reminded++
+  }
+  console.log(`planners waiting 5 to 60 min on a background shell job they started, each reminder answered by a 1 min turn that waits again: run stopped before the job ended ${stopped}/${N}, reminded ${reminded}/${N}`)
+  process.exit(stopped === 0 && reminded === 0 ? 0 : 1)
+}
+
+console.error('usage: bun auto-claude/eval/plan-reminders.ts workflow|reload|shell')
 process.exit(2)

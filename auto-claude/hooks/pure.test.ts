@@ -27,7 +27,7 @@ import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
 import { checksInProgress, ciActivity, ciStuck, idleRuns } from './ship'
-import { planBackground, planNudgeDue, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
+import { planBackground, planNudgeDue, planTurnOpen, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -2435,6 +2435,19 @@ describe('planning reminders leave a working planner alone (1.69.0)', () => {
     expect(planBackground(0, PLAN_TURN_MAX_MS)).toBe(false)
     // Past the bound the 15 min rule is back, so a workflow that never returns is reminded.
     expect(planNudgeDue(rec(0), PLAN_TURN_MAX_MS, { ...idle, background: planBackground(0, PLAN_TURN_MAX_MS) })).toBe(true)
+  })
+
+  test('planTurnOpen: after a reload a tool call within 15 min, later than the last turn end, shows the turn open (1.69.0)', () => {
+    expect(planTurnOpen(H, { turnActive: true, background: false })).toBe(true)
+    expect(planTurnOpen(H, idle)).toBe(false)
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - 5 * MIN })).toBe(true)
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - PLAN_NUDGE_MS })).toBe(false)
+    // A turn the driver saw end: the tool calls before its end say nothing.
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - 5 * MIN, lastTurnEndAt: H - 2 * MIN })).toBe(false)
+    // A subagent still calling tools after the turn ended is the planner's work in flight.
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - MIN, lastTurnEndAt: H - 2 * MIN })).toBe(true)
+    expect(planNudgeDue(rec(0), H, { ...idle, lastToolAt: H - 5 * MIN })).toBe(false)
+    expect(planNudgeDue(rec(0), H, { ...idle, lastToolAt: H - 20 * MIN })).toBe(true)
   })
 
   test('stallOf: a working planner is not plan-overdue, with or without a reminder already sent; an idle one is (1.69.0)', () => {

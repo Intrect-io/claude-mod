@@ -292,6 +292,8 @@ export type PlanWatch = {
   // When the open turn began; undefined when none is open or the driver did not see it begin.
   turnStartAt?: number
   lastTurnEndAt?: number
+  // The last tool call of any loop in the session (a subagent's too).
+  lastToolAt?: number
   // A planning workflow still runs and will open the next turn itself.
   background: boolean
 }
@@ -303,15 +305,23 @@ export function planBackground(since: number | undefined, now: number): boolean 
   return since !== undefined && now - since < PLAN_TURN_MAX_MS
 }
 
+// A turn is open: the driver saw it begin, or (after a reload, which forgets the turns
+// before it) a tool was called within PLAN_NUDGE_MS and no turn has ended since.
+export function planTurnOpen(now: number, w: PlanWatch): boolean {
+  if (w.turnActive) return true
+  const tool = w.lastToolAt
+  return tool !== undefined && now - tool < PLAN_NUDGE_MS && (w.lastTurnEndAt === undefined || tool > w.lastTurnEndAt)
+}
+
 // When an open planning turn stops counting as work; undefined when none is open.
-function planTurnOverAt(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, w: PlanWatch): number | undefined {
-  return w.turnActive ? (w.turnStartAt ?? r.phaseAt ?? r.startedAt) + PLAN_TURN_MAX_MS : undefined
+function planTurnOverAt(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): number | undefined {
+  return planTurnOpen(now, w) ? (w.turnStartAt ?? r.phaseAt ?? r.startedAt) + PLAN_TURN_MAX_MS : undefined
 }
 
 // The planner is at work: its workflow runs, or its turn is open and not yet taken for hung.
 export function planWorking(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): boolean {
   if (w.background) return true
-  const over = planTurnOverAt(r, w)
+  const over = planTurnOverAt(r, now, w)
   return over !== undefined && now < over
 }
 
@@ -319,7 +329,7 @@ export function planWorking(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: n
 export function planNudgeDue(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): boolean {
   if (r.phaseAt === undefined) return true
   if (w.background) return false
-  const over = planTurnOverAt(r, w)
+  const over = planTurnOverAt(r, now, w)
   // An open turn: nothing until it is taken for hung, then every PLAN_NUDGE_MS from that moment.
   if (over !== undefined) return now >= over && now - Math.max(r.phaseAt, over - PLAN_NUDGE_MS) >= PLAN_NUDGE_MS
   // A turn ended since planning began or was last reminded: soon after it, not at once and not 15 min later.

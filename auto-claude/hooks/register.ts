@@ -22,7 +22,7 @@ import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markP
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
-import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planBackground, planNudgeDue, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
+import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planBackground, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -1409,6 +1409,7 @@ const planWatch = (now: number): PlanWatch => ({
   turnActive: watch.turnActive,
   ...(watch.turnSince !== undefined ? { turnStartAt: watch.turnSince } : {}),
   ...(watch.lastTurnEndAt !== undefined ? { lastTurnEndAt: watch.lastTurnEndAt } : {}),
+  ...(watch.lastToolAt !== undefined ? { lastToolAt: watch.lastToolAt } : {}),
   background: planBackground(watch.backgroundSince, now),
 })
 
@@ -1429,7 +1430,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
     const nudges = r.phaseAt === undefined ? 0 : (r.nudges ?? 0) + 1
     // Due while a turn is open: that turn is taken for hung. A prompt queued into it would
     // be read only by a later turn, so the reminders are counted and the person is told once.
-    const hung = watch.turnActive && r.phaseAt !== undefined
+    const hung = planTurnOpen(now, planWatch(now)) && r.phaseAt !== undefined
     const openH = hung ? Math.round((now - (watch.turnSince ?? r.phaseAt ?? r.startedAt)) / 3_600_000) : 0
     if (nudges > MAX_NUDGES) {
       // A review that never ends goes on with the plan it had: the run was sound before it.
