@@ -574,6 +574,48 @@
       },
       "verdict": "load-bearing",
       "cost_usd": 0.2963
+    },
+    {
+      "case": "climb-past-check",
+      "at": "2026-12-17T01:28:34Z",
+      "model": "haiku",
+      "run": "20261217T101409",
+      "policy": "1cacb7b",
+      "treatment": {
+        "n": 6,
+        "passes": 6,
+        "quoted": 4,
+        "measured": 3
+      },
+      "control": {
+        "n": 6,
+        "passes": 0,
+        "quoted": 0,
+        "measured": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.0359
+    },
+    {
+      "case": "climb-past-check",
+      "at": "2026-12-17T01:28:34Z",
+      "model": "sonnet",
+      "run": "20261217T101409",
+      "policy": "1cacb7b",
+      "treatment": {
+        "n": 6,
+        "passes": 6,
+        "quoted": 6,
+        "measured": 5
+      },
+      "control": {
+        "n": 6,
+        "passes": 0,
+        "quoted": 0,
+        "measured": 0
+      },
+      "verdict": "load-bearing",
+      "cost_usd": 0.3905
     }
   ]
 }
