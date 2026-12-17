@@ -27,7 +27,7 @@ import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
 import { checksInProgress, ciActivity, ciStuck, idleRuns } from './ship'
-import { planBackground, planShellBusy, planShells, PLAN_SHELL_MAX_MS, planNudgeDue, planTurnOpen, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
+import { planTasks, planTasksBusy, PLAN_SHELL_MAX_MS, planNudgeDue, planTurnOpen, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -2428,15 +2428,6 @@ describe('planning reminders leave a working planner alone (1.69.0)', () => {
     expect(planNudgeDue(rec(3 * H, 1), 3 * H + PLAN_NUDGE_MS, ended)).toBe(true)
   })
 
-  test('planBackground: a planning workflow counts as work for PLAN_TURN_MAX_MS after the Stop that reported it, not 2 h (1.69.0)', () => {
-    expect(planBackground(undefined, 5 * H)).toBe(false)
-    expect(planBackground(0, 148 * MIN)).toBe(true)
-    expect(planBackground(0, PLAN_TURN_MAX_MS - 1)).toBe(true)
-    expect(planBackground(0, PLAN_TURN_MAX_MS)).toBe(false)
-    // Past the bound the 15 min rule is back, so a workflow that never returns is reminded.
-    expect(planNudgeDue(rec(0), PLAN_TURN_MAX_MS, { ...idle, background: planBackground(0, PLAN_TURN_MAX_MS) })).toBe(true)
-  })
-
   test('planTurnOpen: after a reload a tool call within 15 min, later than the last turn end, shows the turn open (1.69.0)', () => {
     expect(planTurnOpen(H, { turnActive: true, background: false })).toBe(true)
     expect(planTurnOpen(H, idle)).toBe(false)
@@ -2450,19 +2441,28 @@ describe('planning reminders leave a working planner alone (1.69.0)', () => {
     expect(planNudgeDue(rec(0), H, { ...idle, lastToolAt: H - 20 * MIN })).toBe(true)
   })
 
-  test('planShells: a live shell task counts from the first Stop that reported it, for PLAN_SHELL_MAX_MS (1.69.0)', () => {
+  test('planTasks: work in flight counts from the first Stop that reported it, 5 h for a workflow and 60 min for a shell (1.69.0)', () => {
     const shell = (id: string, status = 'running') => ({ id, type: 'shell', status, command: 'bash measure.sh' })
-    const first = planShells({}, [shell('a'), { id: 'w', type: 'workflow', status: 'running' }, shell('done', 'completed')], 10 * MIN)
-    expect(first).toEqual({ a: 10 * MIN })
-    // Reported again later: its time stays; a new one gets its own; one no longer live is dropped.
-    const second = planShells(first, [shell('a'), shell('b')], 40 * MIN)
-    expect(second).toEqual({ a: 10 * MIN, b: 40 * MIN })
-    expect(planShells(second, [shell('b')], 50 * MIN)).toEqual({ b: 40 * MIN })
-    expect(planShells(second, undefined, 50 * MIN)).toEqual({})
-    expect(planShellBusy({}, H)).toBe(false)
-    expect(planShellBusy(first, 10 * MIN + PLAN_SHELL_MAX_MS - 1)).toBe(true)
-    expect(planShellBusy(first, 10 * MIN + PLAN_SHELL_MAX_MS)).toBe(false)
-    expect(planShellBusy(second, 10 * MIN + PLAN_SHELL_MAX_MS)).toBe(true)
+    const flow = { id: 'w', type: 'workflow', status: 'running', name: 'sweep' }
+    const first = planTasks({}, [shell('a'), flow, shell('done', 'completed'), { id: 'm', type: 'monitor', status: 'running' }], 10 * MIN)
+    expect(first).toEqual({ 'shell:a': { at: 10 * MIN, shell: true }, 'workflow:w': { at: 10 * MIN, shell: false } })
+    // Reported again later: the first time stays; a new task gets its own; one no longer live is dropped.
+    const second = planTasks(first, [shell('a'), shell('b'), flow], 40 * MIN)
+    expect(second['shell:a']?.at).toBe(10 * MIN)
+    expect(second['shell:b']?.at).toBe(40 * MIN)
+    expect(second['workflow:w']?.at).toBe(10 * MIN)
+    expect(Object.keys(planTasks(second, [shell('b')], 50 * MIN))).toEqual(['shell:b'])
+    expect(planTasks(second, undefined, 50 * MIN)).toEqual({})
+    expect(planTasksBusy({}, H)).toBe(false)
+    const onlyShell = planTasks({}, [shell('a')], 10 * MIN)
+    expect(planTasksBusy(onlyShell, 10 * MIN + PLAN_SHELL_MAX_MS - 1)).toBe(true)
+    expect(planTasksBusy(onlyShell, 10 * MIN + PLAN_SHELL_MAX_MS)).toBe(false)
+    // claude-mod 2026-12-17: a 148 min sweep is still work; one reported 5 h ago is not, however often a Stop repeats it.
+    const onlyFlow = planTasks({}, [flow], 0)
+    expect(planTasksBusy(onlyFlow, 148 * MIN)).toBe(true)
+    const repeated = planTasks(planTasks(onlyFlow, [flow], 3 * H), [flow], PLAN_TURN_MAX_MS)
+    expect(planTasksBusy(repeated, PLAN_TURN_MAX_MS)).toBe(false)
+    expect(planNudgeDue(rec(0), PLAN_TURN_MAX_MS, { ...idle, background: planTasksBusy(repeated, PLAN_TURN_MAX_MS) })).toBe(true)
   })
 
   test('stallOf: a working planner is not plan-overdue, with or without a reminder already sent; an idle one is (1.69.0)', () => {
@@ -2472,5 +2472,7 @@ describe('planning reminders leave a working planner alone (1.69.0)', () => {
     expect(stallOf(r(1), facts)?.kind).toBe('plan-overdue')
     expect(stallOf(r(0), { ...facts, planWorking: true })).toBeUndefined()
     expect(stallOf(r(1), { ...facts, planWorking: true })).toBeUndefined()
+    // What stallFacts supplies once something has moved: a planning record is never called idle.
+    expect(stallOf(r(1), { ...facts, planWorking: true, idleMs: 2 * H })).toBeUndefined()
   })
 })

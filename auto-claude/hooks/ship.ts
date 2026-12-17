@@ -298,35 +298,33 @@ export type PlanWatch = {
   background: boolean
 }
 
-// Whether a planning workflow reported in flight at `since` (the last Stop that listed it) still
-// counts as the planner at work. The same bound as an open turn, not the 2 h after which a
-// milestone stops waiting on background work: a planning sweep runs longer than that.
-export function planBackground(since: number | undefined, now: number): boolean {
-  return since !== undefined && now - since < PLAN_TURN_MAX_MS
-}
-
-// A planner may end its turn to wait for a shell job it started (a measurement on the
-// default branch) whose end opens the next turn. Each live shell task a Stop reports counts
-// as work in flight for PLAN_SHELL_MAX_MS from the first Stop that reported it, so a shell
-// that never ends (a server) stops counting and the planner is reminded again.
+// Work in flight that will open the planner's next turn when it ends, as the Stop of a
+// turn reports it (`background_tasks`): a workflow or agent (the kinds loop.ts counts as
+// waking work), or a shell job the planner started, such as a measurement on the default
+// branch. Each task counts as the planner at work from the FIRST Stop that reported it:
+// PLAN_TURN_MAX_MS for a workflow or agent (a planning sweep runs past the 2 h after which
+// a milestone stops waiting on one), PLAN_SHELL_MAX_MS for a shell. A task reported again
+// by a later Stop keeps its first time, so one that never ends (a hung workflow, a server)
+// stops counting and the planner is reminded, then stopped.
 export const PLAN_SHELL_MAX_MS = 60 * 60_000
+const PLAN_WAKING: ReadonlySet<string> = new Set(['workflow', 'subagent', 'remote_agent', 'teammate'])
+export type PlanTasks = Record<string, { at: number; shell: boolean }>
 
-// When each shell task a Stop reports as live was first reported: tasks seen before keep
-// their time, tasks no longer live are dropped.
-export function planShells(seen: Readonly<Record<string, number>>, tasks: unknown, now: number): Record<string, number> {
-  const next: Record<string, number> = {}
+export function planTasks(seen: Readonly<PlanTasks>, tasks: unknown, now: number): PlanTasks {
+  const next: PlanTasks = {}
   if (!Array.isArray(tasks)) return next
   for (const t of tasks) {
-    const task = t as { id?: unknown; type?: unknown; status?: unknown; command?: unknown; description?: unknown }
-    if (String(task.type) !== 'shell' || (task.status !== 'running' && task.status !== 'pending')) continue
-    const key = String(task.id ?? task.command ?? task.description ?? '')
-    next[key] = seen[key] ?? now
+    const task = t as { id?: unknown; type?: unknown; status?: unknown; command?: unknown; name?: unknown; description?: unknown }
+    const type = String(task.type)
+    if ((type !== 'shell' && !PLAN_WAKING.has(type)) || (task.status !== 'running' && task.status !== 'pending')) continue
+    const key = type + ':' + String(task.id ?? task.command ?? task.name ?? task.description ?? '')
+    next[key] = seen[key] ?? { at: now, shell: type === 'shell' }
   }
   return next
 }
 
-export function planShellBusy(seen: Readonly<Record<string, number>>, now: number): boolean {
-  return Object.values(seen).some(at => now - at < PLAN_SHELL_MAX_MS)
+export function planTasksBusy(seen: Readonly<PlanTasks>, now: number): boolean {
+  return Object.values(seen).some(t => now - t.at < (t.shell ? PLAN_SHELL_MAX_MS : PLAN_TURN_MAX_MS))
 }
 
 // A turn is open: the driver saw it begin, or (after a reload, which forgets the turns
