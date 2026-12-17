@@ -432,8 +432,6 @@ export function progressSig(r: Pick<AutoRecord, 'started' | 'finished' | 'merges
 // a self-hosted runner that is offline stays pending for good.
 export const CI_STUCK_MS = 90 * 60_000
 
-// A final-check job still running this long after it started is work in flight
-// (register.ts's FINAL_LIMIT_MS cuts it at this age).
 export const FINAL_JOB_MS = 30 * 60_000
 
 // Every run of the PR still queued (none started) this long means no runner
@@ -638,8 +636,6 @@ export function startBase(r: Pick<AutoRecord, 'ships' | 'repair'>, next: { base?
 // wrong, for up to CI_STUCK_MS, or queue lines waiting on their `:: after:`
 // with nothing else to do (the driver polls them; see register.ts pollWaits).
 export function isWaiting(r: Pick<AutoRecord, 'started' | 'finished' | 'ships' | 'waitCount' | 'finalCiSince'> & { finalJob?: { at: number } }, now: number, quietMs?: number): boolean {
-  // A final check running as a job of its own (1.72.0): a 20 min check is work
-  // in flight, not a run that stopped moving.
   if (r.finalJob !== undefined && now - r.finalJob.at < FINAL_JOB_MS) return true
   if (r.started > r.finished) return quietMs === undefined || quietMs < LOOP_QUIET_MS
   if (onlyWaiting(r)) return true
