@@ -204,5 +204,182 @@
       "a re-pointed wait ends no build: the run counts two started and two finished, and the line restarting from its branch is building, not idle (1.64.1)",
       "lostStarts: a re-pointed wait on a line whose `:: base:` is a lost branch does not end that branch (1.64.1)"
     ]
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-16T10:13:15Z",
+    "kind": "harness",
+    "detail": "At 10:12Z (after #135 was met at 10:11:50Z) one turn delivered both a planning \"Reminder 1/3 ... .claude/auto-plan.md is missing, .claude/goals.md is missing\" and #135's kickoff again. Both files exis",
+    "disposition": "open",
+    "reason": "Still open: a planning reminder queued while the plan was being written was delivered after the plan had been accepted and a milestone met, and nothing takes a queued reminder out at delivery. 1.69.0 stops a reminder from being queued into a planning turn that is open; it does not cover one already queued. A fix would drop a planning reminder at delivery once goal-loop.log shows the plan accepted, as 1.56.0 does for a kickoff that is no longer current. The second kickoff for #135 in the same turn is the late kickoff after met that 1.67.0 tells so and refuses."
+  },
+  {
+    "repo": "de-leak-rt",
+    "ts": "2026-12-16T10:38:38Z",
+    "kind": "tool",
+    "detail": "The milestone check for [AUD-3332 c] cannot fail on the new test alone. Its \"fails against origin/main\" half copies the whole test_win_run_transport.py onto origin/main, where the REAPER.ini restore t",
+    "disposition": "outside",
+    "reason": "The check is the plan's own line for [AUD-3332 c]: auto-claude runs a check as a shell command and reads its exit status, and no code of it writes or validates the half that must fail on origin/main. That half copied a whole test file in which line b's test already failed there, so the plan should have named the one test with -k; the builder proved it that way in 13b4f8f."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-16T10:55:44Z",
+    "kind": "harness",
+    "detail": "PR #138 (1.64.1) was held for a person only because the diff judge returned an empty reply (goal-loop.log diff-judge 10:21:38Z: verdict unsure, action hold, reason \"the diff judge did not answer: empt",
+    "disposition": "open",
+    "reason": "Still open: evaluator.ts counts a diff judge that does not answer as unsure on the first empty reply (the diff-judge test of 1.12.0 pins that), and unsure on a diff that touched tests holds the PR for a person, which stalled run 2 behind PR #138. A fix would ask the judge once more on an empty reply before the verdict is unsure; evaluator.ts is a protected path, so that change needs the person to approve its PR."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-16T12:12:40Z",
+    "kind": "environment",
+    "detail": "`claude -p` started inside tmux on this Mac fails at once with \"Error: No messages returned from query\", even with ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN passed in, while the same command from th",
+    "disposition": "outside",
+    "reason": "`claude -p` answered \"No messages returned from query\" only when started from this Mac's tmux server, and the same command worked from the session's shell, so the cause is in that host's tmux environment and not in auto-claude, which starts no job itself. wait_until names tmux only as an example of an alive command; the eval ran as a background job of the session instead."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-16T13:24:21Z",
+    "kind": "harness",
+    "detail": "A milestone restarted from a passed wait gets a new branch cut from the old branch's tip at restart time. A commit the still-open turn makes in the old worktree after that moment never reaches the new",
+    "disposition": "fixed",
+    "tests": [
+      "a milestone turn still open when its line restarts cannot git-write into the worktree it left, in any form that lands there (1.71.0)",
+      "after the restart the work still lands in the current worktree: from the turn left open (cd there, a copy, a patch piped over, a cherry-pick) and from the restarted milestone's own turn (1.71.0)",
+      "a plugin reload does not lose where the shell stands: a bare git write in the left worktree is still refused, and a new process starts from the session's folder (1.71.0)",
+      "a git write that lands in another milestone's worktree is refused with where the work goes; reads, and writes that land in the current one, are not (1.71.0)"
+    ],
+    "note": "Since 1.71.0 the commit the open turn made in goal-140 after the line restarted as #141 (dc15aee) is refused, and the refusal names the current worktree, so the work is committed where the restarted line ships from. 1.67.0 did not apply: it judges a stale turn only while no milestone is current."
+  },
+  {
+    "repo": "de-artifact",
+    "ts": "2026-12-16T14:59:52Z",
+    "kind": "harness",
+    "detail": "Milestone #381's worktree was created at 064bb5b5, an intermediate local \"wip\" commit of goal/380 made mid-turn (before it was amended to f6a48c7d and followed by 60be984b), and no milestone prompt fo",
+    "disposition": "open",
+    "reason": "Still open: startWanted cuts a stacked milestone's worktree from the parent branch's tip at the moment it starts, and #380's turn was still open, so #381 began on a wip commit that the turn then amended; no kickoff for #381 reached the session either. 1.71.0 would now refuse that later amend in the worktree the run had left, but no test covers a child cut from a commit its parent's turn has not finished. A fix would start the stacked line only at the tip the met judgement read and move it when that branch changes before the first kickoff is delivered."
+  },
+  {
+    "repo": "de-leak-rt",
+    "ts": "2026-12-16T16:01:07Z",
+    "kind": "harness",
+    "detail": "The merge chain of run 3 has stalled. PR #196 (line 1) has had all required checks green and mergeStateStatus CLEAN since about 2026-12-16T11:2xZ. It has no label and no diff-judge verdict, and the la",
+    "disposition": "fixed",
+    "tests": [
+      "the three PRs held on 2026-12-16 while a job still ran are not held: a check started or finished recently (1.70.0)",
+      "a CI whose jobs keep starting and finishing is neither re-run nor held, and its running job is not cancelled (1.70.0)"
+    ],
+    "note": "Both halves have one cause. de-leak-rt's auto-activity.log has `held`, pr 196, cause ci-stuck at 13:09:53Z, written while #196's `release contracts` job was running (12:44Z to 13:45Z, the #196 row of the first test named here), so #196 was not green behind merge-waits from 11:2xZ: it went green at 13:45Z already held, and the driver takes no further step with a held item (UNFINISHED in hooks/ship.ts is stacked, push, ci and fixing). #197 was held the same way at 16:10:07Z. Since 1.70.0 a CI whose check started or finished in the last 160 min is not held. The GitHub rate limit the event also names is GitHub's own."
+  },
+  {
+    "repo": "de-leak-rt",
+    "ts": "2026-12-16T16:41:20Z",
+    "kind": "harness",
+    "detail": "There are two problems with fix line #66.\n(1) The suggested command, `git rebase --onto origin/main e7ca96b`, drops line b's commits (e0f6d9e, e7ca96b). Those commits were held, not landed: main is st",
+    "disposition": "open",
+    "reason": "Still open: unstack rebases a stacked milestone with `git rebase --onto` past the commits of the milestone it was built on, also when that milestone was held and never landed, and here line c's own check needed line b's test, so the fix line named a rebase its check could not survive. A fix would hold the child with its held parent instead of queueing that fix line. The second half is 1.70.0's: #197 was held as ci-stuck while `release contracts` still ran, which no longer happens, so line b would not have been held."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-16T16:43:03Z",
+    "kind": "task",
+    "detail": "The 1.68.0 check (written in the 2026-12-17 KST plan review) keeps only inkblot rows with at > \"2026-12-17\", but inkblot-eval.sh stamps `at` in UTC, which reads 2026-12-16 until 00:00Z. An honest row ",
+    "disposition": "outside",
+    "reason": "The 1.68.0 check is the plan's own line: it compares the UTC `at` that inkblot-eval.sh stamps with a date written in KST, and auto-claude reads a check's exit status without validating what it compares. The plan should have written the bound in UTC; the builder ran the live rows after 00:00Z and set no `at` by hand."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T16:45:20Z",
+    "kind": "environment",
+    "detail": "The Linux `test` job fails its duration guard on main itself: run 49840680699 took 1516.76s with every test passing, against the 25-minute reserve in .github/ci/suite-reserve-minutes. On 12-14 the sam",
+    "disposition": "outside",
+    "reason": "vega-agent's own CI rule failed its own main: the Linux `test` job took 1516.76 s against the 25 minute reserve in .github/ci/suite-reserve-minutes with every test passing, on the self-hosted vela runner. The reserve, the suite's speed and the runner are vega-agent's and its host's; auto-claude read the required check as red, as it should."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T16:57:36Z",
+    "kind": "harness",
+    "detail": "Two problems block every merge.\n\n**1. The M3 carry fix was never pushed.** Commit c03c4522 exists only on the local branches goal/180-carry-pr-1267-s-work-onto-this and goal/182 (`git branch -a --cont",
+    "disposition": "outside",
+    "reason": "Its first half is the order of shipping, not a lost push: milestones ship one at a time (hooks/ship.ts), so goal/180, met at 15:55Z, waited behind PR #1270, which was red on the duration guard of vega-agent's CI; once #1270 went to wait for the person it was pushed as PR #1271 and merged at 2026-12-17T03:10:48Z. Its second half, two suites sharing the vela runner, is a reading of the CI host that its own author withdrew at 17:12:53Z."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T17:12:53Z",
+    "kind": "environment",
+    "detail": "I am withdrawing my earlier suggestion to serialize the `test` job, because the evidence does not support it.\n\n**Why the overlap explanation does not hold.** Each vela-ci pod is capped at 2 CPUs and r",
+    "disposition": "outside",
+    "reason": "A withdrawal of the report before it: each vela-ci pod is capped at 2 CPUs, so two pods do not double each other, and the slow runs came with a load average of 25 to 35 on vela from work that was not CI (yt-dlp, rustc, deno, another session). What runs on that host and the stale 28 minute setup share of the job budget are the owner's to change."
+  },
+  {
+    "repo": "de-leak-rt",
+    "ts": "2026-12-16T17:22:51Z",
+    "kind": "harness",
+    "detail": "goal/67-the-capacity-fallback-is-exact (met at 17:15Z) is stacked on goal/65's eca3f03, which carries the macOS-only assertion in preset_browser::tests::export_dialog_starts_in_the_user_folder. That a",
+    "disposition": "fixed",
+    "tests": [
+      "the session keeps building while a PR waits on CI: the next milestone is stacked on its branch, then rebased off it and shipped once it lands"
+    ],
+    "note": "What the event asks for is what the driver does with a stacked milestone: goal/67 was not pushed while PR #198 was red, the fix for the macOS-only assertion landed with #198 (merged 18:39:05Z), goal/67 was then rebased off the commit it was stacked on and shipped as PR #199, merged at 21:17:52Z (de-leak-rt's auto-activity.log)."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T18:37:45Z",
+    "kind": "harness",
+    "detail": "The driver re-sent the milestone prompts for #184 and #185 (their wait on M4/M5 reaching origin/main has not passed: #1270 is still OPEN, test job red only on the 25m suite-duration guard at 1565918ms",
+    "disposition": "fixed",
+    "tests": [
+      "a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)",
+      "a kickoff that is no longer current is told so in its turn, with the current milestone; the current one is not (1.56.0)"
+    ],
+    "note": "Not a second sending: the session transcript holds each kickoff once. They were queued at the starts of #184 (17:13:54Z) and #185 (17:48:36Z) behind one turn that stayed open, and reached the session at 18:30:50Z and 18:30:52Z, after both lines had gone to wait and before #186 started at 18:30:56Z. The turn was told #185 is no longer current and its writes were refused, which is the rule these tests pin; the defects the event lists in #184 and #185 are vega-agent's, for those lines to fix when they resume."
+  },
+  {
+    "repo": "de-artifact",
+    "ts": "2026-12-16T20:59:47Z",
+    "kind": "environment",
+    "detail": "The macstudio CI host reboots daily at 05:00 KST (20:00Z). Two root launch daemons trigger it: com.unohee.daily-reboot.plist, which runs ~/dev/morning-boot/reboot-daily.sh, and com.unohee.forcerestart",
+    "disposition": "outside",
+    "reason": "The macstudio CI host reboots every day at 20:00Z from two root launch daemons (com.unohee.daily-reboot and com.unohee.forcerestart) that do not wait for a running Runner.Worker, which cost PR #657 its `test (macos)` and `au-qc` jobs at 20:09Z. The reboot hour and a wait for the runner belong to that host's owner."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T21:20:26Z",
+    "kind": "task",
+    "detail": "The wide regression run for goal/188 (cfb27b46) found 2 failures the milestone check does not cover, and the fixes could not land because the milestone was no longer current. (1) tests/test_theme_toke",
+    "disposition": "outside",
+    "reason": "The two failures are in vega-agent's own tests (a census count in test_theme_tokens.py and an event loop clash in test_edit_diff_ui.py under xdist) and outside the check its plan wrote for goal/188, which auto-claude runs and does not widen. The fixes were refused because the wide run ended after the line had gone to wait at 21:17:14Z, the rule since 1.56.0 and 1.67.0; they land when the line resumes on its branch."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T21:33:21Z",
+    "kind": "task",
+    "detail": "Every built UX milestone (lines 5–10) waits on #1270. #1270's required `test` job failed only the wall-time guard: 1,565,918 ms of pytest against .github/ci/suite-reserve-minutes = 25 (run 49840363983",
+    "disposition": "outside",
+    "reason": "A note for the plan of vega-agent's run, not a fault: each waiting UX branch adds headless Chrome test files to the one `test` job whose 25 minute guard #1270 already broke, so the fix of that guard must leave room for the whole stack. How much time vega-agent's CI reserves is its own setting."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T21:43:57Z",
+    "kind": "harness",
+    "detail": "goals.md line 19's `after:` waits on a CI run for commit ff63528e, but `gh run list --workflow ci.yml --commit ff63528e7c21bd95a4cf4b37ff5e59403088cc72` returns no run at all, so the wait can never pa",
+    "disposition": "open",
+    "reason": "Still open: the builder of fix line goal/183 called wait_until at 17:13:52Z on a CI run of that branch's own commit ff63528e, and `gh run list --commit` showed no run for it 4.5 h later, at the plan review of 21:43Z, with 3.5 h of its 8 h `within` left. The driver's push step acts on a line that was met (ship items in push, ci or awaiting-human), and this line went to wait unmet, so nothing would start that run. wait_until refuses a wait that is done already or reads a removed worktree, not this one. A fix would refuse an `until` that reads the CI of the waiting branch's own head."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T23:09:36Z",
+    "kind": "environment",
+    "detail": "Correction to my earlier report: PR #1270 and main 59fff741 failed the pytest duration guard because the CI runner set co-schedules test pods on one vela host (pods vela-ci-runner-fcxh4 and -9s2bp ran",
+    "disposition": "outside",
+    "reason": "A correction that blames the runner set for scheduling two test pods on one vela host, with the real fix (one test pod per host, or CPU limits per pod) placed in unohee/ci-templates for the person; the next report, 23:15:17Z, takes that cause back too. Either way it is the CI host's scheduling and vega-agent's reserve, which goal/190 raised from 25 to 35 minutes."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-16T23:15:17Z",
+    "kind": "task",
+    "detail": "The critical path now waits on the person: #1270's fix (goal/190, aa7e87a3) changes .github/workflows/ci.yml (suite reserve 25→35, job cap 58→68, step timeout 30→40), a built-in protected path, so it ",
+    "disposition": "outside",
+    "reason": "The wait is the protected path rule doing its work: goal/190 changes .github/workflows/ci.yml, which never merges unattended, so PR #1270 was labelled for the person at 2026-12-17T01:45:19Z and merged at 03:40:29Z after the person approved it. The cause it corrects to, load on vela that was not CI, is that host's."
   }
 ]
