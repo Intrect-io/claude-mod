@@ -851,10 +851,7 @@ async function dropAdopted($: EngineInterface, r: AutoRecord, item: ShipItem, wh
 }
 
 // GitHub's runs of a PR's branch, cancelled and run again once when its CI
-// does not finish (a run queued for a runner that never came). A run in
-// progress is cancelled only when `view` (gh pr view's rollup) names it and
-// shows none of its jobs in progress; any other is left running. Answers how
-// many runs were re-run and how many left.
+// does not finish (a run queued for a runner that never came).
 async function rerunCi($: EngineInterface, wt: string, repo: string[], headRef: string, view: string): Promise<{ rerun: number; left: number }> {
   const listed = await run($, ['gh', 'run', 'list', ...repo, '--branch', headRef, '--json', 'databaseId,status', '--limit', '20'], wt)
   let runs: Array<{ databaseId?: number; status?: string }> = []
@@ -1111,9 +1108,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     let required: { at: number; names: string[] } | undefined
     if (!byHand) {
       if (item.adopted === undefined) await tellPastHead($, r, item)
-      // A CI that does not finish (no runner takes it, or a job hangs) is re-run once, then held.
-      // GitHub is asked what the checks did only once the time waited would act, not again
-      // while what it last showed is recent, and every CI_ASK_MS while it cannot say (a rate limit).
+      // A CI that does not finish (no runner takes it) is re-run once, then held.
       const queued = !ciMoving(item, now) && now - (item.rerunAt ?? item.since) >= CI_QUEUED_MS ? await allQueued($, wt, repo, item.headRef) : false
       if (ciAction(item, now, queued) !== undefined) {
         const ask = item.ciBlindAt === undefined || now - item.ciBlindAt >= CI_ASK_MS
