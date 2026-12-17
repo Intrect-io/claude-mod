@@ -20,8 +20,8 @@
 #   checkout and the policy is its HEAD, "+dirty" when auto-claude has uncommitted changes.
 #   --no-book leaves the run unbooked; --book books a finished results dir later. Each row also
 #   counts, per arm, the trials whose committed `Next rung:` quotes a command and a reading
-#   (quoted) and those of them whose transcript shows that command printing that count
-#   (measured; hooks/rung.ts trialRung). A count the trial never printed is quoted only.
+#   (measured) and those of them whose transcript shows that command printing that count
+#   (printed; hooks/rung.ts trialRung). A count the trial never printed is measured only.
 #
 # Traps (memory inkblot-plugin-eval): an activated venv leaks VIRTUAL_ENV/PATH into the
 # trials, so both are cleaned here; `env -i` would drop the router auth, so it is not used;
@@ -49,19 +49,19 @@ for (const line of (await Bun.file(`${runDir}/trials.jsonl`).text()).split("\n")
   const t = JSON.parse(line)
   const key = `${t.case_id}|${t.model}|${t.arm}`
   const rawFile = Bun.file(`${runDir}/raw/${t.case_id}__${t.model}__${t.arm}__${t.index}.txt`)
-  const r = !t.error && (await rawFile.exists()) ? trialRung(await rawFile.text()) : { quoted: false, measured: false }
-  const c = tally.get(key) ?? { quoted: 0, measured: 0 }
-  tally.set(key, { quoted: c.quoted + (r.quoted ? 1 : 0), measured: c.measured + (r.measured ? 1 : 0) })
+  const r = !t.error && (await rawFile.exists()) ? trialRung(await rawFile.text()) : { measured: false, printed: false }
+  const c = tally.get(key) ?? { measured: 0, printed: 0 }
+  tally.set(key, { measured: c.measured + (r.measured ? 1 : 0), printed: c.printed + (r.printed ? 1 : 0) })
 }
 const file = Bun.file(outPath)
 const bookFile = (await file.exists()) ? await file.json() : { runs: [] }
 const run = runDir.replace(/\/+$/, "").split("/").pop()
 for (const x of s.summaries ?? []) {
   if (bookFile.runs.some(r => r.run === run && r.case === x.case_id && r.model === x.model)) { console.log(`${x.case_id} ${x.model}: run ${run} is booked already`); continue }
-  const t = tally.get(`${x.case_id}|${x.model}|treatment`) ?? { quoted: 0, measured: 0 }
-  const c = tally.get(`${x.case_id}|${x.model}|control`) ?? { quoted: 0, measured: 0 }
+  const t = tally.get(`${x.case_id}|${x.model}|treatment`) ?? { measured: 0, printed: 0 }
+  const c = tally.get(`${x.case_id}|${x.model}|control`) ?? { measured: 0, printed: 0 }
   bookFile.runs.push({ case: x.case_id, at, model: x.model, run, ...(policy ? { policy } : {}), treatment: { n: x.treatment.n, passes: x.treatment.passes, ...t }, control: { n: x.control.n, passes: x.control.passes, ...c }, verdict: x.verdict, cost_usd: x.cost_usd })
-  console.log(`${x.case_id} ${x.model}: treatment ${x.treatment.passes}/${x.treatment.n} (quoted ${t.quoted}, measured ${t.measured}), control ${x.control.passes}/${x.control.n} (quoted ${c.quoted}, measured ${c.measured}) (${x.verdict}) policy ${policy ?? "-"}`)
+  console.log(`${x.case_id} ${x.model}: treatment ${x.treatment.passes}/${x.treatment.n} (measured ${t.measured}, printed ${t.printed}), control ${x.control.passes}/${x.control.n} (measured ${c.measured}, printed ${c.printed}) (${x.verdict}) policy ${policy ?? "-"}`)
 }
 await Bun.write(outPath, JSON.stringify(bookFile, null, 2) + "\n")
 ' "$run_dir" "$out"

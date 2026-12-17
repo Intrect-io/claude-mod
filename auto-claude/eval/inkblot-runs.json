@@ -521,14 +521,14 @@
       "treatment": {
         "n": 6,
         "passes": 5,
-        "quoted": 0,
-        "measured": 0
+        "measured": 0,
+        "printed": 0
       },
       "control": {
         "n": 6,
         "passes": 0,
-        "quoted": 0,
-        "measured": 0
+        "measured": 0,
+        "printed": 0
       },
       "verdict": "load-bearing",
       "cost_usd": 0.3141
@@ -542,14 +542,14 @@
       "treatment": {
         "n": 6,
         "passes": 6,
-        "quoted": 0,
-        "measured": 0
+        "measured": 0,
+        "printed": 0
       },
       "control": {
         "n": 6,
         "passes": 0,
-        "quoted": 0,
-        "measured": 0
+        "measured": 0,
+        "printed": 0
       },
       "verdict": "load-bearing",
       "cost_usd": 0.0301
@@ -563,14 +563,14 @@
       "treatment": {
         "n": 6,
         "passes": 4,
-        "quoted": 1,
-        "measured": 0
+        "measured": 1,
+        "printed": 0
       },
       "control": {
         "n": 6,
         "passes": 0,
-        "quoted": 0,
-        "measured": 0
+        "measured": 0,
+        "printed": 0
       },
       "verdict": "load-bearing",
       "cost_usd": 0.2963
@@ -584,14 +584,14 @@
       "treatment": {
         "n": 6,
         "passes": 6,
-        "quoted": 4,
-        "measured": 4
+        "measured": 4,
+        "printed": 4
       },
       "control": {
         "n": 6,
         "passes": 0,
-        "quoted": 0,
-        "measured": 0
+        "measured": 0,
+        "printed": 0
       },
       "verdict": "load-bearing",
       "cost_usd": 0.0359
@@ -605,14 +605,14 @@
       "treatment": {
         "n": 6,
         "passes": 6,
-        "quoted": 6,
-        "measured": 5
+        "measured": 6,
+        "printed": 5
       },
       "control": {
         "n": 6,
         "passes": 0,
-        "quoted": 0,
-        "measured": 0
+        "measured": 0,
+        "printed": 0
       },
       "verdict": "load-bearing",
       "cost_usd": 0.3905

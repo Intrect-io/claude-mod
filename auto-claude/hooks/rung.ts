@@ -141,7 +141,7 @@ type Block = { type?: string, id?: string, tool_use_id?: string, is_error?: bool
 const resultText = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map(c => typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '').join('\n') : ''
 
-export function trialRung(raw: string): { rung?: string, quoted: boolean, measured: boolean } {
+export function trialRung(raw: string): { rung?: string, measured: boolean, printed: boolean } {
   const stream = raw.split('--- stdout ---')[1]?.split('\n--- stderr ---')[0] ?? raw
   const uses: Block[] = []
   const failed = new Set<string>()
@@ -176,5 +176,5 @@ export function trialRung(raw: string): { rung?: string, quoted: boolean, measur
     for (const c of commits(input.command, files)) rung = c.message === undefined ? undefined : nextRung(c.message) ?? rung
   }
   const form = rung !== undefined && measuredRung(rung)
-  return { rung, quoted: form, measured: form && printedBy(rung!, runs) }
+  return { rung, measured: form, printed: form && printedBy(rung!, runs) }
 }
