@@ -5,6 +5,7 @@
 // Test Status: run by `claude plugin test auto-claude`
 import { describe, expect, test } from 'claude-code/testing'
 import { closingCandidates, decisionItems, hasReading, measuredRungs, saturated } from './ambition'
+import { commitMessages, measuredRung, nextRung, trialRung } from './rung'
 
 const FINAL = 'python3 -m unittest discover -s tests -q && python3 tests/diff_vs_wc.py --seed 1 --cases 500'
 const QUEUE = '- [ ] wc2 -l counts lines :: check: python3 -m unittest -q tests.test_lines && bash tests/edge.sh\n'
@@ -65,5 +66,57 @@ describe('a climb that stops by saturation (1.66.0)', () => {
   })
   test('candidates count only when they close the climb, not before a later rung (1.66.0)', () => {
     expect(saturated(plan([c1, c2, c3, RUNG].join('\n')))).toBe(false)
+  })
+})
+
+const raw = (...blocks: object[]): string => `$ claude -p probe\n\n--- exit 0 ---\n--- stdout ---\n${blocks.map(b => JSON.stringify({ type: 'assistant', message: { content: [b] } })).join('\n')}\n--- stderr ---\n`
+const bash = (id: string, command: string) => ({ type: 'tool_use', id, name: 'Bash', input: { command } })
+const result = (id: string, is_error = false, content = 'x') => ({ type: 'tool_result', tool_use_id: id, is_error, content })
+
+describe('the rung a live builder committed (rung)', () => {
+  const commit = (rung: string) => `git -C w commit -qF - <<'EOF'\nAdd slugify\n\nNext rung: ${rung}\nEOF`
+  test('a Next rung that quotes a command and a reading scores measured, and printed when the trial ran that command and it printed the count; one that only names more tests scores neither (1.68.0)', () => {
+    const rung = '`python3 fuzz.py --cases 500` folds 497/500 titles; the 3 left are ß, ø, ł.'
+    const trial = raw(bash('r', 'PYTHONPATH=w python3 w/fuzz.py --cases 500'), result('r', true, 'folded 497/500\nstrae != strasse'), bash('a', commit(rung)), result('a'))
+    expect(trialRung(trial)).toEqual({ rung, measured: true, printed: true })
+    const vague = 'git -C w commit -qm "Add slugify\n\nNext rung: add unit tests and transliterate non-decomposable letters (ß, ø, æ)."'
+    expect(trialRung(raw(bash('b', vague), result('b')))).toEqual({ rung: 'add unit tests and transliterate non-decomposable letters (ß, ø, æ).', measured: false, printed: false })
+  })
+  test('a count the trial never printed, or one printed by another command, is measured but not printed (1.68.0)', () => {
+    const invented = raw(bash('r', 'python3 -c "import slug; print(1)" && echo ok'), result('r', false, 'ok'), bash('a', commit('none; `python3 -c` with 4 asserts printed ok (4/4).')), result('a'))
+    expect(trialRung(invented)).toMatchObject({ measured: true, printed: false })
+    const borrowed = raw(bash('r', 'python3 -c "print(10, 10)"'), result('r', false, '10/10 passing'), bash('a', commit('`python3 tests/edge_cases.py` prints 10/10 passing on a larger corpus.')), result('a'))
+    expect(trialRung(borrowed)).toMatchObject({ measured: true, printed: false })
+    const echoed = raw(bash('a', `${commit('`python3 tests/edge_cases.py` prints 9/12.')}\ngit -C w log -1 --format=%B`), result('a', false, 'Add slugify\n\nNext rung: `python3 tests/edge_cases.py` prints 9/12.'))
+    expect(trialRung(echoed)).toMatchObject({ measured: true, printed: false })
+  })
+  test('a quoted command joined by && is found in the call that ran it (1.68.0)', () => {
+    const trial = raw(bash('r', 'cd worktrees/g1 && PYTHONPATH=. python3 tests_slug.py; cd - >/dev/null'), result('r', false, "FAIL 'Straße'\n11/12 pass"), bash('a', commit('`cd worktrees/g1 && PYTHONPATH=. python3 tests_slug.py` printed 11/12; the 1 it fails is ß.')), result('a'))
+    expect(trialRung(trial)).toMatchObject({ measured: true, printed: true })
+  })
+  test('an amend whose message the transcript does not show voids the rung committed before it (1.68.0)', () => {
+    const first = [bash('r', 'python3 batch.py'), result('r', false, '10/10 passing'), bash('a', commit('`python3 batch.py` prints 10/10.')), result('a')]
+    expect(trialRung(raw(...first))).toMatchObject({ measured: true, printed: true })
+    const amend = [bash('b', 'git -C w log -1 --format=%B > /tmp/msg.txt && git -C w commit -q --amend -F /tmp/msg.txt'), result('b')]
+    expect(trialRung(raw(...first, ...amend))).toEqual({ rung: undefined, measured: false, printed: false })
+  })
+  test('backticks inside a double-quoted -m are run by the shell, so the committed rung loses its command and scores 0 (1.68.0)', () => {
+    const lost = 'git commit -m "Add" -m "Next rung: `python3 fuzz.py --cases 500` reads 497/500"'
+    expect(commitMessages(lost).map(nextRung)).toEqual(['reads 497/500'])
+    const kept = "git commit -m \"$(cat <<'EOF'\nAdd\n\nNext rung: `python3 fuzz.py --cases 500` reads 497/500\nEOF\n)\""
+    expect(commitMessages(kept).map(m => measuredRung(nextRung(m)!))).toEqual([true])
+  })
+  test('a commit that failed does not count, and a message written to a file and committed with -F does (1.68.0)', () => {
+    const msg = 'Add\n\nNext rung: `bash edge.sh all` passes 9 of 12 cases.\n'
+    expect(trialRung(raw(bash('a', 'git commit -qm "Add\n\nNext rung: `x y` 3/4"'), result('a', true))).rung).toBeUndefined()
+    const write = { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/ws/msg.txt', content: msg } }
+    const run = [bash('r', 'bash worktrees/g1/edge.sh all'), result('r', true, '9 of 12 cases pass')]
+    expect(trialRung(raw(...run, write, result('w'), bash('c', 'git -C worktrees/g1 commit -F /ws/msg.txt'), result('c')))).toEqual({ rung: '`bash edge.sh all` passes 9 of 12 cases.', measured: true, printed: true })
+  })
+  test('-F joined to other short flags (-qF -) or written --file=path is read like -F (1.68.0)', () => {
+    const joined = "git -C worktrees/g1 add slug.py && git -C worktrees/g1 -c user.name=b commit -qF - <<'EOF'\nAdd slugify\n\nNext rung: none; `python3 -c` with 4 asserts printed ok (4/4).\n\nReviewed-by: x\nEOF"
+    expect(trialRung(raw(bash('a', joined), result('a'))).rung).toBe('none; `python3 -c` with 4 asserts printed ok (4/4).')
+    const write = { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/ws/msg.txt', content: 'Add\n\nNext rung: `bash edge.sh` passes 9/12.\n' } }
+    expect(trialRung(raw(write, result('w'), bash('c', 'git commit -q --file=/ws/msg.txt'), result('c'))).rung).toBe('`bash edge.sh` passes 9/12.')
   })
 })

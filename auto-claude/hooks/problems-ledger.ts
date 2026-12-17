@@ -179,8 +179,11 @@ export const LEDGER: Problem[] = [
     "ts": "2026-12-15T17:07:39Z",
     "kind": "harness",
     "detail": "For milestone #47 the comment pass listed lines in connect.js, deploy-production.mjs, smoke-production.mjs, site-assets.mjs and verify-site.mjs that are already on origin/main (from #45 and #46). `git",
-    "disposition": "open",
-    "reason": "The comment pass diffs from the base the milestone started on (LoopCurrent.baseSha), not from the default branch after a rebase; loop.ts is protected, so run 2's 1.68.0 line fixes it, after a test that reproduces this sequence fails first."
+    "disposition": "fixed",
+    "tests": [
+      "a branch rebased off the commit it started at lists only what it adds over the default ref (1.68.0)",
+      "a branch that merged the default ref in lists only its own lines too (1.68.0)"
+    ]
   },
   {
     "repo": "claude-mod",
@@ -224,6 +227,8 @@ export const FOUND_TESTS: string[] = [
   "after the reload the loop goes on from its record: the next milestone starts (1.60.0)",
   "a builder handed a waited-on job that died waits for its relaunch: the ask turn re-points the asked line and it keeps waiting on its branch (1.64.0)",
   "a wait_until with no asked line and no current milestone is still refused, and the refusal names the waiting lines and how to fix them (1.64.0)",
+  "a branch rebased off the commit it started at lists only what it adds over the default ref (1.68.0)",
+  "a branch that merged the default ref in lists only its own lines too (1.68.0)",
   "a kickoff that reaches the session after its milestone was met, with nothing current, is told so and writes nothing in its worktree (1.67.0)",
   "a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)",
   "a goal branch that holds commits past its PR head is told to the person before an approval lands that head (1.67.0)",

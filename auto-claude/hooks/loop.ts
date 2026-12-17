@@ -146,9 +146,21 @@ export function commentPassText(found: CommentFindings, check?: string): string 
 }
 
 // The branch's own commits as one patch: from the commit the worktree started
-// at (LoopCurrent.baseSha) to HEAD.
-async function branchFindings($: EngineInterface, worktree: string, baseSha: string, check?: string): Promise<CommentFindings | undefined> {
-  const diff = await run($, ['git', '-C', worktree, 'diff', '--no-ext-diff', '--unified=0', `${baseSha}..HEAD`], worktree, 60_000).catch(() => undefined)
+// at (LoopCurrent.baseSha) to HEAD, or from HEAD's merge-base with the default
+// ref when the builder rebased away from that commit or merged the default ref in.
+export async function branchStart($: EngineInterface, worktree: string, baseSha: string, defaultRef?: string): Promise<string> {
+  if (defaultRef === undefined) return baseSha
+  const git = (...args: string[]) => run($, ['git', '-C', worktree, ...args], worktree, 30_000).catch(() => undefined)
+  const mb = await git('merge-base', 'HEAD', defaultRef)
+  const mbSha = mb?.exitCode === 0 ? mb.stdout.trim() : ''
+  if (!/^[0-9a-f]{40}$/.test(mbSha)) return baseSha
+  if ((await git('merge-base', '--is-ancestor', baseSha, 'HEAD'))?.exitCode !== 0) return mbSha
+  return (await git('merge-base', '--is-ancestor', baseSha, mbSha))?.exitCode === 0 ? mbSha : baseSha
+}
+
+async function branchFindings($: EngineInterface, worktree: string, baseSha: string, check?: string, defaultRef?: string): Promise<CommentFindings | undefined> {
+  const from = await branchStart($, worktree, baseSha, defaultRef)
+  const diff = await run($, ['git', '-C', worktree, 'diff', '--no-ext-diff', '--unified=0', `${from}..HEAD`], worktree, 60_000).catch(() => undefined)
   if (diff === undefined || diff.exitCode !== 0) return undefined
   return commentFindings(diff.stdout, check)
 }
@@ -343,7 +355,7 @@ export function staleWrite(tool: string, input: Record<string, unknown>, repoRoo
 
 export const turnKickoff = (): number | undefined => turnMilestone
 
-export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'error' | 'comment-pass'
+export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'repointed' | 'error' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -415,7 +427,7 @@ export async function startNext($: EngineInterface, root: string, base: string, 
     }
     const head = await run($, ['git', '-C', worktree, 'rev-parse', 'HEAD'], worktree, 15_000).catch(() => undefined)
     const baseSha = head?.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : undefined
-    const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now(), ...(baseSha !== undefined ? { baseSha } : {}) }
+    const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now(), ...(baseSha !== undefined ? { baseSha, defaultRef: base } : {}) }
     rec = { ...rec, current, retries: 0, wakes: 0 }
     await writeLoop($, rec)
     await setView($, root, current)
@@ -566,7 +578,7 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
   // again on what the pass left.
   const baseSha = rec.current?.baseSha
   if (commentPassOn && goal.commentPass === undefined && baseSha !== undefined) {
-    const found = await branchFindings($, view.worktree, baseSha, goal.check)
+    const found = await branchFindings($, view.worktree, baseSha, goal.check, rec.current?.defaultRef)
     if (found !== undefined && found.comments.length + found.suppressions.length > 0) {
       await update($, goalAtom, g => (g === null ? null : { ...g, commentPass: 'asked' as const }))
       await appendLog($, view.repoRoot, { event: 'comment-pass', goal: goal.condition.slice(0, 80), comments: found.comments.length, suppressions: found.suppressions.length })
@@ -726,11 +738,25 @@ async function repointWait($: EngineInterface, root: string, w: WaitInput): Prom
   if (asked.length > 1) return { deny: `This turn asked about ${asked.length} waiting lines, so ${WAIT_TOOL_ID} cannot tell which to re-point: edit the \`:: after:\` (and \`:: alive:\`, \`:: progress:\`) of the one whose job you relaunched in .claude/goals.md.${listWaiting(asked)}` }
   const item = asked[0]!
   if ((await readLoop($, root))?.current?.condition === item.condition) return { deny: `"${clip(item.condition, 120)}" is being built now: its wait is over, so nothing was re-pointed.` }
-  if (await passesNow($, w.until, root)) return { deny: `\`${w.until}\` already exits 0, so the line would start at once: give a command that exits 0 only once the relaunched job is done.` }
+  const dirty = item.base === undefined ? [] : await uncommittedIn($, root, item.base)
+  if (dirty.length > 0) return { deny: `Commit your work first: the line restarts from ${item.base} in a new worktree, so what is not committed in ${branchWorktree(root, item.base!)} is left behind.\n${clip(dirty.join('\n'), 400)}` }
+  const done = await passesNow($, w.until, root)
   await $.fs.write(queuePath(root), requeueItem(text, item.condition, waitOf(w), item.base, `waiting since ${isoNow()}: ${w.reason}`))
-  await appendLog($, root, { event: 'waiting', goal: item.condition, reason: clip(w.reason, 300), after: w.until, ...(item.base !== undefined ? { branch: item.base } : {}), repointed: true })
+  await appendLog($, root, { event: 'repointed', goal: item.condition, reason: clip(w.reason, 300), after: w.until, ...(item.base !== undefined ? { base: item.base } : {}) })
   $.ui.toast(`auto-claude: wait re-pointed to \`${clip(w.until, 60)}\`: ${clip(item.condition, 60)}`)
-  return { result: `Wait recorded for "${clip(item.condition, 120)}": it now waits on \`${clip(w.until, 120)}\`, polled every few minutes from the repository root, and starts again from ${item.base ?? 'the run\'s base'} when it exits 0.${waitNotes(w)} Note what you found under ## Decisions in .claude/auto-plan.md, then end the turn.` }
+  const from = item.base ?? 'the run\'s base'
+  const when = done ? `\`${clip(w.until, 120)}\` exits 0 already, so it starts from ${from} at the next poll.` : `It now waits on \`${clip(w.until, 120)}\`, polled every few minutes from the repository root, and starts again from ${from} when it exits 0.${waitNotes(w)}`
+  return { result: `Wait recorded for "${clip(item.condition, 120)}". ${when} Note what you found under ## Decisions in .claude/auto-plan.md, then end the turn.` }
+}
+
+const branchWorktree = (root: string, branch: string) => `${root}/worktrees/${branch.replace(/^goal\//, 'goal-')}`
+
+async function uncommittedIn($: EngineInterface, root: string, branch: string): Promise<string[]> {
+  if (!branch.startsWith('goal/')) return []
+  const wt = branchWorktree(root, branch)
+  if ((await run($, ['test', '-d', wt], root, 15_000)).exitCode !== 0) return []
+  const status = await run($, ['git', '-C', wt, 'status', '--porcelain'], wt, 60_000).catch(() => undefined)
+  return status === undefined || status.exitCode !== 0 ? [] : uncommitted(status.stdout)
 }
 
 // defer_goal: recorded only; the next Stop marks the goal and moves on, so a
@@ -815,11 +841,11 @@ const PRINCIPLES = (): string =>
     '- Prove it works: run the real thing the milestone delivers (the command, the endpoint, the build) and leave its output in the transcript. A passing proxy is not the proof.',
     '- Fix the root cause: reproduce a failure and find why before changing code. Never add a guard, retry or catch that only hides the symptom.',
     '- Subtract before you add: delete what your change makes dead or superseded instead of building beside it.',
-    "- The check is the floor, not the target. Once it passes, ask what would make this milestone's outcome clearly better toward the run's Goal (correct in the general case, not only the checked one; failure modes closed; measured, not assumed), do it on this branch with proof, then ask again of the improved result. Stop climbing only where the next rise belongs to another milestone, is a feature the Goal never asked for, or cannot be proven by a run. Before you end the turn, write the next rung you did not take into the last commit message (`Next rung: ...`), amending the last commit or adding one if the code was committed before you named it: the plan review reads commits, so a rung only in your final message never reaches it.",
+    "- The check is the floor, not the target. Once it passes, ask what would make this milestone's outcome clearly better toward the run's Goal (correct in the general case, not only the checked one; failure modes closed; measured, not assumed), do it on this branch with proof, then ask again of the improved result, and stop for good only when the rise has reached its ceiling. Each rung, those you take and the next one you leave, names a case that stands for its class and the reading a command printed on it. A rise you attempted and left at the same reading is one attempt, and you stop only after two attempts in a row, each a different approach, each naming its command and reading in the commit. Stop climbing sooner only where the next rise belongs to another milestone, is a feature the Goal never asked for, or cannot be proven by a run. Before you end the turn, write the next rung you did not take into the last commit message (`Next rung: ...`), amending the last commit or adding one if the code was committed before you named it: the plan review reads commits, so a rung only in your final message never reaches it. Earn that line in this order, each step its own command, before the commit that carries it: (1) have a command that runs many inputs of the class you would handle next, not one call, and prints how many pass (k/N), writing its file in the worktree if there is none; (2) run it and read the count; (3) commit that file with the work, the message ending in `Next rung:`, the command you ran in backticks, the count from its own last line, and what the inputs it fails have in common, as in `Next rung: \`python3 tests/edge_cases.py\` printed 41/48: the 7 it fails are dates before 1970`. Pass the message through a quoted heredoc (`git commit -F - <<'EOF'`) so the shell keeps its backticks. A rung that only says what to do next, or shows one input's result, is not one, and a count no command printed in this turn, or a file you did not write and run, is worse than none. Where no command can show the next rise, write the line all the same and say why: a turn that ends with no `Next rung:` line hides the climb from the review.",
     `- Write no comment that narrates the code, draws a banner or defends a workaround, and add no lint, type or coverage suppression to get past a check.${commentPassOn ? ' Before the milestone is judged, the loop asks once for a pass over the comments and suppressions this branch added.' : ''}`,
   ].join('\n')
 
-export const FLOOR_LINE = 'Passing is the floor: once the milestone is met, keep raising its outcome toward the Goal until the next rise leaves this milestone or has no proof. Before the turn ends, put that next rung in your last commit message (`Next rung: ...`), amending the last commit if the code was committed first.'
+export const FLOOR_LINE = 'Passing is the floor: once the milestone is met, keep raising its outcome toward the Goal until the next rise leaves this milestone, has no proof, or two attempts in a row, each a different approach, each naming its command and reading, leave that reading where it was. Before the turn ends, put that next rung in your last commit message (`Next rung: ...`, with the command you ran and the count it printed, and never left out), amending the last commit if the code was committed first.'
 
 export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace, advisor = advisorEnabled()): string {
   return [

@@ -2370,8 +2370,8 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
       const ids = e.goal === undefined ? [] : lineIssues(e.goal)
       if (r.linear !== undefined && r.buildOnly !== true && ids.length > 0) r = { ...r, linear: await onHeld($, r.linear, ids, `${e.event}${e.reason !== undefined ? `: ${e.reason}` : ''}`, agentOwnedIn(r, ids)) }
       if (e.goal !== undefined && r.buildOnly !== true) r = await agentMoment($, r, { kind: e.event === 'deferred' ? 'deferred' : 'held', goal: e.goal, ...(e.reason !== undefined ? { reason: e.reason } : {}) })
-    } else if (e.event === 'waiting' && e.repointed === true) {
-      await tell($, r, `wait re-pointed: ${(e.goal ?? '').slice(0, 80)}${e.reason !== undefined ? ` (${e.reason.slice(0, 100)})` : ''}; it waits on its new command`)
+    } else if (e.event === 'repointed' || (e.event === 'waiting' && e.repointed === true)) {
+      await tell($, r, `wait re-pointed: ${(e.goal ?? '').slice(0, 80)}${e.after !== undefined ? ` now waits on \`${e.after.slice(0, 80)}\`` : ''}${e.reason !== undefined ? ` (${e.reason.slice(0, 100)})` : ''}`)
     } else if (e.event === 'waiting') {
       // Back in the queue, waiting on its command: finished as a build, not held.
       r = { ...r, finished: r.finished + ends }

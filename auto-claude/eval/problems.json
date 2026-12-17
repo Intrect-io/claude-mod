@@ -176,8 +176,11 @@
     "ts": "2026-12-15T17:07:39Z",
     "kind": "harness",
     "detail": "For milestone #47 the comment pass listed lines in connect.js, deploy-production.mjs, smoke-production.mjs, site-assets.mjs and verify-site.mjs that are already on origin/main (from #45 and #46). `git",
-    "disposition": "open",
-    "reason": "The comment pass diffs from the base the milestone started on (LoopCurrent.baseSha), not from the default branch after a rebase; loop.ts is protected, so run 2's 1.68.0 line fixes it, after a test that reproduces this sequence fails first."
+    "disposition": "fixed",
+    "tests": [
+      "a branch rebased off the commit it started at lists only what it adds over the default ref (1.68.0)",
+      "a branch that merged the default ref in lists only its own lines too (1.68.0)"
+    ]
   },
   {
     "repo": "claude-mod",
