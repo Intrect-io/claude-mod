@@ -268,11 +268,96 @@ export type StallFacts = {
   maxNudges: number
   // Planning this long is no longer just planning (the first reminder's wait).
   planWaitMs: number
+  // A planning turn is open and within PLAN_TURN_MAX_MS, or a planning workflow runs: the planner works.
+  planWorking?: boolean
   // How long nothing has moved (now - movedAt), when known.
   idleMs?: number
   // Ticks of the owner failed in a row, and the last error, once that is a streak.
   tickFails?: number
   tickError?: string
+}
+
+// A run still planning is reminded PLAN_QUIET_MS after a turn of the model ended
+// without accepting a plan, else PLAN_NUDGE_MS after planning began or was last
+// reminded. A turn that is open is the planner at work and is left alone, up to
+// PLAN_TURN_MAX_MS: past that it counts as hung, and the reminders are counted
+// (not sent) until the run stops.
+export const PLAN_QUIET_MS = 60_000
+export const PLAN_NUDGE_MS = 15 * 60_000
+export const PLAN_TURN_MAX_MS = 5 * 60 * 60_000
+
+// What the driver knows of the session while a run plans.
+export type PlanWatch = {
+  turnActive: boolean
+  // When the open turn began; undefined when none is open or the driver did not see it begin.
+  turnStartAt?: number
+  lastTurnEndAt?: number
+  // The last tool call of any loop in the session (a subagent's too).
+  lastToolAt?: number
+  // A planning workflow still runs and will open the next turn itself.
+  background: boolean
+}
+
+// Work in flight that will open the planner's next turn when it ends, as the Stop of a
+// turn reports it (`background_tasks`): a workflow or agent (the kinds loop.ts counts as
+// waking work), or a shell job the planner started, such as a measurement on the default
+// branch. Each task counts as the planner at work from the FIRST Stop that reported it:
+// PLAN_TURN_MAX_MS for a workflow or agent (a planning sweep runs past the 2 h after which
+// a milestone stops waiting on one), PLAN_SHELL_MAX_MS for a shell. A task reported again
+// by a later Stop keeps its first time, so one that never ends (a hung workflow, a server)
+// stops counting and the planner is reminded, then stopped.
+export const PLAN_SHELL_MAX_MS = 60 * 60_000
+const PLAN_WAKING: ReadonlySet<string> = new Set(['workflow', 'subagent', 'remote_agent', 'teammate'])
+export type PlanTasks = Record<string, { at: number; shell: boolean }>
+
+export function planTasks(seen: Readonly<PlanTasks>, tasks: unknown, now: number): PlanTasks {
+  const next: PlanTasks = {}
+  if (!Array.isArray(tasks)) return next
+  for (const t of tasks) {
+    const task = t as { id?: unknown; type?: unknown; status?: unknown; command?: unknown; name?: unknown; description?: unknown }
+    const type = String(task.type)
+    if ((type !== 'shell' && !PLAN_WAKING.has(type)) || (task.status !== 'running' && task.status !== 'pending')) continue
+    const key = type + ':' + String(task.id ?? task.command ?? task.name ?? task.description ?? '')
+    next[key] = seen[key] ?? { at: now, shell: type === 'shell' }
+  }
+  return next
+}
+
+export function planTasksBusy(seen: Readonly<PlanTasks>, now: number): boolean {
+  return Object.values(seen).some(t => now - t.at < (t.shell ? PLAN_SHELL_MAX_MS : PLAN_TURN_MAX_MS))
+}
+
+// A turn is open: the driver saw it begin, or (after a reload, which forgets the turns
+// before it) a tool was called within PLAN_NUDGE_MS and no turn has ended since.
+export function planTurnOpen(now: number, w: PlanWatch): boolean {
+  if (w.turnActive) return true
+  const tool = w.lastToolAt
+  return tool !== undefined && now - tool < PLAN_NUDGE_MS && (w.lastTurnEndAt === undefined || tool > w.lastTurnEndAt)
+}
+
+// When an open planning turn stops counting as work; undefined when none is open.
+function planTurnOverAt(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): number | undefined {
+  return planTurnOpen(now, w) ? (w.turnStartAt ?? r.phaseAt ?? r.startedAt) + PLAN_TURN_MAX_MS : undefined
+}
+
+// The planner is at work: its workflow runs, or its turn is open and not yet taken for hung.
+export function planWorking(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): boolean {
+  if (w.background) return true
+  const over = planTurnOverAt(r, now, w)
+  return over !== undefined && now < over
+}
+
+// Whether a reminder is due (planTick counts it, and stops the run past the limit).
+export function planNudgeDue(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): boolean {
+  if (r.phaseAt === undefined) return true
+  if (w.background) return false
+  const over = planTurnOverAt(r, now, w)
+  // An open turn: nothing until it is taken for hung, then every PLAN_NUDGE_MS from that moment.
+  if (over !== undefined) return now >= over && now - Math.max(r.phaseAt, over - PLAN_NUDGE_MS) >= PLAN_NUDGE_MS
+  // A turn ended since planning began or was last reminded: soon after it, not at once and not 15 min later.
+  const ended = w.lastTurnEndAt
+  if (ended !== undefined && ended > r.phaseAt) return now - ended >= PLAN_QUIET_MS
+  return now - r.phaseAt >= PLAN_NUDGE_MS
 }
 
 const ago = (now: number, at: number) => `${Math.max(0, Math.round((now - at) / 60_000))} min ago`
@@ -296,7 +381,7 @@ export function stallOf(r: AutoRecord, f: StallFacts): Stall | undefined {
   // phaseAt is when planning began or was last reminded: a reminder already
   // sent, or the first one's wait run out, means the plan is overdue.
   const since = r.phaseAt ?? r.startedAt
-  if (r.phase === 'plan' && ((r.nudges ?? 0) >= 1 || f.now - since >= f.planWaitMs)) {
+  if (r.phase === 'plan' && f.planWorking !== true && ((r.nudges ?? 0) >= 1 || f.now - since >= f.planWaitMs)) {
     const lack = f.planErrors.length > 0 ? `the plan files lack: ${f.planErrors.join('; ').slice(0, 300)}` : 'the plan files look ready: call auto_plan_ready'
     return { kind: 'plan-overdue', ms: f.now - r.startedAt, text: `planning still waiting (reminder ${r.nudges ?? 0}/${f.maxNudges}, the last ${ago(f.now, since)}); ${lack}` }
   }

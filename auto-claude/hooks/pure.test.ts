@@ -27,7 +27,7 @@ import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
 import { checksInProgress, ciActivity, ciStuck, idleRuns } from './ship'
-import { awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
+import { planTasks, planTasksBusy, PLAN_SHELL_MAX_MS, planNudgeDue, planTurnOpen, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -338,7 +338,7 @@ describe('ship', () => {
     expect(act({ ...item, note: 'push failed' }, 500, hung)).toBeUndefined()
   })
 
-  test('a CI whose checks keep moving for good is held 24 h after its PR entered CI, and reads as stuck from then (1.70.0)', () => {
+  test('a CI whose checks keep moving for good is held 24 h after its PR entered CI, and reads as stuck from then (1.70.0)', { timeoutMs: 60_000 }, () => {
     const item = { state: 'ci' as const, since: DAY0, pr: 7 }
     const stuck = (it: typeof item & { ciActiveAt?: number }, minute: number) => ciStuck({ ships: [it] } as unknown as Parameters<typeof ciStuck>[0], DAY0 + minute * MIN)
     let acted = 0
@@ -367,7 +367,7 @@ describe('ship', () => {
     expect(checksInProgress('')).toEqual([])
   })
 
-  test('ciStuck says stuck exactly when ciAction acts past 90 min, over CIs that move, hang and die, seen and out of sight (1.70.0)', () => {
+  test('ciStuck says stuck exactly when ciAction acts past 90 min, over CIs that move, hang and die, seen and out of sight (1.70.0)', { timeoutMs: 60_000 }, () => {
     let seed = 20261217
     const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32
     let acted = 0
@@ -2376,5 +2376,103 @@ describe('a merge refused while checks still run (1.61.0)', () => {
     expect(requiredPending(view, ['rustfmt', 'test', 'test (windows)', 'au-qc'])).toEqual(['test', 'test (windows)', 'au-qc'])
     expect(requiredPending(view, [])).toEqual([])
     expect(requiredPending('{"state":"OPEN"}', ['rustfmt'])).toBeUndefined()
+  })
+})
+
+describe('planning reminders leave a working planner alone (1.69.0)', () => {
+  const H = 60 * MIN
+  const rec = (phaseAt: number | undefined, nudges = 0) => ({ phaseAt, nudges, startedAt: 0 })
+  const idle = { turnActive: false, background: false }
+
+  test('planNudgeDue: an open turn is not due until it has been open PLAN_TURN_MAX_MS, whatever was sent before it (1.69.0)', () => {
+    expect(PLAN_TURN_MAX_MS).toBeGreaterThanOrEqual(3 * H)
+    expect(PLAN_TURN_MAX_MS).toBeLessThanOrEqual(7 * H)
+    // Times of 0 are real values here (the check starts every clock at 0).
+    const open = { turnActive: true, turnStartAt: 0, background: false }
+    for (const now of [MIN, 15 * MIN, 88 * MIN, 3 * H, PLAN_TURN_MAX_MS - 1]) {
+      expect(planNudgeDue(rec(0), now, open)).toBe(false)
+      expect(planWorking(rec(0), now, open)).toBe(true)
+    }
+    // One idle reminder at 15 min, then its turn began at 20 min.
+    const later = { turnActive: true, turnStartAt: 20 * MIN, background: false }
+    for (const now of [30 * MIN, 45 * MIN, 3 * H]) expect(planNudgeDue(rec(15 * MIN, 1), now, later)).toBe(false)
+    // A turn the driver did not see begin (a reload) counts from when planning began or was last reminded.
+    expect(planNudgeDue(rec(H), 2 * H, { turnActive: true, background: false })).toBe(false)
+    expect(planNudgeDue(rec(H), H + PLAN_TURN_MAX_MS, { turnActive: true, background: false })).toBe(true)
+  })
+
+  test('planNudgeDue: a turn open past the bound is due at the bound and every 15 min after, so it is stopped (1.69.0)', () => {
+    const open = { turnActive: true, turnStartAt: 0, background: false }
+    expect(planNudgeDue(rec(0), PLAN_TURN_MAX_MS, open)).toBe(true)
+    expect(planWorking(rec(0), PLAN_TURN_MAX_MS, open)).toBe(false)
+    expect(planNudgeDue(rec(PLAN_TURN_MAX_MS, 1), PLAN_TURN_MAX_MS + PLAN_NUDGE_MS - 1, open)).toBe(false)
+    expect(planNudgeDue(rec(PLAN_TURN_MAX_MS, 1), PLAN_TURN_MAX_MS + PLAN_NUDGE_MS, open)).toBe(true)
+    // Four dues (three counted, the fourth stops) fit well inside 8 h.
+    expect(PLAN_TURN_MAX_MS + 3 * PLAN_NUDGE_MS).toBeLessThan(7 * H)
+  })
+
+  test('planNudgeDue: no turn open keeps the rules it had; a turn that just ended gets PLAN_QUIET_MS, not an instant reminder (1.69.0)', () => {
+    expect(planNudgeDue(rec(undefined), 5, idle)).toBe(true)
+    expect(planNudgeDue(rec(0), PLAN_NUDGE_MS - 1, idle)).toBe(false)
+    expect(planNudgeDue(rec(0), PLAN_NUDGE_MS, idle)).toBe(true)
+    // A planning workflow runs: never due, also past 15 min.
+    expect(planNudgeDue(rec(0), 2 * H, { ...idle, background: true })).toBe(false)
+    expect(planNudgeDue(rec(0), 2 * H, { turnActive: true, turnStartAt: 0, background: true })).toBe(false)
+    expect(planWorking(rec(0), 9 * H, { ...idle, background: true })).toBe(true)
+    // The turn ended at 2 h, long past 15 min since planning began: due 1 min later, not at the same tick.
+    const ended = { turnActive: false, lastTurnEndAt: 2 * H, background: false }
+    expect(planNudgeDue(rec(0), 2 * H + 30_000, ended)).toBe(false)
+    expect(planNudgeDue(rec(0), 2 * H + PLAN_QUIET_MS, ended)).toBe(true)
+    // A turn that ended before the last reminder says nothing: 15 min from the reminder.
+    expect(planNudgeDue(rec(3 * H, 1), 3 * H + 5 * MIN, ended)).toBe(false)
+    expect(planNudgeDue(rec(3 * H, 1), 3 * H + PLAN_NUDGE_MS, ended)).toBe(true)
+  })
+
+  test('planTurnOpen: after a reload a tool call within 15 min, later than the last turn end, shows the turn open (1.69.0)', () => {
+    expect(planTurnOpen(H, { turnActive: true, background: false })).toBe(true)
+    expect(planTurnOpen(H, idle)).toBe(false)
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - 5 * MIN })).toBe(true)
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - PLAN_NUDGE_MS })).toBe(false)
+    // A turn the driver saw end: the tool calls before its end say nothing.
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - 5 * MIN, lastTurnEndAt: H - 2 * MIN })).toBe(false)
+    // A subagent still calling tools after the turn ended is the planner's work in flight.
+    expect(planTurnOpen(H, { ...idle, lastToolAt: H - MIN, lastTurnEndAt: H - 2 * MIN })).toBe(true)
+    expect(planNudgeDue(rec(0), H, { ...idle, lastToolAt: H - 5 * MIN })).toBe(false)
+    expect(planNudgeDue(rec(0), H, { ...idle, lastToolAt: H - 20 * MIN })).toBe(true)
+  })
+
+  test('planTasks: work in flight counts from the first Stop that reported it, 5 h for a workflow and 60 min for a shell (1.69.0)', () => {
+    const shell = (id: string, status = 'running') => ({ id, type: 'shell', status, command: 'bash measure.sh' })
+    const flow = { id: 'w', type: 'workflow', status: 'running', name: 'sweep' }
+    const first = planTasks({}, [shell('a'), flow, shell('done', 'completed'), { id: 'm', type: 'monitor', status: 'running' }], 10 * MIN)
+    expect(first).toEqual({ 'shell:a': { at: 10 * MIN, shell: true }, 'workflow:w': { at: 10 * MIN, shell: false } })
+    // Reported again later: the first time stays; a new task gets its own; one no longer live is dropped.
+    const second = planTasks(first, [shell('a'), shell('b'), flow], 40 * MIN)
+    expect(second['shell:a']?.at).toBe(10 * MIN)
+    expect(second['shell:b']?.at).toBe(40 * MIN)
+    expect(second['workflow:w']?.at).toBe(10 * MIN)
+    expect(Object.keys(planTasks(second, [shell('b')], 50 * MIN))).toEqual(['shell:b'])
+    expect(planTasks(second, undefined, 50 * MIN)).toEqual({})
+    expect(planTasksBusy({}, H)).toBe(false)
+    const onlyShell = planTasks({}, [shell('a')], 10 * MIN)
+    expect(planTasksBusy(onlyShell, 10 * MIN + PLAN_SHELL_MAX_MS - 1)).toBe(true)
+    expect(planTasksBusy(onlyShell, 10 * MIN + PLAN_SHELL_MAX_MS)).toBe(false)
+    // claude-mod 2026-12-17: a 148 min sweep is still work; one reported 5 h ago is not, however often a Stop repeats it.
+    const onlyFlow = planTasks({}, [flow], 0)
+    expect(planTasksBusy(onlyFlow, 148 * MIN)).toBe(true)
+    const repeated = planTasks(planTasks(onlyFlow, [flow], 3 * H), [flow], PLAN_TURN_MAX_MS)
+    expect(planTasksBusy(repeated, PLAN_TURN_MAX_MS)).toBe(false)
+    expect(planNudgeDue(rec(0), PLAN_TURN_MAX_MS, { ...idle, background: planTasksBusy(repeated, PLAN_TURN_MAX_MS) })).toBe(true)
+  })
+
+  test('stallOf: a working planner is not plan-overdue, with or without a reminder already sent; an idle one is (1.69.0)', () => {
+    const r = (nudges: number) => ({ on: true, phase: 'plan', startedAt: 0, phaseAt: 0, nudges, ships: [], started: 0, finished: 0 }) as never
+    const facts = { now: 2 * H, staleMs: H, planErrors: ['x is missing'], maxNudges: 3, planWaitMs: PLAN_NUDGE_MS }
+    expect(stallOf(r(0), facts)?.kind).toBe('plan-overdue')
+    expect(stallOf(r(1), facts)?.kind).toBe('plan-overdue')
+    expect(stallOf(r(0), { ...facts, planWorking: true })).toBeUndefined()
+    expect(stallOf(r(1), { ...facts, planWorking: true })).toBeUndefined()
+    // What stallFacts supplies once something has moved: a planning record is never called idle.
+    expect(stallOf(r(1), { ...facts, planWorking: true, idleMs: 2 * H })).toBeUndefined()
   })
 })

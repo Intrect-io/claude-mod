@@ -22,7 +22,7 @@ import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markP
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
-import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
+import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -35,7 +35,7 @@ import { addStep, bucketOf, bucketTotal, emptyLedger, isEmpty, modelLabel, model
 import type { QueueItem } from './queue'
 import type { AskWhy } from './loop'
 import { baseline, getIssue, isOpen, lineIssues, onHeld, onMerged, onStart, projectOf, readChanges, SYNC_MS } from './linear'
-import type { LogEntry, StallFacts } from './ship'
+import type { LogEntry, PlanTasks, PlanWatch, StallFacts } from './ship'
 import type { Caps } from './ship'
 import { COMPACT_PERCENT, cycleLine, dayCapHit, dueSources, eventLines, HEALTH_FAILS, lineGhIssues, nextRunBlock, nextTimers, pollGithub, pollHealth, recentMerges, sourcesOf, WAKE_QUIET_MS, withCycle } from './standby'
 import type { StandbyConfig } from './standby'
@@ -143,10 +143,7 @@ const ADOPT_SETTLE_MS = 3_000
 const ADOPT_MAX_MS = 12 * 3600_000
 // A tick in flight longer than this no longer pulses: a hung tick lets the run be reported and taken.
 const PULSE_MAX_TICK_MS = 30 * 60_000
-// A run still planning is reminded this long after the model's turn ended
-// without accepting a plan, else after PLAN_NUDGE_MS; this many times, then stopped.
-const PLAN_QUIET_MS = 60_000
-const PLAN_NUDGE_MS = 15 * 60_000
+// A run still planning is reminded this many times (when: ship.ts planNudgeDue), then stopped.
 const MAX_NUDGES = 3
 // While a PR's CI is pending it is looked at this often, between the ticks.
 const CI_FAST_MS = 10_000
@@ -1405,14 +1402,20 @@ const firstPlan = (r: AutoRecord): boolean => r.round === 1 && r.review === unde
 // Planning is a model turn that may end without auto_plan_ready (a question
 // nobody answers, a turn that ended to "wait", a dropped prompt): remind it
 // soon after its turn ends, else every PLAN_NUDGE_MS; then give up.
-function planNudgeDue(r: AutoRecord, now: number): boolean {
-  if (r.phaseAt === undefined) return true
-  // A planning workflow still running will open the next turn itself.
-  if (backgroundBusy(now)) return false
-  if (now - r.phaseAt >= PLAN_NUDGE_MS) return true
-  const ended = watch.lastTurnEndAt
-  return !watch.turnActive && !backgroundBusy(now) && ended !== undefined && ended > r.phaseAt && now - ended >= PLAN_QUIET_MS
-}
+
+// A turn that is open is the planner at work: it is neither reminded nor stopped
+// until it has been open PLAN_TURN_MAX_MS (ship.ts planNudgeDue).
+// The work in flight the main thread's Stops reported (ship.ts planTasks); undefined until
+// the first Stop after a load, when only what loop.ts restored (backgroundBusy) is known.
+let planSeen: PlanTasks | undefined
+
+const planWatch = (now: number): PlanWatch => ({
+  turnActive: watch.turnActive,
+  ...(watch.turnSince !== undefined ? { turnStartAt: watch.turnSince } : {}),
+  ...(watch.lastTurnEndAt !== undefined ? { lastTurnEndAt: watch.lastTurnEndAt } : {}),
+  ...(watch.lastToolAt !== undefined ? { lastToolAt: watch.lastToolAt } : {}),
+  background: planSeen === undefined ? backgroundBusy(now) : planTasksBusy(planSeen, now),
+})
 
 // Planning: remind a model that has not accepted a plan, then give up.
 async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
@@ -1427,8 +1430,12 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
     $.prompt.submit({ text }).catch(() => {})
     return
   }
-  if (planNudgeDue(r, now)) {
+  if (planNudgeDue(r, now, planWatch(now))) {
     const nudges = r.phaseAt === undefined ? 0 : (r.nudges ?? 0) + 1
+    // Due while a turn is open: that turn is taken for hung. A prompt queued into it would
+    // be read only by a later turn, so the reminders are counted and the person is told once.
+    const hung = planTurnOpen(now, planWatch(now)) && r.phaseAt !== undefined
+    const openH = hung ? Math.round((now - (watch.turnSince ?? r.phaseAt ?? r.startedAt)) / 3_600_000) : 0
     if (nudges > MAX_NUDGES) {
       // A review that never ends goes on with the plan it had: the run was sound before it.
       if (r.review !== undefined) {
@@ -1436,11 +1443,15 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
         await tell($, r, `the plan review was not accepted after ${MAX_NUDGES} reminders; the run goes on with the plan it had`)
         return
       }
-      await stopRun($, r, `no plan was accepted after ${MAX_NUDGES} reminders`)
+      await stopRun($, r, hung ? `no plan was accepted: the planning turn has been open ${openH} h` : `no plan was accepted after ${MAX_NUDGES} reminders`)
       return
     }
+    // The first count: at the last one, or when planning began, the turn still counted as work.
+    const first = hung && r.phaseAt !== undefined && planWorking(r, r.phaseAt, { ...planWatch(now), background: false })
     r = { ...r, phaseAt: now, nudges }
-    if (nudges > 0) {
+    if (hung) {
+      if (first) await tell($, r, `the planning turn has been open ${openH} h with no plan accepted; the run stops in ${Math.round(((MAX_NUDGES - nudges + 1) * PLAN_NUDGE_MS) / 60_000)} min unless it ends or accepts one`, 'attention')
+    } else if (nudges > 0) {
       const f = FILES(r.root)
       const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined)
       $.prompt.submit({ text: planNudgeText(nudges, MAX_NUDGES, verdict.ok ? [] : verdict.errors) }).catch(() => {})
@@ -2674,6 +2685,7 @@ async function stallFacts($: EngineInterface, r: AutoRecord): Promise<StallFacts
     planErrors,
     maxNudges: MAX_NUDGES,
     planWaitMs: PLAN_NUDGE_MS,
+    ...(r.phase === 'plan' && planWorking(r, now, planWatch(now)) ? { planWorking: true } : {}),
     ...(quietMs === undefined ? {} : { quietMs }),
     ...(r.movedAt === undefined ? {} : { idleMs: now - r.movedAt }),
     ...(tickFails >= TICK_FAIL_TELL && tickError !== undefined ? { tickFails, tickError } : {}),
@@ -3154,6 +3166,7 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     // A fresh load knows nothing of the turns before it: quiet counts from now.
+    planSeen = undefined
     Object.assign(watch, { turnActive: false, turnSince: undefined, lastToolAt: undefined, lastTurnEndAt: undefined, judging: false, retryUntil: 0, backgroundSince: undefined, loadedAt: await $.clock.now() })
     // A reload while a workflow runs: the session still waits on it.
     const bg = (await $.store.get(BG(await $.session.id())).catch(() => undefined)) as { since?: unknown; process?: unknown } | undefined
@@ -3275,6 +3288,7 @@ export const register: Register = (on, options) => {
     // the session is waiting, not idle, and the milestone is not judged.
     const before = watch.backgroundSince
     noteBackground((e as { background_tasks?: unknown }).background_tasks, await $.clock.now())
+    planSeen = planTasks(planSeen ?? {}, (e as { background_tasks?: unknown }).background_tasks, await $.clock.now())
     if (watch.backgroundSince !== before) await $.store.set(BG(await $.session.id()), { since: watch.backgroundSince ?? null, process: await processToken($) }).catch(() => undefined)
     if (below.block !== undefined || below.preventContinuation === true) return below
     const judged = await onStop($, e, below)

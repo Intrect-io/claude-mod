@@ -730,6 +730,54 @@ describe('a run, local CI', () => {
     expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(1)
   })
 
+  // vega-agent 2026-12-16: the planning turn made tool calls from 10:59Z to 12:28Z; reminders were
+  // queued at 11:14, 11:29 and 11:44Z and the run stopped at 11:59:37Z, mid-turn.
+  test('a planner still working for 88 min is neither reminded nor stopped; once its turn ends without a plan it is reminded (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await turnStart($)
+    for (let i = 0; i < 88; i++) await w.clock.advance(MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(0)
+    expect((await cmd($, 'status')).text).not.toContain('no plan was accepted')
+    expect((await cmd($, 'status')).text).not.toContain('planning still waiting')
+    await turnEnd($)
+    await w.clock.advance(2 * MIN + TICK)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(1)
+  })
+
+  // claude-mod 2026-12-17: Reminder 1/3 reached an idle session at 04:24:44Z; Reminder 2/3 was
+  // queued at 04:40:14Z into the turn the first one opened and delivered after the plan was accepted.
+  test('the turn an idle reminder opens works for hours with no further reminder and no stop (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await w.clock.advance(16 * MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(1)
+    await turnStart($)
+    for (let i = 0; i < 150; i++) await w.clock.advance(MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(1)
+    expect((await cmd($, 'status')).text).not.toContain('no plan was accepted')
+    await turnEnd($)
+    await w.clock.advance(2 * MIN + TICK)
+    expect(w.prompts.filter(p => p.includes('Reminder 2/3'))).toHaveLength(1)
+  })
+
+  test('a planning turn that never ends is stopped after hours, with no prompt queued into it (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await turnStart($)
+    for (let i = 0; i < 16; i++) await w.clock.advance(15 * MIN)
+    expect((await cmd($, 'status')).text).not.toContain('no plan was accepted')
+    for (let i = 0; i < 12; i++) await w.clock.advance(15 * MIN)
+    expect((await cmd($, 'status')).text).toContain('no plan was accepted: the planning turn has been open')
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(0)
+  })
+
   test('a milestone whose worktree was removed is made again from its branch, or held when the branch is gone too', async ($, on) => {
     const w = world(on)
     await planned($, w)
@@ -3564,6 +3612,85 @@ describe('ultracode (1.7.0)', () => {
     expect(w.prompts.length).toBe(before)
     for (let i = 0; i < 75; i++) await w.clock.advance(MIN)
     expect(w.prompts.length).toBeGreaterThan(before)
+  })
+
+  test('a plugin reload inside a planning turn: tool calls show the turn still open, so it is not reminded; once they stop it is (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await turnStart($)
+    await w.clock.advance(10 * MIN)
+    // /reload-plugins: the fresh load knows nothing of the open turn.
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    for (let i = 0; i < 30; i++) {
+      await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+      await w.clock.advance(3 * MIN)
+    }
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(0)
+    // The turn goes silent (or ended unseen): 15 min after its last tool call the planner is idle again.
+    await w.clock.advance(31 * MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder')).length).toBeGreaterThanOrEqual(1)
+  })
+
+  test('a planner that ended its turn to wait for a shell job it started is not reminded while the job runs; a shell that never ends stops counting after 60 min (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    const job = [{ id: 'b7', type: 'shell', status: 'running', description: 'measure', command: 'bash measure.sh' }]
+    await turnStart($)
+    await $.classic.Stop({ ...STOP, background_tasks: job } as never)
+    await turnEnd($)
+    for (let i = 0; i < 40; i++) await w.clock.advance(MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(0)
+    // The job ended and opened a turn; that turn ends with nothing in flight and no plan.
+    await turnStart($)
+    await $.classic.Stop({ ...STOP, background_tasks: [{ ...job[0], status: 'completed' }] } as never)
+    await turnEnd($)
+    await w.clock.advance(2 * MIN + TICK)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(1)
+    // A server: reported live at every Stop, it counts from the first report only.
+    const server = [{ id: 's1', type: 'shell', status: 'running', description: 'dev server', command: 'bun run dev' }]
+    await turnStart($)
+    await $.classic.Stop({ ...STOP, background_tasks: server } as never)
+    await turnEnd($)
+    for (let i = 0; i < 50; i++) await w.clock.advance(MIN)
+    await turnStart($)
+    await $.classic.Stop({ ...STOP, background_tasks: server } as never)
+    await turnEnd($)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(1)
+    for (let i = 0; i < 12; i++) await w.clock.advance(MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder')).length).toBeGreaterThanOrEqual(2)
+  })
+
+  // claude-mod 2026-12-17: the planning sweep was reported in flight at a Stop near 02:24:44Z and ran
+  // 148 min; Reminder 1/3 came at 04:24:44Z, when the 2 h background ceiling ran out.
+  test('a planning workflow that runs 148 min with no turn open draws no reminder; one that never returns stops the run within 7 h however often a Stop reports it (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await turnStart($)
+    await $.classic.Stop({ ...STOP, background_tasks: RUNNING } as never)
+    await turnEnd($)
+    for (let i = 0; i < 148; i++) await w.clock.advance(MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(0)
+    expect((await cmd($, 'status')).text).not.toContain('planning still waiting')
+    // It never returns: each reminder opens a turn whose Stop reports it again.
+    let answered = 0
+    for (let i = 0; i < 4.5 * 60; i++) {
+      await w.clock.advance(MIN)
+      const sent = w.prompts.filter(p => p.includes('Reminder')).length
+      if (sent > answered) {
+        answered = sent
+        await turnStart($)
+        await $.classic.Stop({ ...STOP, background_tasks: RUNNING } as never)
+        await turnEnd($)
+      }
+    }
+    expect(answered).toBe(3)
+    expect((await cmd($, 'status')).text).toContain('no plan was accepted after 3 reminders')
   })
 
   test('planning reminders wait while a planning workflow runs', { timeoutMs: 30_000 }, async ($, on) => {
