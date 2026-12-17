@@ -87,33 +87,38 @@ if (mode === 'shell') {
   // A Stop reports a shell task as background work that does not hold the session (loop.ts
   // WAKING_TASKS leaves shells out), so planNudgeDue sees an idle planner.
   const MAX = 3
-  const N = 100
-  let stopped = 0
-  let reminded = 0
-  for (let i = 0; i < N; i++) {
-    const job = 5 + rnd() * 55
+  const TASK = [{ id: 'job', type: 'shell', status: 'running', command: 'bash measure.sh' }]
+  // Every turn end is a Stop that reports the job still running.
+  const run = (jobMin: number, watchMin: number): { sent: number; dead: boolean } => {
     let r: Rec = { phaseAt: 0, nudges: 0, startedAt: 0 }
+    let seen = ship.planShells({}, TASK, STEP)
     let turnUntil = 0
-    let ended = 30_000
+    let ended = STEP
     let sent = 0
-    let dead = false
-    for (let now = STEP; now < job * MIN && !dead; now += STEP) {
+    for (let now = STEP; now < Math.min(jobMin, watchMin) * MIN; now += STEP) {
       const active = now < turnUntil
-      if (!active && turnUntil > 0 && ended < turnUntil) ended = turnUntil
-      const w: PlanWatch = active ? { turnActive: true, turnStartAt: turnUntil - MIN, background: false } : { turnActive: false, lastTurnEndAt: ended, background: false }
-      if (!ship.planNudgeDue(r, now, w)) continue
-      if (r.nudges + 1 > MAX) dead = true
-      else {
-        sent++
-        r = { ...r, phaseAt: now, nudges: r.nudges + 1 }
-        turnUntil = now + MIN
+      if (!active && turnUntil > 0 && ended < turnUntil) {
+        ended = turnUntil
+        seen = ship.planShells(seen, TASK, ended)
       }
+      const background = ship.planShellBusy(seen, now)
+      const w: PlanWatch = active ? { turnActive: true, turnStartAt: turnUntil - MIN, background } : { turnActive: false, lastTurnEndAt: ended, background }
+      if (!ship.planNudgeDue(r, now, w)) continue
+      if (r.nudges + 1 > MAX) return { sent, dead: true }
+      sent++
+      r = { ...r, phaseAt: now, nudges: r.nudges + 1 }
+      turnUntil = now + MIN
     }
-    if (dead) stopped++
-    if (sent > 0) reminded++
+    return { sent, dead: false }
   }
-  console.log(`planners waiting 5 to 60 min on a background shell job they started, each reminder answered by a 1 min turn that waits again: run stopped before the job ended ${stopped}/${N}, reminded ${reminded}/${N}`)
-  process.exit(stopped === 0 && reminded === 0 ? 0 : 1)
+  const N = 100
+  const runs = Array.from({ length: N }, () => run(5 + rnd() * 55, 8 * 60))
+  const stopped = runs.filter(x => x.dead).length
+  const reminded = runs.filter(x => x.sent > 0).length
+  // Control: a shell that never ends (a server) does not hold the planner for good.
+  const server = Array.from({ length: 20 }, () => run(100_000, 2 * 60)).filter(x => x.dead).length
+  console.log(`planners waiting 5 to 60 min on a background shell job they started, each reminder answered by a 1 min turn that waits again: run stopped before the job ended ${stopped}/${N}, reminded ${reminded}/${N}; beside a shell that never ends the run is stopped within 2 h: ${server}/20`)
+  process.exit(stopped === 0 && reminded === 0 && server === 20 ? 0 : 1)
 }
 
 console.error('usage: bun auto-claude/eval/plan-reminders.ts workflow|reload|shell')

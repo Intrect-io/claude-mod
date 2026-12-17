@@ -305,6 +305,30 @@ export function planBackground(since: number | undefined, now: number): boolean 
   return since !== undefined && now - since < PLAN_TURN_MAX_MS
 }
 
+// A planner may end its turn to wait for a shell job it started (a measurement on the
+// default branch) whose end opens the next turn. Each live shell task a Stop reports counts
+// as work in flight for PLAN_SHELL_MAX_MS from the first Stop that reported it, so a shell
+// that never ends (a server) stops counting and the planner is reminded again.
+export const PLAN_SHELL_MAX_MS = 60 * 60_000
+
+// When each shell task a Stop reports as live was first reported: tasks seen before keep
+// their time, tasks no longer live are dropped.
+export function planShells(seen: Readonly<Record<string, number>>, tasks: unknown, now: number): Record<string, number> {
+  const next: Record<string, number> = {}
+  if (!Array.isArray(tasks)) return next
+  for (const t of tasks) {
+    const task = t as { id?: unknown; type?: unknown; status?: unknown; command?: unknown; description?: unknown }
+    if (String(task.type) !== 'shell' || (task.status !== 'running' && task.status !== 'pending')) continue
+    const key = String(task.id ?? task.command ?? task.description ?? '')
+    next[key] = seen[key] ?? now
+  }
+  return next
+}
+
+export function planShellBusy(seen: Readonly<Record<string, number>>, now: number): boolean {
+  return Object.values(seen).some(at => now - at < PLAN_SHELL_MAX_MS)
+}
+
 // A turn is open: the driver saw it begin, or (after a reload, which forgets the turns
 // before it) a tool was called within PLAN_NUDGE_MS and no turn has ended since.
 export function planTurnOpen(now: number, w: PlanWatch): boolean {

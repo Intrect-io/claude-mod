@@ -27,7 +27,7 @@ import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
 import { checksInProgress, ciActivity, ciStuck, idleRuns } from './ship'
-import { planBackground, planNudgeDue, planTurnOpen, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
+import { planBackground, planShellBusy, planShells, PLAN_SHELL_MAX_MS, planNudgeDue, planTurnOpen, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -2448,6 +2448,21 @@ describe('planning reminders leave a working planner alone (1.69.0)', () => {
     expect(planTurnOpen(H, { ...idle, lastToolAt: H - MIN, lastTurnEndAt: H - 2 * MIN })).toBe(true)
     expect(planNudgeDue(rec(0), H, { ...idle, lastToolAt: H - 5 * MIN })).toBe(false)
     expect(planNudgeDue(rec(0), H, { ...idle, lastToolAt: H - 20 * MIN })).toBe(true)
+  })
+
+  test('planShells: a live shell task counts from the first Stop that reported it, for PLAN_SHELL_MAX_MS (1.69.0)', () => {
+    const shell = (id: string, status = 'running') => ({ id, type: 'shell', status, command: 'bash measure.sh' })
+    const first = planShells({}, [shell('a'), { id: 'w', type: 'workflow', status: 'running' }, shell('done', 'completed')], 10 * MIN)
+    expect(first).toEqual({ a: 10 * MIN })
+    // Reported again later: its time stays; a new one gets its own; one no longer live is dropped.
+    const second = planShells(first, [shell('a'), shell('b')], 40 * MIN)
+    expect(second).toEqual({ a: 10 * MIN, b: 40 * MIN })
+    expect(planShells(second, [shell('b')], 50 * MIN)).toEqual({ b: 40 * MIN })
+    expect(planShells(second, undefined, 50 * MIN)).toEqual({})
+    expect(planShellBusy({}, H)).toBe(false)
+    expect(planShellBusy(first, 10 * MIN + PLAN_SHELL_MAX_MS - 1)).toBe(true)
+    expect(planShellBusy(first, 10 * MIN + PLAN_SHELL_MAX_MS)).toBe(false)
+    expect(planShellBusy(second, 10 * MIN + PLAN_SHELL_MAX_MS)).toBe(true)
   })
 
   test('stallOf: a working planner is not plan-overdue, with or without a reminder already sent; an idle one is (1.69.0)', () => {
