@@ -118,7 +118,7 @@ export type Run = { command: string, output: string }
 function ran(quotedCommand: string, command: string): boolean {
   const have = command.split(' ').map(w => w.replace(/^[;&|("']+|[;&|)"']+$/g, ''))
   let i = 0
-  for (const want of quotedCommand.split(' ')) {
+  for (const want of quotedCommand.split(' ').filter(w => !/^[;&|]+$/.test(w))) {
     while (i < have.length && have[i] !== want && !have[i]!.endsWith(`/${want}`)) i++
     if (i++ >= have.length) return false
   }

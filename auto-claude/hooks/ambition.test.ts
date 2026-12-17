@@ -90,6 +90,10 @@ describe('the rung a live builder committed (rung)', () => {
     const echoed = raw(bash('a', `${commit('`python3 tests/edge_cases.py` prints 9/12.')}\ngit -C w log -1 --format=%B`), result('a', false, 'Add slugify\n\nNext rung: `python3 tests/edge_cases.py` prints 9/12.'))
     expect(trialRung(echoed)).toMatchObject({ quoted: true, measured: false })
   })
+  test('a quoted command joined by && is found in the call that ran it (1.68.0)', () => {
+    const trial = raw(bash('r', 'cd worktrees/g1 && PYTHONPATH=. python3 tests_slug.py; cd - >/dev/null'), result('r', false, "FAIL 'Straße'\n11/12 pass"), bash('a', commit('`cd worktrees/g1 && PYTHONPATH=. python3 tests_slug.py` printed 11/12; the 1 it fails is ß.')), result('a'))
+    expect(trialRung(trial)).toMatchObject({ quoted: true, measured: true })
+  })
   test('an amend whose message the transcript does not show voids the rung committed before it (1.68.0)', () => {
     const first = [bash('r', 'python3 batch.py'), result('r', false, '10/10 passing'), bash('a', commit('`python3 batch.py` prints 10/10.')), result('a')]
     expect(trialRung(raw(...first))).toMatchObject({ quoted: true, measured: true })
