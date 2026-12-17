@@ -18,10 +18,7 @@
 #   ~/.cache/auto-claude/inkblot/, with its results there too; origin/main is booked as policy
 #   "main", any other commit as its short sha (1.68.0). Without --ref the trials load this
 #   checkout and the policy is its HEAD, "+dirty" when auto-claude has uncommitted changes.
-#   --no-book leaves the run unbooked; --book books a finished results dir later. Each row also
-#   counts, per arm, the trials whose committed `Next rung:` quotes a command and a reading
-#   (measured) and those of them whose transcript shows that command printing that count
-#   (printed; hooks/rung.ts trialRung). A count the trial never printed is measured only.
+#   --no-book leaves the run unbooked; --book books a finished results dir later.
 #
 # Traps (memory inkblot-plugin-eval): an activated venv leaks VIRTUAL_ENV/PATH into the
 # trials, so both are cleaned here; `env -i` would drop the router auth, so it is not used;
