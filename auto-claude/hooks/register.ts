@@ -23,6 +23,7 @@ import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
+import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
@@ -851,7 +852,7 @@ async function dropAdopted($: EngineInterface, r: AutoRecord, item: ShipItem, wh
 
 // GitHub's runs of a PR's branch, cancelled and run again once when its CI
 // does not finish (a run queued for a runner that never came).
-async function rerunCi($: EngineInterface, wt: string, repo: string[], headRef: string): Promise<void> {
+async function rerunCi($: EngineInterface, wt: string, repo: string[], headRef: string, view: string): Promise<{ rerun: number; left: number }> {
   const listed = await run($, ['gh', 'run', 'list', ...repo, '--branch', headRef, '--json', 'databaseId,status', '--limit', '20'], wt)
   let runs: Array<{ databaseId?: number; status?: string }> = []
   try {
@@ -860,12 +861,20 @@ async function rerunCi($: EngineInterface, wt: string, repo: string[], headRef: 
     runs = []
   }
   const flags = repo.map(a => `'${a.replace(/'/g, '')}'`).join(' ')
+  const idle = idleRuns(view)
+  const did = { rerun: 0, left: 0 }
   for (const ci of Array.isArray(runs) ? runs : []) {
     if (typeof ci.databaseId !== 'number' || ci.status === 'completed') continue
-    // gh refuses to re-run a run that is still cancelling: wait (up to 60 s) for it to complete.
     const id = String(ci.databaseId)
+    if (ci.status === 'in_progress' && idle?.has(id) !== true) {
+      did.left++
+      continue
+    }
+    // gh refuses to re-run a run that is still cancelling: wait (up to 60 s) for it to complete.
     await run($, ['bash', '-lc', `gh run cancel ${id} ${flags}; for i in $(seq 30); do [ "$(gh run view ${id} ${flags} --json status -q .status)" = completed ] && break; sleep 2; done; gh run rerun ${id} ${flags}`], wt, 90_000)
+    did.rerun++
   }
+  return did
 }
 
 async function allQueued($: EngineInterface, wt: string, repo: string[], headRef: string): Promise<boolean> {
@@ -1040,12 +1049,12 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     const target = (item.tried ?? []).includes('https-push') && slug !== undefined ? httpsOf(slug) : r.remote
     const pushed = await run($, ['git', '-C', wt, 'push', '-u', target, `${item.branch}:${item.headRef}`, ...(item.branch !== item.headRef || item.rebased === true ? ['--force-with-lease'] : [])], wt)
     if (pushed.exitCode !== 0) return { r, item: update({ note: `push failed: ${out(pushed)}` }) }
-    if (item.pr !== undefined) return { r, item: update({ state: 'ci', since: now, note: undefined, rerunAt: undefined }) }
+    if (item.pr !== undefined) return { r, item: update({ state: 'ci', since: now, note: undefined, rerunAt: undefined, ciActiveAt: undefined, ciBlindAt: undefined }) }
     const made = await run($, ['gh', 'pr', 'create', ...repo, '--head', item.headRef, '--base', r.defaultBranch, '--title', item.goal.slice(0, 120), '--body', `Milestone of an auto-claude run.\n\nCheck: \`${item.check ?? '-'}\`\n\nPlan: .claude/auto-plan.md (local to the run).`], wt)
     const pr = prNumber(made.stdout + made.stderr)
     if (pr === undefined) return { r, item: update({ note: `gh pr create failed: ${out(made)}` }) }
     await tell($, r, `opened PR #${pr}: ${item.goal.slice(0, 80)}`)
-    return { r, item: update({ state: 'ci', pr, since: now, note: undefined, rerunAt: undefined }) }
+    return { r, item: update({ state: 'ci', pr, since: now, note: undefined, rerunAt: undefined, ciActiveAt: undefined, ciBlindAt: undefined }) }
   }
 
   let failure: string | undefined
@@ -1100,16 +1109,30 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     if (!byHand) {
       if (item.adopted === undefined) await tellPastHead($, r, item)
       // A CI that does not finish (no runner takes it) is re-run once, then held.
-      const queued = now - (item.rerunAt ?? item.since) >= 30 * 60_000 ? await allQueued($, wt, repo, item.headRef) : false
-      const action = ciAction(item, now, queued)
-      if (action === 'rerun') {
-        await rerunCi($, wt, repo, item.headRef)
-        await tell($, r, `PR #${item.pr ?? '?'}: CI did not finish in ${Math.round((now - item.since) / 60_000)} min; cancelled and re-ran its runs`)
-        return { r, item: update({ rerunAt: now }) }
-      }
-      if (action === 'hold') {
-        const why = `CI did not finish: waited ${Math.round((now - item.since) / 60_000)} min, re-run once`
-        return item.adopted !== undefined ? dropAdopted($, r, item, why, repo) : hold($, r, item, why)
+      const queued = !ciMoving(item, now) && now - (item.rerunAt ?? item.since) >= CI_QUEUED_MS ? await allQueued($, wt, repo, item.headRef) : false
+      if (ciAction(item, now, queued) !== undefined) {
+        const ask = item.ciBlindAt === undefined || now - item.ciBlindAt >= CI_ASK_MS
+        const viewed = ask ? await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt) : undefined
+        const view = viewed?.exitCode === 0 ? viewed.stdout : ''
+        const action = ciAction(item, now, queued, view)
+        const last = ciActivity(view)
+        const waited = Math.round((now - item.since) / 60_000)
+        if (action === undefined && last !== undefined && last > 0) return { r, item: update({ ciActiveAt: last, ciBlindAt: undefined }) }
+        if (action === undefined && ask) return { r, item: update({ ciBlindAt: now }) }
+        if (action === 'rerun') {
+          const did = await rerunCi($, wt, repo, item.headRef, view)
+          const left = did.left > 0 ? `${did.left} run${did.left === 1 ? '' : 's'} in progress left running` : ''
+          const what = did.rerun > 0 ? `cancelled and re-ran its runs${left === '' ? '' : ` no runner took (${left})`}` : left === '' ? 'it has no run to re-run' : `nothing cancelled: ${left}`
+          await tell($, r, `PR #${item.pr ?? '?'}: CI did not finish in ${waited} min; ${what}`)
+          return { r, item: update({ rerunAt: now, ciBlindAt: undefined }) }
+        }
+        if (action === 'hold') {
+          const running = checksInProgress(view)
+          const quiet = last !== undefined && last > 0 ? `, nothing started or finished for ${Math.round((now - last) / 60_000)} min` : ''
+          const most = now - item.since >= CI_MAX_MS ? ', the most a CI is given' : ''
+          const why = `CI did not finish: waited ${waited} min${most}${running.length > 0 ? `, ${running.slice(0, 3).join(', ')} still in progress (left running)${quiet}` : item.rerunAt !== undefined ? ', re-run once' : ''}`
+          return item.adopted !== undefined ? dropAdopted($, r, item, why, repo) : hold($, r, item, why)
+        }
       }
       // Only required checks decide; with none required, every check does.
       let asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--required', '--json', 'bucket'], wt)

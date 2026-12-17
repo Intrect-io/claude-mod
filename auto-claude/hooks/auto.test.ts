@@ -76,6 +76,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // What GitHub says when it refuses the merge, and the PR head's statusCheckRollup (1.61.0).
     refusal: 'GraphQL: Pull request is not mergeable: review required',
     rollup: [] as Array<Record<string, string>>,
+    // gh pr view cannot show the checks (GitHub's rate limit).
+    rollupFails: false,
     // `gh api repos/o/r/rules/branches/main` (the default branch's rulesets); protection answers 404.
     rules: '[]',
     prState: 'OPEN',
@@ -327,6 +329,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
       return ok(w.checks)
     }
     if (a.startsWith('gh pr view') && a.includes('headRefName')) return ok(JSON.stringify({ state: w.extState, headRefName: 'feat/x', headRefOid: 'abc', isCrossRepository: false, title: 'Feat X' }))
+    if (a.startsWith('gh pr view') && a.includes('statusCheckRollup') && w.rollupFails) return ok('', 1, 'GraphQL: API rate limit exceeded')
     if (a.startsWith('gh pr view')) return ok(JSON.stringify({ state: w.prState, mergeable: 'MERGEABLE', ...(a.includes('statusCheckRollup') ? { mergeStateStatus: w.mergeRefused ? 'BLOCKED' : 'CLEAN', statusCheckRollup: w.rollup } : {}) }))
     if (a.startsWith('gh api repos/o/r/rules/branches/')) return ok(w.rules)
     if (a.startsWith('gh api repos/o/r/branches/') && a.endsWith('/protection/required_status_checks')) return ok('{"message":"Not Found"}', 1)
@@ -1761,6 +1764,87 @@ describe('the watchdog (P2, P4, P5)', () => {
     for (let i = 0; i < 7; i++) await w.clock.advance(5 * MIN)
     expect(w.notifies.some(n => n.includes('held: add() returns a+b (PR #7): CI did not finish'))).toBe(true)
     expect(w.adds.at(-1)).toContain(WT2)
+  })
+
+  test('a CI whose jobs keep starting and finishing is neither re-run nor held, and its running job is not cancelled (1.70.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    w.runList = '[{"databaseId": 91, "status": "in_progress"}]'
+    await planned($, w)
+    await meet($, w)
+    const t0 = w.clock.now()
+    const iso = (minute: number) => new Date(t0 + minute * MIN).toISOString()
+    const NEVER = '0001-01-01T00:00:00Z'
+    const job = (id: number, name: string, start: number, end?: number) => ({ __typename: 'CheckRun', name, status: end === undefined ? 'IN_PROGRESS' : 'COMPLETED', conclusion: end === undefined ? '' : 'SUCCESS', startedAt: iso(start), completedAt: end === undefined ? NEVER : iso(end), detailsUrl: 'https://github.com/o/r/actions/runs/91/job/' + id })
+    const views = () => w.runs.filter(r => r.startsWith('gh pr view') && r.includes('state,mergeable,statusCheckRollup')).length
+    // As de-leak-rt #197 went: the quick checks finish, then one job runs for 104 min.
+    w.rollup = [job(1, 'clippy', 1, 2), job(2, 'release contracts', 14)]
+    for (let i = 0; i < 17; i++) await w.clock.advance(5 * MIN)
+    expect(views()).toBe(0)
+    for (let i = 0; i < 7; i++) await w.clock.advance(5 * MIN)
+    w.rollup = [job(1, 'clippy', 1, 2), job(2, 'release contracts', 14, 118), job(3, 'test (windows)', 118)]
+    for (let i = 0; i < 16; i++) await w.clock.advance(5 * MIN)
+    expect(w.runs.some(r => r.includes('gh run cancel'))).toBe(false)
+    expect(w.notifies.some(n => n.includes('CI did not finish'))).toBe(false)
+    expect((await cmd($, 'status')).text).not.toContain('for CI to finish')
+    // GitHub is asked for the rollup once the wait is long, then only when what it last showed has grown old.
+    expect(views()).toBe(2)
+    w.rollup = [job(1, 'clippy', 1, 2), job(2, 'release contracts', 14, 118), job(3, 'test (windows)', 118, 191)]
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(5 * MIN)
+    expect(w.merged).toHaveLength(1)
+  })
+
+  test('a job hung in progress is not cancelled: the runs with no job running are re-run beside it, then the PR is held (1.70.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    // 93 reads in progress though its one started job is done and the other waits for a runner;
+    // 94 is a run of an earlier commit of the branch, which the head's rollup does not show.
+    w.runList = '[{"databaseId": 91, "status": "in_progress"}, {"databaseId": 92, "status": "queued"}, {"databaseId": 93, "status": "in_progress"}, {"databaseId": 94, "status": "in_progress"}]'
+    await planned($, w)
+    await meet($, w)
+    const t0 = w.clock.now()
+    const iso = (minute: number) => new Date(t0 + minute * MIN).toISOString()
+    const NEVER = '0001-01-01T00:00:00Z'
+    const job = (run: number, name: string, status: string, start?: number, end?: number) => ({ __typename: 'CheckRun', name, status, conclusion: end === undefined ? '' : 'SUCCESS', startedAt: start === undefined ? NEVER : iso(start), completedAt: end === undefined ? NEVER : iso(end), detailsUrl: 'https://github.com/o/r/actions/runs/' + run + '/job/' + name.length })
+    w.rollup = [job(91, 'build', 'IN_PROGRESS', 3), job(92, 'deploy', 'QUEUED', 1), job(93, 'lint', 'COMPLETED', 2, 5), job(93, 'test (macos)', 'QUEUED')]
+    for (let i = 0; i < 32; i++) await w.clock.advance(5 * MIN)
+    expect(w.runs.some(r => r.includes('gh run cancel'))).toBe(false)
+    expect(w.notifies.some(n => n.includes('CI did not finish'))).toBe(false)
+    // 160 min after the last check moved (lint, done at minute 5).
+    for (let i = 0; i < 2; i++) await w.clock.advance(5 * MIN)
+    expect(w.runs.some(r => r.startsWith('bash -lc gh run cancel 92'))).toBe(true)
+    expect(w.runs.some(r => r.startsWith('bash -lc gh run cancel 93'))).toBe(true)
+    expect(w.notifies.some(n => n.includes('cancelled and re-ran its runs no runner took (2 runs in progress left running)'))).toBe(true)
+    for (let i = 0; i < 19; i++) await w.clock.advance(5 * MIN)
+    expect(w.notifies.some(n => n.includes('held: add() returns a+b (PR #7): CI did not finish: waited') && n.includes('build still in progress (left running), nothing started or finished for'))).toBe(true)
+    expect(w.runs.some(r => r.includes('gh run cancel 91') || r.includes('gh run cancel 94'))).toBe(false)
+    expect(w.adds.at(-1)).toContain(WT2)
+  })
+
+  test('while gh cannot show the checks nothing is done on the time alone and it is asked every 5 min, not every tick; 160 min on the time decides, and a run in progress is still left (1.70.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    w.runList = '[{"databaseId": 91, "status": "in_progress"}, {"databaseId": 92, "status": "queued"}]'
+    w.rollupFails = true
+    await planned($, w)
+    await meet($, w)
+    const views = () => w.runs.filter(r => r.startsWith('gh pr view') && r.includes('state,mergeable,statusCheckRollup')).length
+    for (let i = 0; i < 49; i++) await w.clock.advance(5 * MIN)
+    expect(w.runs.some(r => r.includes('gh run cancel'))).toBe(false)
+    expect(w.notifies.some(n => n.includes('CI did not finish'))).toBe(false)
+    // 155 min past the 90 at 30 s a tick: 310 ticks, 32 questions.
+    expect(views()).toBeGreaterThan(26)
+    expect(views()).toBeLessThan(36)
+    // Out of sight is not stuck: status does not say so for those 155 min.
+    expect((await cmd($, 'status')).text).not.toContain('for CI to finish')
+    for (let i = 0; i < 2; i++) await w.clock.advance(5 * MIN)
+    expect(w.runs.some(r => r.startsWith('bash -lc gh run cancel 92'))).toBe(true)
+    expect(w.runs.some(r => r.includes('gh run cancel 91'))).toBe(false)
+    expect(w.notifies.some(n => n.includes('cancelled and re-ran its runs no runner took (1 run in progress left running)'))).toBe(true)
   })
 
   test('an idle session never rests long and is never asked to check status: woken, then its milestone blocked', { timeoutMs: 30_000 }, async ($, on) => {
