@@ -28,7 +28,8 @@ import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
 import { drillViewFor } from './drill'
-import { bashWriteRefusal, checkPath, protectedWrite } from './guard'
+import { bashWriteRefusal, checkPath, isInside, lexicalPath, protectedWrite } from './guard'
+import { heredocs, lex, progName, stripPrefix } from './shell'
 import { activityDue, activityOf, statsDays, statsText, summarizeStats } from './stats'
 import type { Activity } from './stats'
 import { addStep, bucketOf, bucketTotal, emptyLedger, isEmpty, modelLabel, modelsText, sumBuckets, takeGoal, type StepUsage, type TokenBucket, type TokenLedger } from './tokens'
@@ -100,6 +101,7 @@ let lastPromptOrigin: string | undefined
 // a /reload-plugins (a deploy reloads sessions whose turn has ended, which a
 // session waiting on a workflow has). Written only when it changes.
 const BG = (sessionId: string) => `bg:${sessionId}`
+const SHELL_AT = (sessionId: string) => `shell:${sessionId}`
 // Names this Claude Code process: set in its environment at the first load,
 // kept by a reload, gone in a new process (a resume, a reboot), where a
 // workflow from before cannot still be running.
@@ -2967,6 +2969,153 @@ const fsCase = new Map<string, boolean>()
 // The shell's folder as CwdChanged last reported it (undefined: the session's folder).
 let shellCwd: string | undefined
 const realCache = new Map<string, string>()
+
+// One git command of a Bash command line: its subcommand and where it lands,
+// as the text gives it. `places` are the folder git runs in (the shell's,
+// followed through cd, pushd, a subshell's end and git -C) and any --git-dir
+// or --work-tree (also as GIT_DIR, GIT_WORK_TREE); undefined stands for a
+// place the text does not give (a $variable, a glob, a command substitution).
+export type GitLanding = { verb: string; places: Array<string | undefined> }
+
+const NOT_IN_TEXT = /[$`*?~]/
+const SHELL_PROGS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'dash'])
+
+function stepInto(from: string | undefined, to: string | undefined): string | undefined {
+  if (to === undefined || NOT_IN_TEXT.test(to)) return undefined
+  if (to.startsWith('/')) return lexicalPath(to, '/')
+  return from === undefined ? undefined : lexicalPath(to, from)
+}
+
+function simpleCommands(command: string): Array<string[] | '(' | ')'> {
+  const out: Array<string[] | '(' | ')'> = []
+  let words: string[] = []
+  const toks = lex(heredocs(command).text)
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i]!
+    if (t.word !== undefined) {
+      words.push(t.word)
+      continue
+    }
+    const op = t.op ?? ''
+    if (/[<>]/.test(op) && !/[<>]&[\d-]+$/.test(op)) {
+      if (toks[i + 1]?.word !== undefined) i++
+      continue
+    }
+    out.push(words)
+    words = []
+    if (op === '(' || op === ')') out.push(op)
+  }
+  out.push(words)
+  return out
+}
+
+function gitLanding(wrapper: string[], assigns: [string, string][], args: string[], dir: string | undefined): GitLanding | undefined {
+  const movedByWrapper = wrapper.some(w => w === '-C' || w.startsWith('--chdir'))
+  let at = movedByWrapper ? undefined : dir
+  const named: Array<string | undefined> = []
+  for (const [name, value] of assigns) if (name === 'GIT_DIR' || name === 'GIT_WORK_TREE') named.push(value)
+  let i = 0
+  for (; i < args.length && args[i]!.startsWith('-'); i++) {
+    const a = args[i]!
+    if (a === '-C') at = stepInto(at, args[++i])
+    else if (a === '-c' || a === '--namespace') i++
+    else if (a === '--git-dir' || a === '--work-tree') named.push(args[++i])
+    else if (a.startsWith('--git-dir=') || a.startsWith('--work-tree=')) named.push(a.slice(a.indexOf('=') + 1))
+  }
+  const verb = args[i]
+  return verb === undefined ? undefined : { verb, places: [at, ...named.map(p => stepInto(at, p))] }
+}
+
+export function gitLandings(command: string, shell: string | undefined, depth = 0): GitLanding[] {
+  const out: GitLanding[] = []
+  if (depth > 3) return out
+  let dir = shell
+  const scopes: Array<string | undefined> = []
+  const one = (ws: string[]) => {
+    if (ws.length === 0) return
+    const { assigns, rest } = stripPrefix(ws)
+    if (rest.length === 0) return
+    const prog = progName(rest[0]!)
+    const args = rest.slice(1)
+    if (prog === 'cd' || prog === 'pushd') {
+      dir = stepInto(dir, args.find(a => !a.startsWith('-')))
+      return
+    }
+    if (prog === 'popd') {
+      dir = undefined
+      return
+    }
+    if (SHELL_PROGS.has(prog)) {
+      const at = args.findIndex(a => /^-[a-z]*c$/.test(a))
+      if (at >= 0 && args[at + 1] !== undefined) out.push(...gitLandings(args[at + 1]!, dir, depth + 1))
+      return
+    }
+    if (prog === 'eval') {
+      out.push(...gitLandings(args.join(' '), dir, depth + 1))
+      return
+    }
+    if (prog === 'find') {
+      args.forEach((a, k) => {
+        if (!/^-(exec|ok)(dir)?$/.test(a)) return
+        const end = args.findIndex((x, j) => j > k && (x === ';' || x === '+'))
+        const kept = dir
+        const runsInEachFilesFolder = a.endsWith('dir')
+        if (runsInEachFilesFolder) dir = undefined
+        one(args.slice(k + 1, end < 0 ? undefined : end))
+        dir = kept
+      })
+      return
+    }
+    if (prog !== 'git') return
+    const landing = gitLanding(ws.slice(0, ws.length - rest.length), assigns, args, dir)
+    if (landing !== undefined) out.push(landing)
+  }
+  for (const step of simpleCommands(command)) {
+    if (step === '(') scopes.push(dir)
+    else if (step !== ')') one(step)
+    else if (scopes.length > 0) dir = scopes.pop()
+  }
+  return out
+}
+
+// The worktree of another milestone of the run that `path` is in: a goal
+// worktree under <root>/worktrees, or its git folder under
+// <root>/.git/worktrees, other than the one being built.
+export function otherGoalWorktree(path: string, repoRoot: string, current: string, caseInsensitive = false): string | undefined {
+  for (const under of [`${repoRoot}/worktrees`, `${repoRoot}/.git/worktrees`]) {
+    if (!isInside(path, under, caseInsensitive) || path.length <= under.length + 1) continue
+    const name = path.slice(under.length + 1).split('/')[0]!
+    const worktree = `${repoRoot}/worktrees/${name}`
+    if (/^goal-/i.test(name) && !isInside(worktree, current, caseInsensitive)) return worktree
+  }
+  return undefined
+}
+
+const MORE_GIT_WRITES: ReadonlySet<string> = new Set(['revert', 'pull', 'clean'])
+
+// The refusal for a Bash command with a git write that lands in the worktree
+// of another milestone of the run, undefined when none does. A place the text
+// does not give counts when the shell stands in such a worktree or the command
+// names one.
+export function otherWorktreeWrite(command: string, shell: string | undefined, view: Pick<LoopView, 'repoRoot' | 'worktree'>, seq: number, caseInsensitive = false): string | undefined {
+  const other = (p: string | undefined) => (p === undefined ? undefined : otherGoalWorktree(p, view.repoRoot, view.worktree, caseInsensitive))
+  const writes = gitLandings(command, shell).filter(l => MORE_GIT_WRITES.has(l.verb) || staleWrite('Bash', { command: `git ${l.verb}` }, view.repoRoot))
+  if (writes.length === 0) return undefined
+  const namedInText = lex(heredocs(command).text).flatMap(t => [...(t.word ?? '').matchAll(/\/[^\s:;,='"]+/g)].map(m => other(lexicalPath(m[0], '/')))).find(w => w !== undefined)
+  const unseen = other(shell) ?? namedInText
+  for (const l of writes) {
+    for (const place of l.places) {
+      const hit = place === undefined ? unseen : other(place)
+      if (hit === undefined) continue
+      const name = hit.split('/').pop()!
+      const was = name.match(/^goal-(\d+)-(.*)$/i)
+      const restarted = was !== null && view.worktree.split('/').pop()!.replace(/^goal-\d+-/i, '') === was[2]
+      const whose = was === null ? 'another milestone of this run' : restarted ? `milestone #${Number(was[1])}, whose line has since restarted as #${seq}` : `milestone #${Number(was[1])}, another line of this run`
+      return `auto-claude milestone: git ${l.verb} here would land in ${hit}, the worktree of ${whose}. A commit or a change made there stays on a branch the run has left or already shipped. The milestone being built is #${seq}, in ${view.worktree}: run it there (git -C ${view.worktree} ${l.verb} ..., or cd ${view.worktree} first). To bring over what the other worktree holds, copy the files, or git -C ${view.worktree} cherry-pick <commit>.`
+    }
+  }
+  return undefined
+}
 let protectedCache: { key: string; at: number; globs: string[] } | undefined
 const PROTECTED_TTL_MS = 5 * 60_000
 
@@ -2978,6 +3127,12 @@ async function caseInsensitiveAt($: EngineInterface, dir: string): Promise<boole
   const ci = up !== dir && (await $.fs.exists(up).catch(() => false))
   fsCase.set(dir, ci)
   return ci
+}
+
+async function landsElsewhere($: EngineInterface, input: Record<string, unknown>, view: LoopView): Promise<string | undefined> {
+  if (input.tool !== 'Bash' || typeof input.command !== 'string' || !/\bgit\b/.test(input.command)) return undefined
+  const shell = (input.agentId === undefined ? shellCwd : undefined) ?? (await $.session.cwd().catch(() => undefined))
+  return otherWorktreeWrite(input.command, shell, view, (await readLoop($, view.repoRoot))?.seq ?? 0, await caseInsensitiveAt($, view.repoRoot))
 }
 
 // The real path of `p`: the longest prefix that exists, with its symbolic links
@@ -3171,6 +3326,8 @@ export const register: Register = (on, options) => {
     // A reload while a workflow runs: the session still waits on it.
     const bg = (await $.store.get(BG(await $.session.id())).catch(() => undefined)) as { since?: unknown; process?: unknown } | undefined
     if (typeof bg?.since === 'number' && bg.process === (await processToken($))) watch.backgroundSince = bg.since
+    const stood = (await $.store.get(SHELL_AT(await $.session.id())).catch(() => undefined)) as { at?: unknown; process?: unknown } | undefined
+    shellCwd = typeof stood?.at === 'string' && stood.process === (await processToken($)) ? stood.at : undefined
     tickNow = () => tick($, caps, pollMs)
     setOnFinish(() => {
       $.clock.after(100, () => void tick($, caps, pollMs))
@@ -3276,7 +3433,10 @@ export const register: Register = (on, options) => {
   // Where the shell stands, for relative Bash writes (1.22.0).
   on('classic.CwdChanged', async ($, e, next) => {
     const to = (e as { new_cwd?: unknown }).new_cwd
-    if (typeof to === 'string' && to.startsWith('/') && (e as { agent_id?: unknown }).agent_id === undefined) shellCwd = to
+    if (typeof to === 'string' && to.startsWith('/') && (e as { agent_id?: unknown }).agent_id === undefined) {
+      shellCwd = to
+      await $.store.set(SHELL_AT(await $.session.id()), { at: to, process: await processToken($) }).catch(() => undefined)
+    }
     return next(e)
   })
 
@@ -3425,7 +3585,8 @@ export const register: Register = (on, options) => {
     const runOn = owns(r) && r!.sessionId === (await $.session.id())
     if (view === null && !runOn) return next(e)
     const input = e as unknown as Record<string, unknown>
-    let refusal = guardRefusal(input, view, runOn)
+    let refusal = loopViewNow === null ? undefined : await landsElsewhere($, input, loopViewNow)
+    refusal ??= guardRefusal(input, view, runOn)
     const stale = view === null && runOn ? staleTurn(await readLoop($, r!.root)) : undefined
     if (refusal === undefined && stale !== undefined && staleWrite(e.tool, input, r!.root)) {
       refusal = `${stale} Writes are refused here and in that milestone's worktree${kickoffWorktree() !== undefined ? ` ${kickoffWorktree()}` : ''}: a commit made there lands on a branch its PR already has a head for. Tell the person what it would have changed, and why it does not apply now.`

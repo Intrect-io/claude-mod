@@ -8,6 +8,7 @@ import { bashWriteRefusal, checkBash, checkPath, deploysSomething, lexicalPath, 
 import { drillViewFor } from './drill'
 import { guardRefusal, maxBranchSeq, serial } from './loop'
 import { bashEffects, shellWrites } from './shell'
+import { gitLandings, otherGoalWorktree, otherWorktreeWrite } from './register'
 import type { ShipState } from '../types'
 import { ciEvent, cycleLine, DAY_MS, dayCapHit, dueSources, eventLines, failedRuns, issueEvent, lineGhIssues, MAX_EVENT_LINES, nextRunBlock, nextTimers, openIssues, recentMerges, sourcesOf, withCycle } from './standby'
 import { hostLoadWait } from './plan'
@@ -2474,5 +2475,103 @@ describe('planning reminders leave a working planner alone (1.69.0)', () => {
     expect(stallOf(r(1), { ...facts, planWorking: true })).toBeUndefined()
     // What stallFacts supplies once something has moved: a planning record is never called idle.
     expect(stallOf(r(1), { ...facts, planWorking: true, idleMs: 2 * H })).toBeUndefined()
+  })
+})
+
+describe('git writes land in the worktree being built, not in another milestone\'s (1.71.0)', () => {
+  const OLD = '/repo/worktrees/goal-01-add-returns-a-b'
+  const CUR = '/repo/worktrees/goal-02-add-returns-a-b'
+  const OLD_GIT = '/repo/.git/worktrees/goal-01-add-returns-a-b'
+  // null: the shell's folder is not known.
+  const lands = (command: string, shell: string | null = CUR) => gitLandings(command, shell ?? undefined).map(l => `${l.verb}@${l.places.map(p => p ?? '?').join(',')}`)
+  const refused = (command: string, shell: string | null = CUR) => otherWorktreeWrite(command, shell ?? undefined, { repoRoot: '/repo', worktree: CUR }, 2)
+
+  test('where a git command lands is followed through the shell folder, cd, a subshell, git -C, --git-dir, --work-tree and a nested shell (1.71.0)', () => {
+    expect(lands('git commit -m x', OLD)).toEqual([`commit@${OLD}`])
+    expect(lands(`git -C ${OLD} add -A`)).toEqual([`add@${OLD}`])
+    expect(lands(`cd ${OLD} && git commit -m x`)).toEqual([`commit@${OLD}`])
+    expect(lands('cd ../goal-01-add-returns-a-b && git add -A')).toEqual([`add@${OLD}`])
+    expect(lands('cd src && git -C .. -C ../goal-01-add-returns-a-b/pkg stash')).toEqual([`stash@${OLD}/pkg`])
+    // A subshell's cd ends with it; a brace group's does not.
+    expect(lands(`(cd ${OLD}; git log -1); git commit -m x`)).toEqual([`log@${OLD}`, `commit@${CUR}`])
+    expect(lands(`{ cd ${OLD}; git add -A; }; git commit -m x`)).toEqual([`add@${OLD}`, `commit@${OLD}`])
+    expect(lands(`if true; then cd ${OLD}; git stash; fi`)).toEqual([`stash@${OLD}`])
+    expect(lands(`git --git-dir=${OLD_GIT} --work-tree ${OLD} commit -m x`)).toEqual([`commit@${CUR},${OLD_GIT},${OLD}`])
+    expect(lands(`GIT_DIR=${OLD_GIT} git -c user.name=x commit -m x`)).toEqual([`commit@${CUR},${OLD_GIT}`])
+    expect(lands(`bash -c "cd ${OLD} && git commit -m x"`)).toEqual([`commit@${OLD}`])
+    expect(lands(`bash -lc 'git -C ${OLD} reset --hard'`)).toEqual([`reset@${OLD}`])
+    expect(lands(`eval "git -C ${OLD} rm a.txt"`)).toEqual([`rm@${OLD}`])
+    expect(lands(`git -C ${OLD} diff | git -C ${CUR} apply`)).toEqual([`diff@${OLD}`, `apply@${CUR}`])
+    // Several lines, shell keywords, and a command that runs git for another.
+    expect(lands(`cd ${OLD}\ngit add -A\ngit commit -m x`)).toEqual([`add@${OLD}`, `commit@${OLD}`])
+    expect(lands(`if cd ${OLD}; then git commit -m x; fi`)).toEqual([`commit@${OLD}`])
+    expect(lands(`for f in a b; do git -C ${OLD} add $f; done`)).toEqual([`add@${OLD}`])
+    expect(lands(`time git -C ${OLD} commit -m x`)).toEqual([`commit@${OLD}`])
+    expect(lands(`echo a | xargs git -C ${OLD} add`)).toEqual([`add@${OLD}`])
+    expect(lands(`find . -name '*.ts' -exec git -C ${OLD} add {} +`)).toEqual([`add@${OLD}`])
+    expect(lands(`cd ${OLD} && find . -name '*.ts' -exec git add {} \\; && git status`)).toEqual([`add@${OLD}`, `status@${OLD}`])
+    expect(lands(`find ${OLD} -name '*.ts' -execdir git add {} +`)).toEqual(['add@?'])
+    expect(lands(`find . -name '*.ts' -exec grep -l git {} +`)).toEqual([])
+    // What the text does not give is not guessed.
+    expect(lands('git -C "$OLD" commit -m x')).toEqual(['commit@?'])
+    expect(lands('cd "$(git rev-parse --show-toplevel)" && git commit -m x')).toEqual(['commit@?'])
+    expect(lands('cd ../goal-01* && git add -A')).toEqual(['add@?'])
+    expect(lands(`pushd ${OLD} && git stash && popd && git stash`)).toEqual([`stash@${OLD}`, 'stash@?'])
+    expect(lands(`env -C ${OLD} git commit -m x`)).toEqual(['commit@?'])
+    expect(lands('git add -A', null)).toEqual(['add@?'])
+    expect(lands('cd src && git add -A', null)).toEqual(['add@?'])
+    // Text that is not a command: a quoted string, a redirect's target, a heredoc's body.
+    expect(lands(`echo "cd ${OLD} && git commit -m x" > notes.txt`)).toEqual([])
+    expect(lands(`cat <<EOF > plan.md\ncd ${OLD} && git commit -m x\nEOF`)).toEqual([])
+    expect(lands(`git commit -m "moved from ${OLD}" 2>&1 | tail -1`)).toEqual([`commit@${CUR}`])
+  })
+
+  test('another milestone\'s worktree is a goal worktree of the run, or its git folder, other than the one being built (1.71.0)', () => {
+    expect(otherGoalWorktree(`${OLD}/src/add.py`, '/repo', CUR)).toBe(OLD)
+    expect(otherGoalWorktree(OLD, '/repo', CUR)).toBe(OLD)
+    expect(otherGoalWorktree(`${OLD_GIT}/index`, '/repo', CUR)).toBe(OLD)
+    expect(otherGoalWorktree(`${CUR}/src`, '/repo', CUR)).toBeUndefined()
+    expect(otherGoalWorktree('/repo/.git/worktrees/goal-02-add-returns-a-b', '/repo', CUR)).toBeUndefined()
+    // The main checkout and a worktree the run did not make are other rules' business.
+    expect(otherGoalWorktree('/repo/src', '/repo', CUR)).toBeUndefined()
+    expect(otherGoalWorktree('/repo/worktrees', '/repo', CUR)).toBeUndefined()
+    expect(otherGoalWorktree('/repo/worktrees/fold-fix/src', '/repo', CUR)).toBeUndefined()
+    expect(otherGoalWorktree('/elsewhere/worktrees/goal-01-add-returns-a-b', '/repo', CUR)).toBeUndefined()
+    expect(otherGoalWorktree('/REPO/worktrees/goal-01-add-returns-a-b', '/repo', CUR)).toBeUndefined()
+    expect(otherGoalWorktree('/REPO/worktrees/goal-01-add-returns-a-b', '/repo', CUR, true)).toBeDefined()
+    expect(otherGoalWorktree('/REPO/WORKTREES/GOAL-02-ADD-RETURNS-A-B/src', '/repo', CUR, true)).toBeUndefined()
+  })
+
+  test('a git write that lands in another milestone\'s worktree is refused with where the work goes; reads, and writes that land in the current one, are not (1.71.0)', () => {
+    const why = refused('git commit -m x', OLD)
+    expect(why).toContain(`git commit here would land in ${OLD}, the worktree of milestone #1, whose line has since restarted as #2`)
+    expect(why).toContain(`The milestone being built is #2, in ${CUR}`)
+    expect(why).toContain(`git -C ${CUR} commit ...`)
+    expect(why).toContain(`git -C ${CUR} cherry-pick <commit>`)
+    expect(refused('git -C /repo/worktrees/goal-07-sub-returns-a-b stash')).toContain('the worktree of milestone #7, another line of this run')
+    for (const verb of ['commit -m x', 'add -A', 'cherry-pick abc1234', 'am 0001.patch', 'apply fix.patch', 'merge topic', 'rebase main', 'stash', 'restore --staged a.txt', 'reset --soft HEAD~1', 'rm a.txt', 'mv a.txt b.txt', 'checkout -b side', 'switch main', 'revert HEAD', 'pull', 'clean -fd']) {
+      expect(refused(`git -C ${OLD} ${verb}`)).toContain(`git -C ${CUR} ${verb.split(' ')[0]} ...`)
+      expect(refused(`git --git-dir=${OLD_GIT} ${verb}`)).toContain(OLD)
+      expect(refused(`git -C ${CUR} ${verb}`, OLD)).toBeUndefined()
+    }
+    for (const read of ['log --oneline -3', 'diff', 'status --short', 'show HEAD', 'rev-parse HEAD', 'format-patch -1 --stdout']) expect(refused(`git -C ${OLD} ${read}`, OLD)).toBeUndefined()
+    // Bringing the old worktree's work over lands in the current one.
+    expect(refused(`cd ${CUR} && git commit -m x`, OLD)).toBeUndefined()
+    expect(refused(`cp ${OLD}/add.py ${CUR}/add.py && git -C ${CUR} add add.py`, OLD)).toBeUndefined()
+    expect(refused(`cp ${OLD}/add.py . && git add add.py`)).toBeUndefined()
+    expect(refused(`git -C ${OLD} diff | git -C ${CUR} apply`, OLD)).toBeUndefined()
+    expect(refused(`git -C ${OLD} log -1 && git -C ${CUR} commit -m x`, OLD)).toBeUndefined()
+    expect(refused(`(cd ${OLD}; git log -1); git commit -m "moved from ${OLD}"`)).toBeUndefined()
+    expect(refused(`ls ${OLD} && grep -rn git ${OLD}/README.md`, OLD)).toBeUndefined()
+    // A place the text does not give: refused when the shell stands in another milestone's worktree or the command names one.
+    expect(refused('git -C "$W" commit -m x')).toBeUndefined()
+    expect(refused('cd "$(git rev-parse --show-toplevel)" && git commit -m x')).toBeUndefined()
+    expect(refused('cd "$(git rev-parse --show-toplevel)" && git commit -m x', OLD)).toContain(OLD)
+    expect(refused(`W=${OLD}; git -C "$W" commit -m x`)).toContain(OLD)
+    expect(refused('git add -A', null)).toBeUndefined()
+    expect(refused(`cat ${OLD}/notes.md; git add -A`, null)).toContain(OLD)
+    expect(refused(`find ${OLD} -name '*.ts' -execdir git add {} +`)).toContain(OLD)
+    expect(refused(`cd ${OLD}\ngit add -A\ngit commit -m x`)).toContain(`git add here would land in ${OLD}`)
+    expect(refused(`cd ${OLD}\ngit log -3\ncd ${CUR}\ngit commit -m x`)).toBeUndefined()
   })
 })
