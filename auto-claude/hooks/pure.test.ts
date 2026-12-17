@@ -257,6 +257,38 @@ describe('ship', () => {
     expect(ciAction({ ...item, note: 'push failed' }, 500 * MIN, true)).toBeUndefined()
   })
 
+  // The three PRs held on 2026-12-16 while their last job still ran: minutes
+  // since that midnight, as the goal-loop logs and GitHub's job times give them.
+  const HELD_MOVING = [
+    { pr: 'de-leak-rt#196', since: 609.75, rerunAt: 699.75, now: 789.9, jobs: [['test (v030)', 641.5, 644.5], ['clippy', 700.4, 700.8], ['rustfmt', 701.8, 704.8], ['cargo-audit', 759.5, 759.9], ['test', 760.1, 763.75], ['release contracts', 764.8, 825.7]] },
+    { pr: 'de-leak-rt#197', since: 790.05, rerunAt: 880.05, now: 970.1, jobs: [['clippy', 880.7, 881.2], ['rustfmt', 882.2, 885.25], ['test', 897.6, 902.3], ['release contracts', 903.3, 1007.4], ['cargo-audit', 903.8, 904.25]] },
+    { pr: 'de-artifact#657', since: 1297.3, rerunAt: 1387.3, now: 1477.3, jobs: [['rustfmt', 1387.6, 1389], ['test', 1387.8, 1435], ['clippy', 1398, 1401.2], ['test (macos)', 1406.6, 1423.6], ['test (linux)', 1401.2, 1434.9], ['test (windows)', 1401.2, 1515.6]] },
+  ] as const
+  const DAY0 = Date.parse('2026-12-16T00:00:00Z')
+  const at = (minute: number) => new Date(DAY0 + minute * MIN).toISOString()
+  // What gh pr view --json state,mergeable,statusCheckRollup prints of those jobs at minute `now`.
+  const viewAt = (jobs: ReadonlyArray<readonly [string, number, number]>, now: number) =>
+    JSON.stringify({
+      state: 'OPEN',
+      mergeable: 'MERGEABLE',
+      statusCheckRollup: jobs.map(([name, start, end]) => ({
+        __typename: 'CheckRun',
+        name,
+        status: now < start ? 'QUEUED' : now >= end ? 'COMPLETED' : 'IN_PROGRESS',
+        conclusion: now >= end ? 'SUCCESS' : '',
+        startedAt: now >= start ? at(start) : '0001-01-01T00:00:00Z',
+        completedAt: now >= end ? at(end) : '0001-01-01T00:00:00Z',
+      })),
+    })
+
+  test('the three PRs held on 2026-12-16 while a job still ran are not held: a check started or finished recently (1.70.0)', () => {
+    for (const p of HELD_MOVING) {
+      const item = { state: 'ci' as const, since: DAY0 + p.since * MIN, rerunAt: DAY0 + p.rerunAt * MIN }
+      expect(ciAction(item, DAY0 + p.now * MIN, false)).toBe('hold')
+      expect(ciAction(item, DAY0 + p.now * MIN, false, viewAt(p.jobs, p.now))).toBeUndefined()
+    }
+  })
+
   test('hold causes are classed, so one cause holding two milestones in a row stops the run', () => {
     expect(causeOf('CI did not finish: waited 180 min, re-run once')).toBe('ci-stuck')
     expect(causeOf('stuck at push for 10 checks: push failed: Permission denied (publickey)')).toBe('auth')

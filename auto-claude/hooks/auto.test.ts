@@ -1763,6 +1763,35 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect(w.adds.at(-1)).toContain(WT2)
   })
 
+  test('a CI whose jobs keep starting and finishing is neither re-run nor held, and its running job is not cancelled (1.70.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    w.runList = '[{"databaseId": 91, "status": "in_progress"}]'
+    await planned($, w)
+    await meet($, w)
+    const t0 = w.clock.now()
+    const iso = (minute: number) => new Date(t0 + minute * MIN).toISOString()
+    const NEVER = '0001-01-01T00:00:00Z'
+    const job = (id: number, name: string, start: number, end?: number) => ({ __typename: 'CheckRun', name, status: end === undefined ? 'IN_PROGRESS' : 'COMPLETED', conclusion: end === undefined ? '' : 'SUCCESS', startedAt: iso(start), completedAt: end === undefined ? NEVER : iso(end), detailsUrl: 'https://github.com/o/r/actions/runs/91/job/' + id })
+    const views = () => w.runs.filter(r => r.startsWith('gh pr view') && r.includes('state,mergeable,statusCheckRollup')).length
+    // As de-leak-rt #197 went: the quick checks finish, then one job runs for 104 min.
+    w.rollup = [job(1, 'clippy', 1, 2), job(2, 'release contracts', 14)]
+    for (let i = 0; i < 17; i++) await w.clock.advance(5 * MIN)
+    expect(views()).toBe(0)
+    for (let i = 0; i < 7; i++) await w.clock.advance(5 * MIN)
+    w.rollup = [job(1, 'clippy', 1, 2), job(2, 'release contracts', 14, 118), job(3, 'test (windows)', 118)]
+    for (let i = 0; i < 16; i++) await w.clock.advance(5 * MIN)
+    expect(w.runs.some(r => r.includes('gh run cancel'))).toBe(false)
+    expect(w.notifies.some(n => n.includes('CI did not finish'))).toBe(false)
+    // GitHub is asked for the rollup once the wait is long, then only when what it last showed has grown old.
+    expect(views()).toBe(2)
+    w.rollup = [job(1, 'clippy', 1, 2), job(2, 'release contracts', 14, 118), job(3, 'test (windows)', 118, 191)]
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(5 * MIN)
+    expect(w.merged).toHaveLength(1)
+  })
+
   test('an idle session never rests long and is never asked to check status: woken, then its milestone blocked', { timeoutMs: 30_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
