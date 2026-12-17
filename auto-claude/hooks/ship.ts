@@ -125,7 +125,7 @@ export function mergeable(json: string): { open: boolean; merged: boolean; confl
   }
 }
 
-type RollupRow = { name?: string; context?: string; status?: string; state?: string }
+type RollupRow = { name?: string; context?: string; status?: string; state?: string; conclusion?: string; startedAt?: string | null; completedAt?: string | null; detailsUrl?: string }
 function rollupOf(json: string): RollupRow[] | undefined {
   try {
     const v = JSON.parse(json) as { statusCheckRollup?: RollupRow[] }
@@ -351,23 +351,109 @@ export const CI_STUCK_MS = 90 * 60_000
 // will take it: no need to wait the whole CI_STUCK_MS.
 export const CI_QUEUED_MS = 30 * 60_000
 
+// A CI is moving while one of its checks started or finished this recently,
+// however long the PR has waited. On 2026-12-16 the longest silence of a CI
+// that then went green was 103 min (de-leak-rt #197, its last job running
+// alone); this leaves half as much again.
+export const CI_QUIET_MS = 160 * 60_000
+
+// A CI still not done this long after its PR entered CI is held though its
+// checks keep moving (a check that retries itself for good).
+export const CI_MAX_MS = 24 * 60 * 60_000
+
+// How often GitHub is asked again for a PR's checks while it cannot show them.
+export const CI_ASK_MS = 5 * 60_000
+
+const CHECK_NOT_TAKEN: ReadonlySet<string> = new Set(['QUEUED', 'WAITING', 'PENDING', 'REQUESTED'])
+// gh prints the zero time (year 1) for a check that has not finished.
+function checkTime(iso: string | null | undefined): number | undefined {
+  const t = typeof iso === 'string' ? Date.parse(iso) : Number.NaN
+  return Number.isFinite(t) && t > 0 ? t : undefined
+}
+
+// When a check of the PR last started or finished, as gh pr view --json
+// statusCheckRollup shows it: 0 when none has, undefined when the text is not
+// that JSON. A check no runner has taken has not started, whatever time it
+// carries, and a cancelled one did not finish (the driver's own re-run cancels).
+export function ciActivity(view: string): number | undefined {
+  const rows = rollupOf(view)
+  if (rows === undefined) return undefined
+  let last = 0
+  for (const c of rows) {
+    if (c.status !== undefined && c.status !== '' ? CHECK_NOT_TAKEN.has(c.status) : c.state === 'EXPECTED') continue
+    if (c.conclusion === 'CANCELLED') continue
+    for (const t of [checkTime(c.startedAt), checkTime(c.completedAt)]) if (t !== undefined && t > last) last = t
+  }
+  return last
+}
+
+// The GitHub Actions runs that JSON names with none of their jobs in progress,
+// by run id: the ones a re-run may cancel. A run it does not name (one of an
+// earlier commit of the branch) is not among them. undefined when the text is
+// not that JSON or a check in progress names no run: any run may then be its.
+export function idleRuns(view: string): Set<string> | undefined {
+  const rows = rollupOf(view)
+  if (rows === undefined) return undefined
+  const named = new Set<string>()
+  const busy = new Set<string>()
+  for (const c of rows) {
+    const id = /\/actions\/runs\/(\d+)(?:\/|$)/.exec(c.detailsUrl ?? '')?.[1]
+    if (c.status === 'IN_PROGRESS') {
+      if (id === undefined) return undefined
+      busy.add(id)
+    }
+    if (id !== undefined) named.add(id)
+  }
+  return new Set([...named].filter(id => !busy.has(id)))
+}
+
+// The checks in progress in that JSON, by name.
+export function checksInProgress(view: string): string[] {
+  return (rollupOf(view) ?? []).filter(c => c.status === 'IN_PROGRESS').map(rowName)
+}
+
+// What the driver last saw of the PR's checks still shows a moving CI.
+export function ciMoving(item: Pick<ShipItem, 'ciActiveAt'>, now: number): boolean {
+  return item.ciActiveAt !== undefined && now - item.ciActiveAt < CI_QUIET_MS
+}
+
+// gh could not show the PR's checks when last asked, and the time waited does
+// not decide without them yet.
+function ciBlind(item: Pick<ShipItem, 'since' | 'rerunAt' | 'ciBlindAt'>, now: number): boolean {
+  return item.ciBlindAt !== undefined && now - (item.rerunAt ?? item.since) < CI_STUCK_MS + CI_QUIET_MS
+}
+
 // The in-flight PR waiting past CI_STUCK_MS (since it was opened or its CI
-// last re-run), with how long, else undefined.
+// last re-run) with no check seen to start or finish lately and its checks
+// not out of sight, or past CI_MAX_MS whatever they do, with how long, else
+// undefined.
 export function ciStuck(r: Pick<AutoRecord, 'ships'>, now: number): { pr?: number; minutes: number } | undefined {
   const item = inFlight(r.ships)
   if (item?.state !== 'ci' || item.note !== undefined) return undefined
   const from = item.rerunAt ?? item.since
-  if (now - from < CI_STUCK_MS) return undefined
+  if (now - item.since < CI_MAX_MS && (now - from < CI_STUCK_MS || ciMoving(item, now) || ciBlind(item, now))) return undefined
   return { pr: item.pr, minutes: Math.round((now - item.since) / 60_000) }
 }
 
 // What to do about a PR whose CI does not finish: re-run it once (cancelling
-// what is queued), then hold it. `allQueued`: gh run list shows every run still queued.
-export function ciAction(item: Pick<ShipItem, 'state' | 'since' | 'rerunAt' | 'note'>, now: number, allQueued: boolean): 'rerun' | 'hold' | undefined {
+// what no runner took), then hold it. `allQueued`: gh run list shows every
+// run still queued. `view`: what gh pr view --json state,mergeable,statusCheckRollup
+// prints; while it shows a check started or finished within CI_QUIET_MS the CI
+// is moving and nothing is done. Without it the time waited decides alone. A
+// text that is not that JSON says nothing either way: unless every run is
+// queued (no job can be running), nothing is done on it for CI_QUIET_MS more,
+// then the time waited decides. Past CI_MAX_MS it is held whatever its checks do.
+export function ciAction(item: Pick<ShipItem, 'state' | 'since' | 'rerunAt' | 'note' | 'ciActiveAt'>, now: number, allQueued: boolean, view?: string): 'rerun' | 'hold' | undefined {
   if (item.state !== 'ci' || item.note !== undefined) return undefined
+  if (now - item.since >= CI_MAX_MS) return 'hold'
   const from = item.rerunAt ?? item.since
   const waited = now - from
   if (waited < CI_STUCK_MS && !(allQueued && waited >= CI_QUEUED_MS)) return undefined
+  if (ciMoving(item, now)) return undefined
+  if (view !== undefined) {
+    const last = ciActivity(view)
+    if (last === undefined ? !allQueued && waited < CI_STUCK_MS + CI_QUIET_MS : last > 0 && now - last < CI_QUIET_MS) return undefined
+  }
   return item.rerunAt === undefined ? 'rerun' : 'hold'
 }
 

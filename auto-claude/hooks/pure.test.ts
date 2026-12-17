@@ -26,6 +26,7 @@ import { age, liveLabel } from './live'
 import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
+import { checksInProgress, ciActivity, ciStuck, idleRuns } from './ship'
 import { awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
@@ -287,6 +288,125 @@ describe('ship', () => {
       expect(ciAction(item, DAY0 + p.now * MIN, false)).toBe('hold')
       expect(ciAction(item, DAY0 + p.now * MIN, false, viewAt(p.jobs, p.now))).toBeUndefined()
     }
+  })
+
+  const rollup = (...rows: Array<Record<string, unknown>>) => JSON.stringify({ state: 'OPEN', statusCheckRollup: rows })
+  const NEVER = '0001-01-01T00:00:00Z'
+  const LATER = 1e9
+
+  test('a check counts once a runner took it: a queued one, the zero time and a time that does not parse do not (1.70.0)', () => {
+    expect(ciActivity('GraphQL: API rate limit exceeded')).toBeUndefined()
+    expect(ciActivity('{"state":"OPEN"}')).toBeUndefined()
+    expect(ciActivity(rollup())).toBe(0)
+    expect(ciActivity(rollup({ status: 'QUEUED', startedAt: at(10), completedAt: NEVER }))).toBe(0)
+    expect(ciActivity(rollup({ status: 'IN_PROGRESS', startedAt: at(10), completedAt: NEVER }))).toBe(DAY0 + 10 * MIN)
+    expect(ciActivity(rollup({ status: 'IN_PROGRESS', startedAt: at(10), completedAt: null }, { status: 'COMPLETED', startedAt: at(4), completedAt: at(12) }, { status: 'COMPLETED', startedAt: 'soon', completedAt: 12 }))).toBe(DAY0 + 12 * MIN)
+    // A commit status carries a state and the time it was reported.
+    expect(ciActivity(rollup({ __typename: 'StatusContext', context: 'deploy', state: 'PENDING', startedAt: at(7) }))).toBe(DAY0 + 7 * MIN)
+    expect(ciActivity(rollup({ __typename: 'StatusContext', context: 'required', state: 'EXPECTED', startedAt: at(7) }))).toBe(0)
+    // A cancelled check did not finish: the driver's own re-run cancels, and that is not the CI moving.
+    expect(ciActivity(rollup({ status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: at(4), completedAt: at(6) }, { status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: at(90), completedAt: at(91) }))).toBe(DAY0 + 6 * MIN)
+  })
+
+  test('with the rollup, a hung job and a CI dead after one check are still re-run then held, and an answer that is not the rollup waits 160 min more (1.70.0)', () => {
+    const item = { state: 'ci' as const, since: DAY0 }
+    const act = (it: Parameters<typeof ciAction>[0], minute: number, view?: string, allQueued = false) => ciAction(it, DAY0 + minute * MIN, allQueued, view)
+    const hung = viewAt([['build', 3, LATER]], 500)
+    expect(act(item, 162, hung)).toBeUndefined()
+    expect(act(item, 163, hung)).toBe('rerun')
+    expect(act({ ...item, rerunAt: DAY0 + 163 * MIN }, 252, hung)).toBeUndefined()
+    expect(act({ ...item, rerunAt: DAY0 + 163 * MIN }, 253, hung)).toBe('hold')
+    const dead = viewAt([['lint', 2, 5], ['test (macos)', LATER, LATER]], 500)
+    expect(act(item, 164, dead)).toBeUndefined()
+    expect(act(item, 165, dead)).toBe('rerun')
+    // No runner took any: the time a queued check carries is when it was queued.
+    const queued = rollup({ status: 'QUEUED', startedAt: at(1), completedAt: NEVER })
+    expect(act(item, 29, queued, true)).toBeUndefined()
+    expect(act(item, 31, queued, true)).toBe('rerun')
+    expect(act(item, 90, queued)).toBe('rerun')
+    // No check a runner took is not a check that moved at the epoch.
+    expect(ciAction({ state: 'ci', since: 0 }, 90 * MIN, false, rollup())).toBe('rerun')
+    // gh run list showed every run queued: no job can be running, so the rollup is not needed.
+    expect(act(item, 31, '', true)).toBe('rerun')
+    expect(act(item, 249, '')).toBeUndefined()
+    expect(act(item, 250, '')).toBe('rerun')
+    expect(act({ ...item, rerunAt: DAY0 + 250 * MIN }, 499, '')).toBeUndefined()
+    expect(act({ ...item, rerunAt: DAY0 + 250 * MIN }, 500, '')).toBe('hold')
+    // What was last seen holds until it is 160 min old, with nothing asked.
+    expect(act({ ...item, ciActiveAt: DAY0 + 100 * MIN }, 259)).toBeUndefined()
+    expect(act({ ...item, ciActiveAt: DAY0 + 100 * MIN }, 260)).toBe('rerun')
+    expect(act({ ...item, note: 'push failed' }, 500, hung)).toBeUndefined()
+  })
+
+  test('a CI whose checks keep moving for good is held 24 h after its PR entered CI, and reads as stuck from then (1.70.0)', () => {
+    const item = { state: 'ci' as const, since: DAY0, pr: 7 }
+    const stuck = (it: typeof item & { ciActiveAt?: number }, minute: number) => ciStuck({ ships: [it] } as unknown as Parameters<typeof ciStuck>[0], DAY0 + minute * MIN)
+    let acted = 0
+    // A check that starts again every 30 min, looked at every minute for a week.
+    for (let now = 1; now < 7 * 24 * 60; now++) {
+      const view = viewAt([['flaky', now - (now % 30), LATER]], now)
+      const kept = { ...item, ciActiveAt: ciActivity(view) }
+      const action = ciAction(item, DAY0 + now * MIN, false, view)
+      expect(action).toBe(now < 24 * 60 ? undefined : 'hold')
+      expect(stuck(kept, now) !== undefined).toBe(now >= 24 * 60)
+      if (action !== undefined) acted++
+    }
+    expect(acted).toBe(6 * 24 * 60)
+  })
+
+  test('the runs a re-run may cancel are those the rollup names with no job in progress; a check in progress that names no run leaves none (1.70.0)', () => {
+    const job = (status: string, url: string, name = 'build') => ({ __typename: 'CheckRun', name, status, detailsUrl: url })
+    const RUN = 'https://github.com/o/r/actions/runs/'
+    expect(idleRuns('')).toBeUndefined()
+    expect([...(idleRuns(rollup()) ?? ['?'])]).toEqual([])
+    expect([...(idleRuns(rollup(job('COMPLETED', RUN + '90/job/1'), job('QUEUED', RUN + '92/job/3'))) ?? ['?'])]).toEqual(['90', '92'])
+    // 91 has a job in progress beside a finished one; 93 has one done and one waiting for a runner.
+    expect([...(idleRuns(rollup(job('COMPLETED', RUN + '91/job/1'), job('IN_PROGRESS', RUN + '91/job/2'), job('COMPLETED', RUN + '93/job/4'), job('QUEUED', RUN + '93/job/5'), job('IN_PROGRESS', RUN + '95'))) ?? ['?'])]).toEqual(['93'])
+    expect(idleRuns(rollup(job('QUEUED', RUN + '92/job/3'), job('IN_PROGRESS', 'https://ci.example.com/builds/7')))).toBeUndefined()
+    expect(checksInProgress(rollup(job('IN_PROGRESS', 'u', 'build'), job('COMPLETED', 'u', 'lint'), job('IN_PROGRESS', 'u', 'test (macos)')))).toEqual(['build', 'test (macos)'])
+    expect(checksInProgress('')).toEqual([])
+  })
+
+  test('ciStuck says stuck exactly when ciAction acts past 90 min, over CIs that move, hang and die, seen and out of sight (1.70.0)', () => {
+    let seed = 20261217
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32
+    let acted = 0
+    let quiet = 0
+    for (let i = 0; i < 60; i++) {
+      // Two to five jobs one after another; in every third CI the last hangs, in every third it is never taken.
+      let t = 0
+      const count = 2 + Math.floor(rnd() * 4)
+      const jobs = [...Array(count)].map((_, k) => {
+        const start = t + 5 + rnd() * 80
+        t = start + 3 + rnd() * 147
+        const last = k === count - 1
+        return ['job' + k, last && i % 3 === 2 ? LATER : start, last && i % 3 !== 0 ? LATER : t] as [string, number, number]
+      })
+      let item: { state: 'ci'; since: number; rerunAt?: number; ciActiveAt?: number; ciBlindAt?: number; pr: number } = { state: 'ci', since: DAY0, pr: 7 }
+      // In every fourth CI gh cannot show the checks from minute 60 to 400.
+      const blind = (now: number) => i % 4 === 3 && now >= 60 && now < 400
+      for (let now = 1; now < 24 * 60; now++) {
+        if (jobs.every(j => now >= j[2])) break
+        const ms = DAY0 + now * MIN
+        const view = blind(now) ? '' : viewAt(jobs, now)
+        // As register.ts does: the rollup is read once the time waited would act, and what it shows (or that it showed nothing) is kept.
+        let action = ciAction(item, ms, false)
+        if (action !== undefined) {
+          action = ciAction(item, ms, false, view)
+          const last = ciActivity(view)
+          if (action === undefined) item = last !== undefined ? { ...item, ciActiveAt: last, ciBlindAt: undefined } : { ...item, ciBlindAt: ms }
+          else item = { ...item, ciBlindAt: undefined }
+        }
+        const stuck = ciStuck({ ships: [item] } as unknown as Parameters<typeof ciStuck>[0], ms)
+        expect(stuck !== undefined).toBe(action !== undefined)
+        if (action === undefined) quiet++
+        else acted++
+        if (action === 'hold') break
+        if (action === 'rerun') item = { ...item, rerunAt: ms }
+      }
+    }
+    expect(acted).toBeGreaterThan(40)
+    expect(quiet).toBeGreaterThan(10_000)
   })
 
   test('hold causes are classed, so one cause holding two milestones in a row stops the run', () => {

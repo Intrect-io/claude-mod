@@ -27,6 +27,10 @@ export type ShipItem = {
   tried?: string[]
   // When a CI that would not finish was cancelled and run again.
   rerunAt?: number
+  // When a check of its PR last started or finished, as GitHub last showed (1.70.0).
+  ciActiveAt?: number
+  // When gh last could not show its PR's checks (1.70.0).
+  ciBlindAt?: number
   // A stacked milestone: the commit it was started from (its parent's tip
   // then), so `git rebase --onto <default> <onto>` drops the parent's commits.
   onto?: string
