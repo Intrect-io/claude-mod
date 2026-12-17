@@ -242,7 +242,9 @@ async function writeRecord($: EngineInterface, r: AutoRecord): Promise<void> {
   // Other plugins cannot read this store: this file tells them a run owns the
   // repository.
   // A run standing by owns nothing: the person may work in the repository meanwhile.
-  await $.fs.write(`${r.root}/.claude/auto-claude.on`, `${JSON.stringify({ on: owns(r), phase: r.phase, at: await $.clock.now() })}\n`).catch(() => undefined)
+  // `version` is the code this driver loaded, not the version installed: a run
+  // driven by old code must be readable from the shell (1.72.0).
+  await $.fs.write(`${r.root}/.claude/auto-claude.on`, `${JSON.stringify({ on: owns(r), phase: r.phase, at: await $.clock.now(), version: loadedSelf?.version })}\n`).catch(() => undefined)
   await show($, r)
 }
 
@@ -680,8 +682,19 @@ async function logTokens($: EngineInterface, r: AutoRecord, goal: string | undef
   }
 }
 
+// A run that stops, or is replaced, while its final check runs as a job: the
+// job's group is stopped and its checkout removed, so no check outlives the run
+// that started it and the next run's first check never finds the old one's
+// directory.
+async function finalJobCleanup($: EngineInterface, r: AutoRecord): Promise<void> {
+  if (r.finalJob === undefined) return
+  await finalJobStop($, r, r.finalJob)
+  await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', `${r.root}/worktrees/auto-final`], r.root)
+}
+
 async function stopRun($: EngineInterface, r: AutoRecord, why: string, phase: 'stopped' | 'done' = 'stopped'): Promise<AutoRecord> {
-  const next: AutoRecord = { ...r, on: false, phase, note: why, pausedPhase: r.phase === 'plan' || r.phase === 'standby' ? r.phase : 'run' }
+  await finalJobCleanup($, r)
+  const next: AutoRecord = { ...r, finalJob: undefined, on: false, phase, note: why, pausedPhase: r.phase === 'plan' || r.phase === 'standby' ? r.phase : 'run' }
   await stopLoop($, r.root)
   await writeRecord($, next)
   // The log is where a run's history is read back; its end was missing there.
@@ -1309,24 +1322,105 @@ async function mergedCiPending($: EngineInterface, r: AutoRecord): Promise<boole
   return ran.exitCode === 0 && Number.parseInt(ran.stdout.trim(), 10) > 0
 }
 
-// The final check, judged on what was merged: a fresh detached checkout of the default
-// branch. Its path is fixed, so it is locked like the deploy's (1.20.4); 'busy' while
-// another process or session holds it.
-async function finalRun($: EngineInterface, r: AutoRecord, check: string): Promise<Run | 'busy'> {
-  const lock = await lockDir($, r.root, 'final', FINAL_LOCK_STALE_MIN)
-  if (lock.claim === 'held') return 'busy'
-  if (lock.claim === 'error') await tellFailOpen($, r, 'the final check lock')
+// A final check may legitimately outlast the engine's ten-minute process.run cap
+// (run 3's took 15 min under load). The check therefore runs as a job of its own,
+// started by one short call; its output and exit code are files later ticks read.
+// A job still running at FINAL_LIMIT_MS is stopped whole and started again: the
+// first three cuts spend no round (1.72.0).
+const FINAL_LIMIT_MS = 30 * 60_000
+const FINAL_CUT_RETRIES = 3
+const shellQuote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`
+
+// Whether the job's process group still exists. A job that died without
+// writing its exit (the OOM killer, a reboot) must not hold the run for its
+// whole limit.
+async function finalJobAlive($: EngineInterface, root: string, pid: number): Promise<boolean> {
+  if (!Number.isInteger(pid) || pid <= 1) return false
+  return (await run($, ['bash', '-c', 'kill -0 -- "-$1" 2> /dev/null', '_', String(pid)], root, 15_000)).exitCode === 0
+}
+
+// Stops the job whole: its group's leader is checked to be this job (a pid
+// read from the record can be stale after a reboot), then TERM and KILL go to
+// the group so no child of the check outlives it.
+async function finalJobStop($: EngineInterface, r: AutoRecord, job: { pid: number }): Promise<void> {
+  if (!Number.isInteger(job.pid) || job.pid <= 1) return
+  const mine = await run($, ['bash', '-c', 'ps -p "$1" -o command= 2> /dev/null', '_', String(job.pid)], r.root, 15_000)
+  if (!mine.stdout.includes('auto-final.job')) return
+  await run($, ['bash', '-c', 'kill -TERM -- "-$1" 2> /dev/null; sleep 1; kill -KILL -- "-$1" 2> /dev/null; true', '_', String(job.pid)], r.root, 30_000)
+}
+
+async function finalRun($: EngineInterface, r: AutoRecord, check: string): Promise<Run | 'busy' | 'wait' | 'cut' | { err: string }> {
   const dir = `${r.root}/worktrees/auto-final`
-  try {
-    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
-    await fetchRemote($, r, r.root)
-    const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
-    const ran = made.exitCode === 0 ? await run($, ['bash', '-lc', check], dir, 600_000) : made
-    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
-    return ran
-  } finally {
-    await unlockDir($, r.root, 'final', lock)
+  const job = `${r.root}/worktrees/auto-final.job`
+  let had = r.finalJob
+  if (had === undefined) {
+    // The lock guards starting the job, not its run: once the record names it,
+    // every process and every session polls the same job and leaves its
+    // checkout alone until it ends. A caller's record may predate a job another
+    // process started, so the record is read again under the lock.
+    const lock = await lockDir($, r.root, 'final', FINAL_LOCK_STALE_MIN)
+    if (lock.claim === 'held') return 'busy'
+    if (lock.claim === 'error') await tellFailOpen($, r, 'the final check lock')
+    try {
+      const stored = await readRecord($, r.root)
+      if (stored?.startedAt === r.startedAt && stored.finalJob !== undefined) {
+        had = stored.finalJob
+      } else {
+        await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+        await run($, ['git', '-C', r.root, 'worktree', 'prune'], r.root, 15_000)
+        await fetchRemote($, r, r.root)
+        const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
+        if (made.exitCode !== 0) return made
+        await run($, ['bash', '-c', 'mkdir -p "$1" && : > "$1/out" && { mv -f "$1/exit" "$1/exit.old" 2> /dev/null || true; }', '_', job], r.root)
+        // The check starts in the checkout even if a login profile changed the shell's cwd.
+        await $.fs.write(`${job}/check.sh`, `cd ${shellQuote(dir)} || exit 1\n${check}\n`)
+        await $.fs.write(`${job}/job.sh`, `bash -l ${shellQuote(`${job}/check.sh`)} > ${shellQuote(`${job}/out`)} 2>&1\ncode=$?\necho "$code" > ${shellQuote(`${job}/exit.tmp`)}\nmv -f ${shellQuote(`${job}/exit.tmp`)} ${shellQuote(`${job}/exit`)}\n`)
+        // set -m gives the job its own process group, so a cut can take its children too.
+        const started = await run($, ['bash', '-c', 'set -m; nohup bash "$1" > /dev/null 2>&1 < /dev/null & echo $!', '_', `${job}/job.sh`], r.root)
+        const pid = Number.parseInt(started.stdout.trim().split('\n').at(-1) ?? '', 10)
+        if (started.exitCode !== 0 || !Number.isInteger(pid) || pid <= 1) {
+          await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+          // A job that could not start is the driver's failure, not the check's:
+          // it is told, and no round is spent on it.
+          return { err: `the final check could not be started: ${out(started)}` }
+        }
+        // The person may have stopped the run while this tick was starting the
+        // job: the job just started is stopped again rather than written back on.
+        const current = await readRecord($, r.root)
+        if (current !== undefined && !current.on && current.startedAt === r.startedAt) {
+          await finalJobStop($, r, { pid })
+          await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+          return 'busy'
+        }
+        await writeRecord($, { ...r, phase: 'run', finalJob: { pid, at: await $.clock.now() } })
+        return 'wait'
+      }
+    } finally {
+      await unlockDir($, r.root, 'final', lock)
+    }
   }
+  if (had === undefined) return 'busy'
+  const code = ((await readText($, `${job}/exit`)) ?? '').trim()
+  if (code !== '') {
+    const parsed = Number.parseInt(code, 10)
+    const text = (await readText($, `${job}/out`)) ?? ''
+    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+    return Number.isInteger(parsed)
+      ? { exitCode: parsed, stdout: text.slice(-20_000), stderr: '' }
+      : { exitCode: -1, stdout: text.slice(-20_000), stderr: `the final check's exit file holds ${JSON.stringify(code)}` }
+  }
+  if ((await $.clock.now()) - had.at < FINAL_LIMIT_MS) {
+    // A job killed from outside (the OOM killer, a reboot) leaves no exit
+    // file: it is cut at once instead of holding the run for its whole limit.
+    if (!(await finalJobAlive($, r.root, had.pid))) {
+      await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+      return 'cut'
+    }
+    return 'wait'
+  }
+  await finalJobStop($, r, had)
+  await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+  return 'cut'
 }
 
 async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promise<AutoRecord> {
@@ -1334,9 +1428,29 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
   const plan = await readText($, FILES(r.root).plan)
   const check = plan === undefined ? undefined : finalCheckOf(plan)
   if (check === undefined) return stopRun($, r, 'auto-plan.md lost its final check')
-  const ran = await finalRun($, r, check)
-  // Held elsewhere: the record, not written here, still says run, so the next tick judges again.
-  if (ran === 'busy') return r
+  const got = await finalRun($, r, check)
+  // Starting is guarded elsewhere, or the job runs on: the record still says run.
+  if (got === 'busy' || got === 'wait') return r
+  // The job could not be started (no checkout, no shell): told once, retried on
+  // the next tick, and no round is spent on the check that never ran.
+  if (typeof got === 'object' && 'err' in got) {
+    await tell($, r, `${got.err}; it is tried again on the next tick and no round is spent`, 'attention')
+    return r
+  }
+  const cuts = r.finalCuts ?? 0
+  r = { ...r, phase: 'run', finalJob: undefined }
+  if (got === 'cut' && cuts < FINAL_CUT_RETRIES) {
+    const again = { ...r, finalCuts: cuts + 1 }
+    await writeRecord($, again)
+    await tell($, again, `the final check was cut off at its ${FINAL_LIMIT_MS / 60_000} min limit; it runs again (${cuts + 1}/${FINAL_CUT_RETRIES}) and no round is spent`)
+    return again
+  }
+  const cutOff = got === 'cut'
+  const ran: Run = cutOff
+    ? { exitCode: -1, stdout: '', stderr: `the final check was cut off at its ${FINAL_LIMIT_MS / 60_000} min limit ${cuts + 1} time(s) in a row` }
+    : got
+  r = { ...r, phase: 'final', finalCuts: undefined }
+  if (cutOff) await tell($, r, ran.stderr, 'attention')
   if (ran.exitCode === 0) {
     r = { ...r, finalCiSince: undefined, finalCiAt: undefined }
     // Done means live: a merge whose deploy was skipped or failed deploys now.
@@ -1368,7 +1482,7 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
     return typeof next === 'string' ? stopRun($, r, `${why}; no next run: ${next}`, 'done') : next
   }
   const nowMs = await $.clock.now()
-  if (await mergedCiPending($, r)) {
+  if (!cutOff && (await mergedCiPending($, r))) {
     const since = r.finalCiSince ?? nowMs
     if (nowMs - since < FINAL_CI_WAIT_MS) {
       if (r.finalCiSince === undefined) await tell($, r, `the final check failed while CI still runs on ${refOf(r)}; it runs again when CI is done (up to ${FINAL_CI_WAIT_MS / 3_600_000} h) and no round is spent`)
@@ -1377,13 +1491,13 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
       return held
     }
   }
-  if (r.round >= caps.maxRounds) return stopRun($, r, `the final check still fails after ${r.round} round(s)`)
+  if (r.round >= caps.maxRounds) return stopRun($, r, cutOff ? `${ran.stderr}; the run stops after ${r.round} round(s)` : `the final check still fails after ${r.round} round(s)`)
   let next: AutoRecord = { ...r, finalCiSince: undefined, finalCiAt: undefined, phase: 'plan', round: r.round + 1, queueEmpty: false, phaseAt: await $.clock.now(), nudges: 0 }
   const kick = r.linear === undefined ? {} : await linearKickoff($, r.root)
   // Changes a replan sees in the brief are covered by the lines it writes.
   if (kick.linear !== undefined && r.linear !== undefined) next = { ...next, linear: { ...kick.linear, followUps: r.linear.followUps } }
   await writeRecord($, next)
-  const text = replanText(next.round, check, `${ran.stdout}\n${ran.stderr}`, kick.brief)
+  const text = replanText(next.round, check, `${ran.stdout}\n${ran.stderr}`, kick.brief, undefined, cutOff)
   $.clock.after(100, () => {
     $.prompt.submit({ text }).catch(() => {})
   })
@@ -3195,22 +3309,59 @@ async function noteLoaded($: EngineInterface): Promise<void> {
   loadedSelf = version === undefined ? undefined : { version, root: $.plugin.root }
 }
 
+// Why a newer installed auto-claude is not asked for (1.72.0). One event per
+// version and reason: run 3 was driven by pre-1.69.0 code with no self-reload
+// event at all, and the log could not say which condition held the reload back.
+const RELOAD_SKIP = (sessionId: string, from: string, to: string, reason: string) => `self-reload-skipped:${sessionId}:${from}:${to}:${reason}`
+async function noteReloadSkipped($: EngineInterface, r: AutoRecord, from: string, to: string, reason: string, why: string): Promise<void> {
+  const key = RELOAD_SKIP(await $.session.id(), from, to, reason)
+  if ((await $.store.get(key).catch(() => undefined)) === true) return
+  await $.store.set(key, true).catch(() => undefined)
+  await appendLog($, r.root, { event: 'self-reload-skipped', from, to, why })
+}
+
 // The engine cancels a plugin's pending timers when it reloads (measured: eval/reload-probe.json).
 async function selfReload($: EngineInterface, r: AutoRecord, pollMs: number): Promise<boolean> {
   if (loadedSelf === undefined) return false
   const quiet = quietFor(await $.clock.now(), 0)
-  if (quiet === undefined || quiet < pollMs) return false
   const json = await $.fs.read(`${(await $.env.get('HOME')) ?? ''}/.claude/plugins/installed_plugins.json`).catch(() => undefined)
-  const to = reloadDue(loadedSelf, typeof json === 'string' ? installedOf(json, $.plugin.name) : undefined)
-  if (to === undefined) return false
+  const installed = typeof json === 'string' ? installedOf(json, $.plugin.name) : undefined
+  // No installed version, or the one already loaded: there is nothing to say.
+  if (installed === undefined || installed.version === loadedSelf.version) return false
+  const from = loadedSelf.version
+  const to = installed.version
+  if (quiet === undefined) {
+    await noteReloadSkipped($, r, from, to, 'busy', 'the session is busy (a turn, judge, background job or commit is in flight)')
+    return false
+  }
+  if (quiet < pollMs) {
+    await noteReloadSkipped($, r, from, to, 'quiet', `the session has not been quiet for a whole poll (${pollMs} ms)`)
+    return false
+  }
+  const due = reloadDue(loadedSelf, installed)
+  if (due === undefined) {
+    const root = loadedSelf.root.replace(/\/+$/, '')
+    const path = installed.installPath.replace(/\/+$/, '')
+    const parent = (p: string) => p.replace(/\/[^/]*$/, '')
+    const [reason, why] = root === path
+      ? ['same-path', 'the installed plugin is the one already loaded']
+      : parent(root) !== parent(path)
+        ? ['other-cache', 'the installed plugin is in another cache directory']
+        : ['not-due', 'the installed plugin is not a reload of the loaded one']
+    await noteReloadSkipped($, r, from, to, reason, why)
+    return false
+  }
   const key = RELOAD_ASKED(await $.session.id())
-  if ((await $.store.get(key).catch(() => undefined)) === to) return false
-  await $.store.set(key, to)
-  await appendLog($, r.root, { event: 'self-reload', from: loadedSelf.version, to })
+  if ((await $.store.get(key).catch(() => undefined)) === due) {
+    await noteReloadSkipped($, r, from, to, 'already-asked', 'a reload to this version was already asked for in this session')
+    return false
+  }
+  await $.store.set(key, due)
+  await appendLog($, r.root, { event: 'self-reload', from, to: due })
   const res = await $.command.run({ command: 'reload-plugins' }).catch((err: unknown) => ({ text: String(err) }))
   if (/^Reloaded/.test(res.text ?? '')) return true
-  await appendLog($, r.root, { event: 'self-reload-failed', from: loadedSelf.version, to, result: res.text })
-  await tell($, r, `could not reload itself to auto-claude ${to} (still ${loadedSelf.version}): ${res.text}`)
+  await appendLog($, r.root, { event: 'self-reload-failed', from, to: due, result: res.text })
+  await tell($, r, `could not reload itself to auto-claude ${due} (still ${from}): ${res.text}`)
   return false
 }
 

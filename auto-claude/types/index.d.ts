@@ -196,6 +196,13 @@ export type AutoRecord = {
   // The final check failed while CI still ran on the merged head: when that wait began, and when CI was last asked.
   finalCiSince?: number
   finalCiAt?: number
+  // The final check running as a job of its own (1.72.0): its process group leader and the
+  // driver-clock time it started. It is in the record so a reload or a takeover finds the job
+  // instead of starting it again; the lock only guards starting it.
+  finalJob?: { pid: number; at: number }
+  // Times in a row the job was cut at FINAL_LIMIT_MS: three restarts are free, the fourth cut
+  // spends the round like a failed check.
+  finalCuts?: number
   // Time spent with nothing to do but wait, left out of the time cap; and the tick it was last counted at.
   waitedMs?: number
   waitTickAt?: number
