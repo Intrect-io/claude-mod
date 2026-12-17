@@ -27,7 +27,7 @@ import type { LiveFacts } from './live'
 import { noteCiRed } from './bridge'
 import { movingProgress } from './register'
 import { checksInProgress, ciActivity, ciStuck, idleRuns } from './ship'
-import { planNudgeDue, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
+import { planBackground, planNudgeDue, planWorking, stallOf, PLAN_NUDGE_MS, PLAN_QUIET_MS, PLAN_TURN_MAX_MS, awaitingHuman, nextStacked, capReached, endsStart, lostStarts, onlyWaiting, causeOf, ciAction, httpsOf, idleDue, inFlight, isWaiting, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, requiredOf, requiredPending, startBase, unfinished, unfinishedChecks, MAX_AHEAD, wakeDue } from './ship'
 
 const PLAN = '## Goal\nadd and sub work\n\nFinal check: `python3 -m unittest -q`\nDeploy: `bash scripts/deploy.sh`\nSmoke check: `curl -fsS http://localhost:8080/health`\nScan: bandit -q -r src\n\n## Milestones\n1. add\n2. sub\n\n## Decisions\n'
 const QUEUE = '- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
@@ -2426,6 +2426,15 @@ describe('planning reminders leave a working planner alone (1.69.0)', () => {
     // A turn that ended before the last reminder says nothing: 15 min from the reminder.
     expect(planNudgeDue(rec(3 * H, 1), 3 * H + 5 * MIN, ended)).toBe(false)
     expect(planNudgeDue(rec(3 * H, 1), 3 * H + PLAN_NUDGE_MS, ended)).toBe(true)
+  })
+
+  test('planBackground: a planning workflow counts as work for PLAN_TURN_MAX_MS after the Stop that reported it, not 2 h (1.69.0)', () => {
+    expect(planBackground(undefined, 5 * H)).toBe(false)
+    expect(planBackground(0, 148 * MIN)).toBe(true)
+    expect(planBackground(0, PLAN_TURN_MAX_MS - 1)).toBe(true)
+    expect(planBackground(0, PLAN_TURN_MAX_MS)).toBe(false)
+    // Past the bound the 15 min rule is back, so a workflow that never returns is reminded.
+    expect(planNudgeDue(rec(0), PLAN_TURN_MAX_MS, { ...idle, background: planBackground(0, PLAN_TURN_MAX_MS) })).toBe(true)
   })
 
   test('stallOf: a working planner is not plan-overdue, with or without a reminder already sent; an idle one is (1.69.0)', () => {

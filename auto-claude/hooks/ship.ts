@@ -296,6 +296,13 @@ export type PlanWatch = {
   background: boolean
 }
 
+// Whether a planning workflow reported in flight at `since` (the last Stop that listed it) still
+// counts as the planner at work. The same bound as an open turn, not the 2 h after which a
+// milestone stops waiting on background work: a planning sweep runs longer than that.
+export function planBackground(since: number | undefined, now: number): boolean {
+  return since !== undefined && now - since < PLAN_TURN_MAX_MS
+}
+
 // When an open planning turn stops counting as work; undefined when none is open.
 function planTurnOverAt(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, w: PlanWatch): number | undefined {
   return w.turnActive ? (w.turnStartAt ?? r.phaseAt ?? r.startedAt) + PLAN_TURN_MAX_MS : undefined

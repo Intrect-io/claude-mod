@@ -3614,6 +3614,23 @@ describe('ultracode (1.7.0)', () => {
     expect(w.prompts.length).toBeGreaterThan(before)
   })
 
+  // claude-mod 2026-12-17: the planning sweep was reported in flight at a Stop near 02:24:44Z and ran
+  // 148 min; Reminder 1/3 came at 04:24:44Z, when the 2 h background ceiling ran out.
+  test('a planning workflow that runs 148 min with no turn open draws no reminder; one that never returns draws one within 6 h (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await turnStart($)
+    await $.classic.Stop({ ...STOP, background_tasks: RUNNING } as never)
+    await turnEnd($)
+    for (let i = 0; i < 148; i++) await w.clock.advance(MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder'))).toHaveLength(0)
+    expect((await cmd($, 'status')).text).not.toContain('planning still waiting')
+    for (let i = 0; i < 14; i++) await w.clock.advance(15 * MIN)
+    expect(w.prompts.filter(p => p.includes('Reminder')).length).toBeGreaterThanOrEqual(1)
+  })
+
   test('planning reminders wait while a planning workflow runs', { timeoutMs: 30_000 }, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
