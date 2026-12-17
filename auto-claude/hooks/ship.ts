@@ -268,11 +268,57 @@ export type StallFacts = {
   maxNudges: number
   // Planning this long is no longer just planning (the first reminder's wait).
   planWaitMs: number
+  // A planning turn is open and within PLAN_TURN_MAX_MS, or a planning workflow runs: the planner works.
+  planWorking?: boolean
   // How long nothing has moved (now - movedAt), when known.
   idleMs?: number
   // Ticks of the owner failed in a row, and the last error, once that is a streak.
   tickFails?: number
   tickError?: string
+}
+
+// A run still planning is reminded PLAN_QUIET_MS after a turn of the model ended
+// without accepting a plan, else PLAN_NUDGE_MS after planning began or was last
+// reminded. A turn that is open is the planner at work and is left alone, up to
+// PLAN_TURN_MAX_MS: past that it counts as hung, and the reminders are counted
+// (not sent) until the run stops.
+export const PLAN_QUIET_MS = 60_000
+export const PLAN_NUDGE_MS = 15 * 60_000
+export const PLAN_TURN_MAX_MS = 5 * 60 * 60_000
+
+// What the driver knows of the session while a run plans.
+export type PlanWatch = {
+  turnActive: boolean
+  // When the open turn began; undefined when none is open or the driver did not see it begin.
+  turnStartAt?: number
+  lastTurnEndAt?: number
+  // A planning workflow still runs and will open the next turn itself.
+  background: boolean
+}
+
+// When an open planning turn stops counting as work; undefined when none is open.
+function planTurnOverAt(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, w: PlanWatch): number | undefined {
+  return w.turnActive ? (w.turnStartAt ?? r.phaseAt ?? r.startedAt) + PLAN_TURN_MAX_MS : undefined
+}
+
+// The planner is at work: its workflow runs, or its turn is open and not yet taken for hung.
+export function planWorking(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): boolean {
+  if (w.background) return true
+  const over = planTurnOverAt(r, w)
+  return over !== undefined && now < over
+}
+
+// Whether a reminder is due (planTick counts it, and stops the run past the limit).
+export function planNudgeDue(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): boolean {
+  if (r.phaseAt === undefined) return true
+  if (w.background) return false
+  const over = planTurnOverAt(r, w)
+  // An open turn: nothing until it is taken for hung, then every PLAN_NUDGE_MS from that moment.
+  if (over !== undefined) return now >= over && now - Math.max(r.phaseAt, over - PLAN_NUDGE_MS) >= PLAN_NUDGE_MS
+  // A turn ended since planning began or was last reminded: soon after it, not at once and not 15 min later.
+  const ended = w.lastTurnEndAt
+  if (ended !== undefined && ended > r.phaseAt) return now - ended >= PLAN_QUIET_MS
+  return now - r.phaseAt >= PLAN_NUDGE_MS
 }
 
 const ago = (now: number, at: number) => `${Math.max(0, Math.round((now - at) / 60_000))} min ago`
@@ -296,7 +342,7 @@ export function stallOf(r: AutoRecord, f: StallFacts): Stall | undefined {
   // phaseAt is when planning began or was last reminded: a reminder already
   // sent, or the first one's wait run out, means the plan is overdue.
   const since = r.phaseAt ?? r.startedAt
-  if (r.phase === 'plan' && ((r.nudges ?? 0) >= 1 || f.now - since >= f.planWaitMs)) {
+  if (r.phase === 'plan' && f.planWorking !== true && ((r.nudges ?? 0) >= 1 || f.now - since >= f.planWaitMs)) {
     const lack = f.planErrors.length > 0 ? `the plan files lack: ${f.planErrors.join('; ').slice(0, 300)}` : 'the plan files look ready: call auto_plan_ready'
     return { kind: 'plan-overdue', ms: f.now - r.startedAt, text: `planning still waiting (reminder ${r.nudges ?? 0}/${f.maxNudges}, the last ${ago(f.now, since)}); ${lack}` }
   }
