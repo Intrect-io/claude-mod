@@ -3246,6 +3246,87 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }).deny).toContain(WT1)
   })
 
+  // claude-mod 2026-12-16T13:24:21Z: the wait of #140 passed while its turn still worked in goal-140;
+  // the line restarted as #141 in a new worktree, and dc15aee was committed in the old one.
+  const GIT_WRITES = ['commit -m x', 'commit -am x', 'add -A', 'cherry-pick abc1234', 'am 0001.patch', 'apply fix.patch', 'merge topic', 'rebase main', 'stash', 'restore --staged a.txt', 'reset --soft HEAD~1', 'rm a.txt', 'mv a.txt b.txt', 'checkout -b side']
+  const denied = async ($: Engine, command: string) => ((await $.tool.call({ tool: 'Bash', command } as never)) as { deny?: string }).deny
+  // The first line waits, its kickoff turn is opened late and stays open, the wait passes and the
+  // line restarts in a new worktree under that turn. Answers the new worktree and the old kickoff.
+  async function restartedUnderOpenTurn($: Engine, w: W) {
+    const JOB = 'grep -q EXIT /data/eval.log'
+    w.cmdExit.set(JOB, 1)
+    w.cmdExit.set(LATER, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, ONE)
+    await ready($)
+    await w.clock.advance(1_200)
+    const kickoff = w.prompts.at(-1)!
+    await $.turn.start({ text: kickoff, turnId: 't1' } as never)
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: JOB, reason: 'the eval' } as never)).result)).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(TICK)
+    expect(w.files.get(LOG)).toContain('"event":"waiting"')
+    await $.turn.start({ text: framed(kickoff), turnId: 'late' } as never)
+    await $.classic.CwdChanged({ new_cwd: WT1 } as never)
+    for (const v of GIT_WRITES) expect(await denied($, `git ${v}`)).toContain('Milestone #1 is no longer current')
+    const before = w.adds.length
+    w.cmdExit.set(JOB, 0)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.adds).toHaveLength(before + 1)
+    const cur = w.adds.at(-1)!.match(/worktree add (\S+)/)![1]!
+    expect(cur).not.toBe(WT1)
+    expect(w.prompts.at(-1)).toContain(`Work in the git worktree ${cur} `)
+    return { cur, kickoff }
+  }
+
+  test('a milestone turn still open when its line restarts cannot git-write into the worktree it left, in any form that lands there (1.71.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const { cur } = await restartedUnderOpenTurn($, w)
+    const base = WT1.split('/').pop()!
+    const forms: Array<[string, (v: string) => string]> = [
+      [WT1, v => `git ${v}`],
+      [cur, v => `git -C ${WT1} ${v}`],
+      [cur, v => `cd ${WT1} && git ${v}`],
+      [cur, v => `(cd ${WT1}; git ${v})`],
+      [cur, v => `cd ../${base} && git ${v}`],
+      [cur, v => `git --git-dir=/repo/.git/worktrees/${base} --work-tree=${WT1} ${v}`],
+      [cur, v => `git --git-dir=/repo/.git/worktrees/${base} ${v}`],
+      [cur, v => `bash -c "cd ${WT1} && git ${v}"`],
+    ]
+    const passed: string[] = []
+    for (const [shell, make] of forms) {
+      await $.classic.CwdChanged({ new_cwd: shell } as never)
+      for (const v of GIT_WRITES) {
+        const deny = await denied($, make(v))
+        // The refusal says where the work goes: the restarted milestone's worktree.
+        if (deny === undefined || !deny.includes(`git -C ${cur} `)) passed.push(make(v))
+      }
+    }
+    expect(passed).toEqual([])
+    expect(w.files.get(LOG)).toContain('"event":"denied"')
+  })
+
+  test('after the restart the work still lands in the current worktree: from the turn left open (cd there, a copy, a patch piped over, a cherry-pick) and from the restarted milestone\'s own turn (1.71.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const { cur } = await restartedUnderOpenTurn($, w)
+    // The old turn, its shell still in the old worktree.
+    expect(await denied($, `cd ${cur} && git commit -m x`)).toBeUndefined()
+    expect(await denied($, `cp ${WT1}/add.py ${cur}/add.py && git -C ${cur} add add.py`)).toBeUndefined()
+    expect(await denied($, `git -C ${WT1} diff | git -C ${cur} apply`)).toBeUndefined()
+    expect(await denied($, `git -C ${WT1} log --oneline -3 && git -C ${cur} commit -m x`)).toBeUndefined()
+    expect(await denied($, `git -C ${cur} cherry-pick abc1234`)).toBeUndefined()
+    expect(await denied($, `(cd ${WT1}; git log -1); cd ${cur}; git add -A`)).toBeUndefined()
+    expect(await denied($, `git -C ${WT1} status --short`)).toBeUndefined()
+    await $.classic.CwdChanged({ new_cwd: cur } as never)
+    expect(await denied($, 'git add -A && git commit -m x')).toBeUndefined()
+    // The restarted milestone's own turn.
+    await $.turn.start({ text: w.prompts.at(-1)!, turnId: 'restarted' } as never)
+    expect(await denied($, 'git commit -m x')).toBeUndefined()
+    expect(await denied($, `git -C ${cur} commit -m x`)).toBeUndefined()
+  })
+
   test('a goal branch that holds commits past its PR head is told to the person before an approval lands that head (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await metInsideLongTurn($, w)
