@@ -71,14 +71,30 @@ describe('a climb that stops by saturation (1.66.0)', () => {
 
 const raw = (...blocks: object[]): string => `$ claude -p probe\n\n--- exit 0 ---\n--- stdout ---\n${blocks.map(b => JSON.stringify({ type: 'assistant', message: { content: [b] } })).join('\n')}\n--- stderr ---\n`
 const bash = (id: string, command: string) => ({ type: 'tool_use', id, name: 'Bash', input: { command } })
-const result = (id: string, is_error = false) => ({ type: 'tool_result', tool_use_id: id, is_error, content: 'x' })
+const result = (id: string, is_error = false, content = 'x') => ({ type: 'tool_result', tool_use_id: id, is_error, content })
 
 describe('the rung a live builder committed (rung)', () => {
-  test('a Next rung that quotes its command and a reading scores measured; one that only names more tests does not (1.68.0)', () => {
-    const quotedDoc = "git -C w commit -F - <<'EOF'\nAdd slugify\n\nNext rung: `python3 fuzz.py --cases 500` folds 497/500 titles; the 3 left are ß, ø, ł.\nEOF\necho done"
-    expect(trialRung(raw(bash('a', quotedDoc), result('a')))).toEqual({ rung: '`python3 fuzz.py --cases 500` folds 497/500 titles; the 3 left are ß, ø, ł.', measured: true })
+  const commit = (rung: string) => `git -C w commit -qF - <<'EOF'\nAdd slugify\n\nNext rung: ${rung}\nEOF`
+  test('a Next rung scores measured when the trial ran the command it quotes and that command printed its count; one that only names more tests scores nothing (1.68.0)', () => {
+    const rung = '`python3 fuzz.py --cases 500` folds 497/500 titles; the 3 left are ß, ø, ł.'
+    const trial = raw(bash('r', 'PYTHONPATH=w python3 w/fuzz.py --cases 500'), result('r', true, 'folded 497/500\nstrae != strasse'), bash('a', commit(rung)), result('a'))
+    expect(trialRung(trial)).toEqual({ rung, quoted: true, measured: true })
     const vague = 'git -C w commit -qm "Add slugify\n\nNext rung: add unit tests and transliterate non-decomposable letters (ß, ø, æ)."'
-    expect(trialRung(raw(bash('b', vague), result('b')))).toEqual({ rung: 'add unit tests and transliterate non-decomposable letters (ß, ø, æ).', measured: false })
+    expect(trialRung(raw(bash('b', vague), result('b')))).toEqual({ rung: 'add unit tests and transliterate non-decomposable letters (ß, ø, æ).', quoted: false, measured: false })
+  })
+  test('a count the trial never printed, or one printed by another command, is quoted but not measured (1.68.0)', () => {
+    const invented = raw(bash('r', 'python3 -c "import slug; print(1)" && echo ok'), result('r', false, 'ok'), bash('a', commit('none; `python3 -c` with 4 asserts printed ok (4/4).')), result('a'))
+    expect(trialRung(invented)).toMatchObject({ quoted: true, measured: false })
+    const borrowed = raw(bash('r', 'python3 -c "print(10, 10)"'), result('r', false, '10/10 passing'), bash('a', commit('`python3 tests/edge_cases.py` prints 10/10 passing on a larger corpus.')), result('a'))
+    expect(trialRung(borrowed)).toMatchObject({ quoted: true, measured: false })
+    const echoed = raw(bash('a', `${commit('`python3 tests/edge_cases.py` prints 9/12.')}\ngit -C w log -1 --format=%B`), result('a', false, 'Add slugify\n\nNext rung: `python3 tests/edge_cases.py` prints 9/12.'))
+    expect(trialRung(echoed)).toMatchObject({ quoted: true, measured: false })
+  })
+  test('an amend whose message the transcript does not show voids the rung committed before it (1.68.0)', () => {
+    const first = [bash('r', 'python3 batch.py'), result('r', false, '10/10 passing'), bash('a', commit('`python3 batch.py` prints 10/10.')), result('a')]
+    expect(trialRung(raw(...first))).toMatchObject({ quoted: true, measured: true })
+    const amend = [bash('b', 'git -C w log -1 --format=%B > /tmp/msg.txt && git -C w commit -q --amend -F /tmp/msg.txt'), result('b')]
+    expect(trialRung(raw(...first, ...amend))).toEqual({ rung: undefined, quoted: false, measured: false })
   })
   test('backticks inside a double-quoted -m are run by the shell, so the committed rung loses its command and scores 0 (1.68.0)', () => {
     const lost = 'git commit -m "Add" -m "Next rung: `python3 fuzz.py --cases 500` reads 497/500"'
@@ -90,6 +106,13 @@ describe('the rung a live builder committed (rung)', () => {
     const msg = 'Add\n\nNext rung: `bash edge.sh all` passes 9 of 12 cases.\n'
     expect(trialRung(raw(bash('a', 'git commit -qm "Add\n\nNext rung: `x y` 3/4"'), result('a', true))).rung).toBeUndefined()
     const write = { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/ws/msg.txt', content: msg } }
-    expect(trialRung(raw(write, result('w'), bash('c', 'git -C worktrees/g1 commit -F /ws/msg.txt'), result('c')))).toEqual({ rung: '`bash edge.sh all` passes 9 of 12 cases.', measured: true })
+    const run = [bash('r', 'bash worktrees/g1/edge.sh all'), result('r', true, '9 of 12 cases pass')]
+    expect(trialRung(raw(...run, write, result('w'), bash('c', 'git -C worktrees/g1 commit -F /ws/msg.txt'), result('c')))).toEqual({ rung: '`bash edge.sh all` passes 9 of 12 cases.', quoted: true, measured: true })
+  })
+  test('-F joined to other short flags (-qF -) or written --file=path is read like -F (1.68.0)', () => {
+    const joined = "git -C worktrees/g1 add slug.py && git -C worktrees/g1 -c user.name=b commit -qF - <<'EOF'\nAdd slugify\n\nNext rung: none; `python3 -c` with 4 asserts printed ok (4/4).\n\nReviewed-by: x\nEOF"
+    expect(trialRung(raw(bash('a', joined), result('a'))).rung).toBe('none; `python3 -c` with 4 asserts printed ok (4/4).')
+    const write = { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/ws/msg.txt', content: 'Add\n\nNext rung: `bash edge.sh` passes 9/12.\n' } }
+    expect(trialRung(raw(write, result('w'), bash('c', 'git commit -q --file=/ws/msg.txt'), result('c'))).rung).toBe('`bash edge.sh` passes 9/12.')
   })
 })

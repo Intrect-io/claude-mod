@@ -521,11 +521,13 @@
       "treatment": {
         "n": 6,
         "passes": 5,
+        "quoted": 0,
         "measured": 0
       },
       "control": {
         "n": 6,
         "passes": 0,
+        "quoted": 0,
         "measured": 0
       },
       "verdict": "load-bearing",
@@ -540,11 +542,13 @@
       "treatment": {
         "n": 6,
         "passes": 6,
-        "measured": 1
+        "quoted": 0,
+        "measured": 0
       },
       "control": {
         "n": 6,
         "passes": 0,
+        "quoted": 0,
         "measured": 0
       },
       "verdict": "load-bearing",
@@ -559,11 +563,13 @@
       "treatment": {
         "n": 6,
         "passes": 4,
+        "quoted": 1,
         "measured": 0
       },
       "control": {
         "n": 6,
         "passes": 0,
+        "quoted": 0,
         "measured": 0
       },
       "verdict": "load-bearing",
