@@ -70,6 +70,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // succeeds only after the place is moved aside.
     finalCheckoutStray: false,
     finalCheckoutRetried: false,
+    // The place stays held even after the move, so both adds fail (1.73.0).
+    finalCheckoutAlwaysStray: false,
     dirty: '',
     verdicts: [] as string[],
     evaluations: 0,
@@ -317,11 +319,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.includes(' diff --name-status ')) return ok(w.nameStatus)
     if (a.includes(' diff -M ')) return ok(w.patch)
     if (a.includes('symbolic-ref --short HEAD')) return ok('main\n')
-    // The shell the driver runs to move a stray place aside (1.73.0): the move
-    // fails while the path is in `missing` (a read-only mount), succeeds otherwise.
-    if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('if [ -e "$1" ] || [ -L "$1" ]')) {
-      return ok('', w.missing.has('/repo/worktrees/auto-final.left-over') ? 1 : 0)
-    }
+    // The shell the driver runs to move a stray place aside (1.73.0).
+    if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('if [ -e "$1" ] || [ -L "$1" ]')) return ok()
     if (e.argv[0] === 'mv') {
       const [from, to] = e.argv.slice(-2) as [string, string]
       const text = w.files.get(from)
@@ -379,8 +378,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.includes('worktree add') && a.includes('--detach') && a.includes('/worktrees/auto-final ')) {
       // A stray file at the place the checkout goes makes the add fail once, as
       // the real git does ("already exists"); moved aside, the second add works.
-      if (w.finalCheckoutStray && !w.finalCheckoutRetried) return ok('', 128, "fatal: '/repo/worktrees/auto-final' already exists")
-      w.finalCheckoutRetried = true
+      if (w.finalCheckoutAlwaysStray) return ok('', 128, "fatal: '/repo/worktrees/auto-final' already exists")
+      if (w.finalCheckoutStray && !w.finalCheckoutRetried) {
+        w.finalCheckoutRetried = true
+        return ok('', 128, "fatal: '/repo/worktrees/auto-final' already exists")
+      }
       return ok()
     }
     if (a.includes('worktree add') && !a.includes('--detach')) {
@@ -689,10 +691,8 @@ describe('a run, local CI', () => {
 
   test('a checkout that cannot be made even after the place is moved aside is the driver error it already has, and the run is not stopped (1.73.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
-    w.finalCheckoutStray = true
-    // The move fails too (the place is a read-only mount): the add's own error is
-    // told, nothing is counted, and the next tick tries again.
-    w.missing.add('/repo/worktrees/auto-final.left-over')
+    // The place stays held even after the move: both adds fail.
+    w.finalCheckoutAlwaysStray = true
     await planned($, w)
     await meet($, w)
     await w.clock.advance(TICK)
