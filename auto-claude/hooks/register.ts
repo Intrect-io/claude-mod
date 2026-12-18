@@ -1357,14 +1357,10 @@ async function finalRun($: EngineInterface, r: AutoRecord, check: string): Promi
         await fetchRemote($, r, r.root)
         let made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
         if (made.exitCode !== 0) {
-          // A file or folder left where the checkout goes is not the check's failure
-          // (measured 2026-12-18: add exits 128, "already exists"): it is moved aside
-          // under a stamp and the start is tried once more.
+          // git's own refusal when the place is taken (exit 128, "already exists", measured 2026-12-18).
           const moved = await run($, ['bash', '-c', 'if [ -e "$1" ] || [ -L "$1" ]; then mv "$1" "$1.left-over-$(date +%s)"; fi', '_', dir], r.root)
           if (moved.exitCode === 0) made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
         }
-        // A checkout that cannot be made is the driver's error, not the check's
-        // failure: told once, and the next tick tries again with no round spent.
         if (made.exitCode !== 0) return { err: `the final check's checkout could not be made: ${out(made)}` }
         await run($, ['bash', '-c', 'mkdir -p "$1" && : > "$1/out" && { mv -f "$1/exit" "$1/exit.old" 2> /dev/null || true; }', '_', job], r.root)
         await $.fs.write(`${job}/check.sh`, `cd ${shellQuote(dir)} || exit 1\n${check}\n`)
