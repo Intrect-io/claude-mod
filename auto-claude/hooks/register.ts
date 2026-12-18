@@ -1355,8 +1355,13 @@ async function finalRun($: EngineInterface, r: AutoRecord, check: string): Promi
         await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
         await run($, ['git', '-C', r.root, 'worktree', 'prune'], r.root, 15_000)
         await fetchRemote($, r, r.root)
-        const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
-        if (made.exitCode !== 0) return made
+        let made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
+        if (made.exitCode !== 0) {
+          // git's own refusal when the place is taken (exit 128, "already exists", measured 2026-12-18).
+          const moved = await run($, ['bash', '-c', 'if [ -e "$1" ] || [ -L "$1" ]; then mv "$1" "$1.left-over-$(date +%s)"; fi', '_', dir], r.root)
+          if (moved.exitCode === 0) made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
+        }
+        if (made.exitCode !== 0) return { err: `the final check's checkout could not be made: ${out(made)}` }
         await run($, ['bash', '-c', 'mkdir -p "$1" && : > "$1/out" && { mv -f "$1/exit" "$1/exit.old" 2> /dev/null || true; }', '_', job], r.root)
         await $.fs.write(`${job}/check.sh`, `cd ${shellQuote(dir)} || exit 1\n${check}\n`)
         await $.fs.write(`${job}/job.sh`, `bash -l ${shellQuote(`${job}/check.sh`)} > ${shellQuote(`${job}/out`)} 2>&1\ncode=$?\necho "$code" > ${shellQuote(`${job}/exit.tmp`)}\nmv -f ${shellQuote(`${job}/exit.tmp`)} ${shellQuote(`${job}/exit`)}\n`)
