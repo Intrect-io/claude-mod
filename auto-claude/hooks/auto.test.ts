@@ -675,6 +675,8 @@ describe('a run, local CI', () => {
     w.finalJobOut = 'MARK-42\n'
     await planned($, w)
     await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w, () => { w.freshExit = 0 })
     for (let i = 0; i < 8 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
     expect(w.finalJobStarts).toBe(1)
     // The place is moved under a stamp, not deleted, and the add is tried again.
@@ -693,6 +695,8 @@ describe('a run, local CI', () => {
     w.missing.add('/repo/worktrees/auto-final.left-over')
     await planned($, w)
     await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w, () => { w.freshExit = 0 })
     for (let i = 0; i < 8 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
     expect(w.finalJobStarts).toBe(0)
     expect(w.notifies.some(n => n.includes("the final check's checkout could not be made") && n.includes('no round is spent'))).toBe(true)
