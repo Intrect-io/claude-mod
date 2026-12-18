@@ -65,6 +65,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // The job's process group is gone (killed from outside) while its exit file
     // was never written (1.72.0).
     finalJobDead: false,
+    // A file or folder left where the final check's checkout goes, as the real
+    // `git worktree add` finds it (1.73.0): the first add exits 128 and the second
+    // succeeds only after the place is moved aside.
+    finalCheckoutStray: false,
+    finalCheckoutRetried: false,
     dirty: '',
     verdicts: [] as string[],
     evaluations: 0,
@@ -312,6 +317,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.includes(' diff --name-status ')) return ok(w.nameStatus)
     if (a.includes(' diff -M ')) return ok(w.patch)
     if (a.includes('symbolic-ref --short HEAD')) return ok('main\n')
+    // The shell the driver runs to move a stray place aside (1.73.0): the move
+    // fails while the path is in `missing` (a read-only mount), succeeds otherwise.
+    if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('if [ -e "$1" ] || [ -L "$1" ]')) {
+      return ok('', w.missing.has('/repo/worktrees/auto-final.left-over') ? 1 : 0)
+    }
     if (e.argv[0] === 'mv') {
       const [from, to] = e.argv.slice(-2) as [string, string]
       const text = w.files.get(from)
@@ -366,6 +376,13 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.includes('rev-parse --verify')) return w.branchGone ? ok('', 1) : ok(`tip-of-${String(e.argv.at(-1)).replace(/\^\{commit\}$/, '')}\n`)
     if (a.includes(' rebase ')) w.rebases.push(a)
     if (a.includes(' rebase --onto') && w.rebaseFails) return ok('', 1, 'CONFLICT (content): Merge conflict in calc.py')
+    if (a.includes('worktree add') && a.includes('--detach') && a.includes('/worktrees/auto-final ')) {
+      // A stray file at the place the checkout goes makes the add fail once, as
+      // the real git does ("already exists"); moved aside, the second add works.
+      if (w.finalCheckoutStray && !w.finalCheckoutRetried) return ok('', 128, "fatal: '/repo/worktrees/auto-final' already exists")
+      w.finalCheckoutRetried = true
+      return ok()
+    }
     if (a.includes('worktree add') && !a.includes('--detach')) {
       w.adds.push(a)
       w.gone.delete(String(e.argv[5]))
@@ -650,6 +667,36 @@ describe('a run, local CI', () => {
     for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
     expect(w.finalJobStarts).toBe(2)
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
+  })
+
+  test('a file left where the final checkout goes is moved aside and the job starts, spending no round (1.73.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalCheckoutStray = true
+    w.finalJobOut = 'MARK-42\n'
+    await planned($, w)
+    await meet($, w)
+    for (let i = 0; i < 8 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    // The place is moved under a stamp, not deleted, and the add is tried again.
+    expect(w.runs.some(r => r.includes('mv "$1" "$1.left-over-$(date +%s)"'))).toBe(true)
+    expect(w.runs.filter(r => r.includes('worktree add --detach /repo/worktrees/auto-final origin/main')).length).toBe(2)
+    for (let i = 0; i < 6 && !w.notifies.some(n => n.includes('the final check passed')); i++) await w.clock.advance(TICK)
+    expect(w.notifies.some(n => n.includes('finished: the final check passed after 1 round(s)'))).toBe(true)
+    expect(w.prompts.some(p => p.startsWith('[auto-claude] Round 2:'))).toBe(false)
+  })
+
+  test('a checkout that cannot be made even after the place is moved aside is the driver error it already has, and the run is not stopped (1.73.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalCheckoutStray = true
+    // The move fails too (the place is a read-only mount): the add's own error is
+    // told, nothing is counted, and the next tick tries again.
+    w.missing.add('/repo/worktrees/auto-final.left-over')
+    await planned($, w)
+    await meet($, w)
+    for (let i = 0; i < 8 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(0)
+    expect(w.notifies.some(n => n.includes("the final check's checkout could not be made") && n.includes('no round is spent'))).toBe(true)
+    expect(w.prompts.some(p => p.startsWith('[auto-claude] Round 2:'))).toBe(false)
   })
 
   test('a stop while the final check runs as a job stops the job and its checkout (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
