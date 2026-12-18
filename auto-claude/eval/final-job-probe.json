@@ -1,0 +1,86 @@
+{
+  "claudeVersion": "2.1.351",
+  "model": "haiku (the session reported Haiku 5.5)",
+  "runAt": "2026-12-17",
+  "plugin": "throwaway probe module under /tmp/run3-plan/r2/probe, loaded with --plugin-dir in an interactive session",
+  "matchesFinalRun": {
+    "start": "the same one short call: set -m, nohup bash <job.sh>, echo $!",
+    "stop": "the same TERM then KILL to the job's process group",
+    "difference": "the driver's check.sh first cd's into its fresh checkout and runs under bash -l; the probe measured the launch and survival mechanism, not a checkout",
+    "rerunNeeded": false
+  },
+  "probes": {
+    "process": {
+      "source": "final-job-probe/register.process.ts",
+      "record": "final-job-probe/events.process.log",
+      "shortBackgroundCall": {
+        "command": "nohup bash -c 'sleep 20; date > /tmp/run3-plan/r2/probe/detached-done' > /dev/null 2>&1 & echo launched $!",
+        "timeoutMs": 10000,
+        "elapsedMs": 30,
+        "exitCode": 0
+      },
+      "overCapShort": {
+        "timeoutMs": 660000,
+        "elapsedMs": 1,
+        "error": "HooksError: r2-process-probe: process.run: init.timeoutMs is a whole number of ms, 1 to 600000 (host check)"
+      },
+      "overCapLong": {
+        "command": "sleep 640; echo long-done",
+        "timeoutMs": 900000,
+        "elapsedMs": 0,
+        "error": "HooksError: r2-process-probe: process.run: init.timeoutMs is a whole number of ms, 1 to 600000 (host check)"
+      }
+    },
+    "reads": {
+      "record": "final-job-probe/events.reads.log",
+      "read": [
+        "/tmp/run3-plan/r2/probe/mod/.claude-plugin/plugin.json",
+        "/Users/unohee/.claude/plugins/installed_plugins.json",
+        "/Users/unohee/.claude/plugins/cache/claude-mod/auto-claude/1.71.0/.claude-plugin/plugin.json"
+      ],
+      "store": "read and written",
+      "meaning": "all three reads are answered and $.store works, so reading the job's files from a reloaded module is not blocked by those calls"
+    },
+    "job": {
+      "source": "final-job-probe/register.job.ts",
+      "record": [
+        "final-job-probe/events.job.log",
+        "final-job-probe/job-files.txt"
+      ],
+      "start": {
+        "command": "set -m; nohup bash \"$1\" > /dev/null 2>&1 & echo $!",
+        "timeoutMs": 20000,
+        "elapsedMs": 11,
+        "exitCode": 0,
+        "pid": 26153
+      },
+      "groupKill": {
+        "signal": "TERM, then KILL, to the process group",
+        "processesBefore": 4,
+        "processesAfter": 0
+      },
+      "reload": {
+        "afterStartMs": 1728,
+        "result": "Reloaded: 14 plugins · 223 skills · 16 agents · 6 hooks · 4 plugin MCP servers · 0 plugin LSP servers"
+      },
+      "longJob": {
+        "command": "sleep 640; echo long-done",
+        "started": "2026-12-17T12:29:17.991Z",
+        "exitFileWritten": "2026-12-17T12:39:58Z",
+        "elapsedSeconds": 640,
+        "exitCode": 0,
+        "stdout": "long-done"
+      },
+      "reloadedModuleLoggedAfterReload": false,
+      "notProven": "the reloaded module reading the job's exit and output files: only the files prove the job survived; the module wrote no event after /reload-plugins"
+    },
+    "stopIdentity": {
+      "source": "a job script of the driver's shape, started the driver's way in the milestone worktree (2026-12-18)",
+      "measured": "the group leader's ps command names the job (bash worktrees/probe-kill/auto-final.job/job.sh), so a pid read from the record is checked to be this job before it is signalled; TERM then KILL to the group left 0 of the 2 processes"
+    },
+    "cutReproduced": {
+      "source": "the 8-case simulation (slow-1 slow-11 slow-18 slow-25 cut-1 cut-3 hang-0 fail-0) against a detached checkout of b412062, before this change (2026-12-18)",
+      "result": "0/8: every case that outlasts the 600 s process.run wait spent a round on the abort (11, 18 and 25 min checks: one round each, the run left still on), the hanging checks spent one round, and the 1 min check passed but auto-claude.on named no version; the same simulation on this branch is 8/8"
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{"t":1797508625944,"ev":"session.start"}
+{"t":1797508626006,"ev":"detach","ms":30,"exitCode":0,"stdout":"launched 7199\n","stderr":""}
+{"t":1797508626021,"ev":"over-cap-short-error","ms":1,"err":"HooksError: r2-process-probe: process.run: init.timeoutMs is a whole number of ms, 1 to 600000 (host check)"}
+{"t":1797508626038,"ev":"over-cap-long-error","ms":0,"err":"HooksError: r2-process-probe: process.run: init.timeoutMs is a whole number of ms, 1 to 600000 (host check)"}
+{"t":1797508626053,"ev":"end"}

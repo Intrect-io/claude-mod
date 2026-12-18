@@ -215,16 +215,20 @@ export function kickoffText(hint: string, base: string, noRemote = false, fixedD
   ].join('\n')
 }
 
-export function replanText(round: number, finalCheck: string, output: string, linearBrief?: string, advisor = advisorOn): string {
+export function replanText(round: number, finalCheck: string, output: string, linearBrief?: string, advisor = advisorOn, cutOff = false): string {
   return [
-    `[auto-claude] Round ${round}: the queue is done, but the final check still fails.`,
+    cutOff
+      ? `[auto-claude] Round ${round}: the final check was cut off at its time limit; it did not pass.`
+      : `[auto-claude] Round ${round}: the queue is done, but the final check still fails.`,
     `Final check: ${finalCheck}`,
-    'Its output:',
+    cutOff ? 'It was stopped at the driver\'s limit, not by a failing command. Its output so far:' : 'Its output:',
     '```',
     output.slice(-3000),
     '```',
     ...(linearBrief !== undefined ? [linearBrief] : []),
-    'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Do not plan lines that only scrape the failing output past the check: find why the plan fell short, plan each line to clear its gap with margin (the general case, not the one failing case), and hold its check to the Goal\'s top rung. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
+    cutOff
+      ? 'Find what makes the check outlast the limit in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are): split the work, make it faster, or raise the limit only where the engine allows it. Do not plan lines that only scrape the output past the check. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).'
+      : 'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Do not plan lines that only scrape the failing output past the check: find why the plan fell short, plan each line to clear its gap with margin (the general case, not the one failing case), and hold its check to the Goal\'s top rung. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
     ...(advisor ? [ADVISOR_RULE] : []),
     `Then call mcp__auto-claude__${READY_TOOL}; the run continues with them. Decide yourself; nobody is watching.`,
   ].join('\n')

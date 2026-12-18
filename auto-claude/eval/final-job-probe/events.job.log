@@ -1,0 +1,5 @@
+{"t":1797510552729,"ev":"session.start"}
+{"t":1797510552769,"ev":"kill-started","ms":13,"exitCode":0,"stdout":"25692","stderr":""}
+{"t":1797510557963,"ev":"group-kill","pid":25692,"before":"4","after":"0","stderr":""}
+{"t":1797510557991,"ev":"long-started","ms":11,"exitCode":0,"stdout":"26153","stderr":""}
+{"t":1797510559719,"ev":"reload","out":"{\"text\":\"Reloaded: 14 plugins · 223 skills · 16 agents · 6 hooks · 4 plugin MCP servers · 0 plugin LSP servers\"}"}

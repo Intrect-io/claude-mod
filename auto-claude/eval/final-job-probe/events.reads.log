@@ -1,0 +1,6 @@
+{"t":1797510164505,"ev":"session.start","root":"/tmp/run3-plan/r2/probe/mod","name":"r2-process-probe","home":"/Users/unohee","session":"6224c86f-9425-437c-8b77-4f1281313242"}
+{"t":1797510164509,"ev":"own-manifest","path":"/tmp/run3-plan/r2/probe/mod/.claude-plugin/plugin.json","type":"string","length":105,"head":"{ \"name\": \"r2-process-probe\", \"version\": \"0.0.1\", \"description\": \"Throwaway prob"}
+{"t":1797510164511,"ev":"installed-json","path":"/Users/unohee/.claude/plugins/installed_plugins.json","type":"string","length":6172,"head":"{\n  \"version\": 2,\n  \"plugins\": {\n    \"slack@claude-plugins-official\": [\n      {\n"}
+{"t":1797510164514,"ev":"cache-manifest","path":"/Users/unohee/.claude/plugins/cache/claude-mod/auto-claude/1.71.0/.claude-plugin/plugin.json","type":"string","length":6759,"head":"{\n  \"name\": \"auto-claude\",\n  \"version\": \"1.71.0\",\n  \"description\": \"Finishes a r"}
+{"t":1797510164518,"ev":"store","got":"1"}
+{"t":1797510164520,"ev":"end"}

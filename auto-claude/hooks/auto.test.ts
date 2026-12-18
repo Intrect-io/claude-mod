@@ -57,6 +57,14 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // Every `git worktree add` (not --detach): the loop's milestone worktrees and remade ones.
     adds: [] as string[],
     checkExit: 0,
+    // The final check runs as a job (1.72.0): how many were started, and what its exit
+    // file holds. undefined: w.checkExit; null: the job never ends (a cut or a hang).
+    finalJobStarts: 0,
+    finalJobExit: undefined as number | null | undefined,
+    finalJobOut: 'final check output\n',
+    // The job's process group is gone (killed from outside) while its exit file
+    // was never written (1.72.0).
+    finalJobDead: false,
     dirty: '',
     verdicts: [] as string[],
     evaluations: 0,
@@ -362,6 +370,29 @@ function world(on: On, store: Record<string, unknown> = {}) {
       w.adds.push(a)
       w.gone.delete(String(e.argv[5]))
     }
+    // The detached final check (1.72.0): one short call starts it, then its exit file
+    // is read by later ticks. The job's check is not run here; its result is what
+    // this world says the merged check does.
+    if (e.argv[0] === 'bash' && a.includes('nohup bash') && a.includes('/worktrees/auto-final.job/job.sh')) {
+      w.finalJobStarts++
+      // The real start moves the old exit aside and truncates out.
+      w.files.delete('/repo/worktrees/auto-final.job/exit')
+      w.files.delete('/repo/worktrees/auto-final.job/out')
+      if (w.finalJobExit !== null) {
+        const code = w.finalJobExit ?? w.checkExit
+        w.files.set('/repo/worktrees/auto-final.job/out', w.finalJobOut)
+        w.files.set('/repo/worktrees/auto-final.job/exit', `${code}\n`)
+      }
+      return ok('4242\n')
+    }
+    if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('kill -0')) {
+      // A job with no exit file and no result yet is still running; one that
+      // already wrote its exit has ended.
+      return ok('', w.finalJobExit === null && !w.finalJobDead ? 0 : 1)
+    }
+    if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('ps -p')) {
+      return ok(`bash /repo/worktrees/auto-final.job/job.sh\n`, w.finalJobExit === null && !w.finalJobDead ? 0 : 1)
+    }
     if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('scan-tool')) {
       const s = cwd.endsWith('/worktrees/auto-scan-base') ? w.scanBase : w.scanHead
       return ok(s.out, s.code)
@@ -536,6 +567,170 @@ describe('a run, local CI', () => {
     const replan = w.prompts.find(p => p.includes('Round 2: the queue is done, but the final check still fails'))
     expect(replan).toBeDefined()
     expect(replan).not.toContain('advisor')
+  })
+
+  test('the final check runs as a job of its own and its output reaches the replan (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalJobOut = 'MARK-42\n'
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w, () => {
+      w.checkExit = 1
+      w.freshExit = 0
+      w.runList = '0'
+    })
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    expect(w.runs.some(r => r.includes('nohup bash') && r.includes('/worktrees/auto-final.job/job.sh'))).toBe(true)
+    expect(w.files.get('/repo/worktrees/auto-final.job/exit')).toBe('1\n')
+    const replan = w.prompts.find(p => p.includes('Round 2: the queue is done, but the final check still fails'))
+    expect(replan).toBeDefined()
+    expect(replan).toContain('MARK-42')
+  })
+
+  test('a final-check job cut at its limit is restarted with no round spent (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    for (let i = 0; i < 6 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    // 30 min on the driver clock cuts the first job; the next tick starts it again.
+    for (let i = 0; i < 62; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(2)
+    expect(w.prompts.some(p => p.includes('Round 2:'))).toBe(false)
+    expect(w.notifies.some(n => n.includes('cut off at its 30 min limit; it runs again (1/3) and no round is spent'))).toBe(true)
+    // The second job ends now: its exit file appears, as the shell job would write it.
+    w.finalJobExit = 0
+    w.files.set('/repo/worktrees/auto-final.job/exit', '0\n')
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
+  })
+
+  const INSTALLED_PATH = '/home/.claude/plugins/installed_plugins.json'
+  const installedAt = (installPath: string, version: string) => JSON.stringify({ version: 2, plugins: { 'auto-claude@claude-mod': [{ scope: 'user', installPath, version }] } })
+  const loadedRoot = (w: W) => w.manifestReads[0]!.replace(/\/\.claude-plugin\/plugin\.json$/, '')
+  const siblingOf = (root: string, version: string) => `${root.replace(/\/[^/]*$/, '')}/${version}`
+
+  test('a final-check job that never ends is cut four times, then spends its round with cut-off wording (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    for (let i = 0; i < 300 && !w.prompts.some(p => p.startsWith('[auto-claude] Round 2:')); i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(4)
+    const replan = w.prompts.find(p => p.startsWith('[auto-claude] Round 2:'))
+    expect(replan).toBeDefined()
+    expect(replan).toContain('cut off at its time limit')
+    expect(replan).not.toContain('still fails')
+    expect(w.notifies.some(n => n.includes('cut off at its 30 min limit 4 time(s) in a row'))).toBe(true)
+  })
+
+  test('a final-check job killed from outside with no exit file is cut at once, not waited out (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    for (let i = 0; i < 6 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    // The OOM killer takes the job: its group is gone and no exit file appears.
+    w.finalJobDead = true
+    await w.clock.advance(TICK)
+    expect(w.notifies.some(n => n.includes('cut off at its 30 min limit; it runs again (1/3) and no round is spent'))).toBe(true)
+    // The next start is a live one again, and it ends at once with its exit file.
+    w.finalJobDead = false
+    w.finalJobExit = 0
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(2)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
+  })
+
+  test('a stop while the final check runs as a job stops the job and its checkout (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    for (let i = 0; i < 6 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    // The person stops the run: the job's group is stopped by its pid, and its
+    // checkout removed with the run.
+    await cmd($, 'stop')
+    expect(w.runs.some(r => r.includes('kill -TERM -- "-$1"') && r.endsWith(' 4242'))).toBe(true)
+    expect(w.runs.some(r => r.includes('worktree remove --force /repo/worktrees/auto-final'))).toBe(true)
+    expect((await cmd($, 'status')).text).toContain('phase stopped')
+  })
+
+  test('a final-check job running 25 min is not called idle, and it passes (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    for (let i = 0; i < 6 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    // A 25 min check outlives IDLE_NUDGE_MS (15 min): it is work in flight.
+    for (let i = 0; i < 48; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    expect(w.notifies.some(n => n.includes('idle '))).toBe(false)
+    // Its exit file lands as the shell job would leave it.
+    w.finalJobExit = 0
+    w.files.set('/repo/worktrees/auto-final.job/exit', '0\n')
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
+  })
+
+  test('a reload finds the final-check job in the record and does not start it twice (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    for (let i = 0; i < 6 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    w.files.set('/repo/worktrees/auto-final.job/exit', '0\n')
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
+  })
+
+  test('auto-claude.on names the version the driver loaded, not the version installed (1.72.0)', async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.71.0" }'
+    await planned($, w)
+    w.files.set(INSTALLED_PATH, installedAt(siblingOf(loadedRoot(w), '1.72.0'), '1.72.0'))
+    await w.clock.advance(TICK)
+    const onFile = JSON.parse(w.files.get('/repo/.claude/auto-claude.on') ?? '{}') as { version?: string }
+    expect(onFile.version).toBe('1.71.0')
+  })
+
+  test('a newer installed auto-claude it cannot reload is logged as self-reload-skipped once per reason (1.72.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.71.0" }'
+    await planned($, w)
+    const root = loadedRoot(w)
+    // Same install path, newer version: there is no other cache to reload from.
+    w.files.set(INSTALLED_PATH, installedAt(root, '1.72.0'))
+    for (let i = 0; i < 5; i++) await w.clock.advance(TICK)
+    expect(w.commands).not.toContain('reload-plugins')
+    const samePath = () => (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"event":"self-reload-skipped"') && l.includes('already loaded'))
+    expect(samePath()).toHaveLength(1)
+    expect(samePath()[0]).toContain('"from":"1.71.0","to":"1.72.0"')
+    expect(samePath()[0]).toContain('already loaded')
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(samePath()).toHaveLength(1)
   })
 
   test('a loop log at its 2000-line cap still yields every new event', async ($, on) => {
@@ -1667,7 +1862,8 @@ describe('a person in the loop (1.18.0)', () => {
     await planned($, w)
     const commit = { ...STOP, background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'commit', command: 'git commit -q -m x' }] }
     w.dirty = 'M  calc.py\n'
-    const checks = () => w.runs.filter(r => r.startsWith('bash -lc ') && !r.includes('auto-verify')).length
+    // The final check is a job now (1.72.0): its start is what shows it ran.
+    const checks = () => w.runs.filter(r => r.startsWith('bash -lc ') && !r.includes('auto-verify')).length + w.finalJobStarts
     const before = checks()
     await turnStart($)
     expect((await $.classic.Stop(commit as never)).block).toBeUndefined()
@@ -3427,7 +3623,8 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
     expect(w.commands).not.toContain('reload-plugins')
-    expect(w.files.get(LOG) ?? '').not.toContain('self-reload')
+    // 1.72.0: no reload, but the reason is in the log.
+    expect(w.files.get(LOG) ?? '').toContain('"event":"self-reload-skipped","from":"1.61.0","to":"1.58.0"')
   })
 
   test('after the reload the loop goes on from its record: the next milestone starts (1.60.0)', { timeoutMs: 180_000 }, async ($, on) => {
@@ -3678,7 +3875,8 @@ describe('ultracode (1.7.0)', () => {
     w.checkExit = 1
     const held = await $.classic.Stop({ ...STOP, background_tasks: RUNNING } as never)
     expect(held.block).toBeUndefined()
-    expect(w.runs.filter(r => r.startsWith('bash -lc python3'))).toEqual([])
+    // The final check is a job now (1.72.0): its start is what shows it was judged.
+    expect(w.finalJobStarts).toBe(0)
     expect(w.files.get(LOG)).toContain('"event":"background"')
     // The workflow's result opened a turn; its Stop has nothing in flight.
     expect((await $.classic.Stop({ ...STOP, background_tasks: [] } as never)).block).toContain('exited 1')
@@ -4850,6 +5048,8 @@ describe('a start no end follows (1.22.1)', () => {
     expect(finalRan(w)).toBe(true)
     expect(w.files.get(LOG)).toContain('"event":"lost-start"')
     expect(w.notifies.some(n => n.includes(`${BR1} started but never ended`))).toBe(true)
+    // The final check is a job now: the next tick reads its exit file (1.72.0).
+    await w.clock.advance(TICK)
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
     expect(rec(w).lost).toEqual([BR1])
     expect(rec(w).finished).toBe(2)
@@ -4888,6 +5088,8 @@ describe('a start no end follows (1.22.1)', () => {
     seed(w, log, { started: 4, finished: 3, held: 2, merges: 1, worktrees: { [BR1]: WT1, [BR2]: WT2, [BR3]: '/repo/worktrees/goal-03', [BR4]: '/repo/worktrees/goal-04' }, ships, deployDue: true, deployFails: 1 })
     await w.clock.advance(TICK)
     expect(finalRan(w)).toBe(true)
+    // The next tick reads the job's exit file, then deploys (1.72.0).
+    await w.clock.advance(TICK)
     expect(deployRuns(w)).toEqual(['bash -lc bash scripts/deploy.sh', 'bash -lc curl -fsS http://localhost:8080/health'])
     expect(rec(w).lost).toEqual([BR3])
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s) and what was merged is deployed')
