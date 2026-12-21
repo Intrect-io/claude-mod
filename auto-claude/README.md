@@ -928,6 +928,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.70.0**: a CI whose checks started or finished in the last 160 min is neither re-run nor held however long the PR has waited, a job in progress is never cancelled, and GitHub is asked for the checks only once the time waited would act
 - **1.71.0**: while a milestone is built, a git write that lands in another milestone's worktree is refused whatever form names it (the shell's folder, `cd`, a subshell, `git -C`, `--git-dir`, `--work-tree`, a nested shell, `find -exec`), and the refusal names the current worktree as where the work goes; the shell's folder is kept across a plugin reload; on 2026-12-16 a turn left open across its line's restart committed dc15aee in the worktree the line had left
 - **1.72.0**: the Final check runs as a job of its own, so a check up to 25 min passes and one cut at the 30 min limit is restarted up to three times with no round spent; its record (`finalJob`) lets a reload or takeover find the same job; `.claude/auto-claude.on` names the version the driver loaded, and a newer installed version that is not reloaded logs `self-reload-skipped` with the reason
+- **1.73.0**: the diff judge asks for 4000 output tokens instead of 400 and asks once more when a call comes back unanswered (`empty-reply`): at 400 a thinking model spent the whole budget before writing its verdict, the gate recorded unsure and held PRs that only added files (HER-2105, 74 observations in 6 days)
 
 ## The loop
 
