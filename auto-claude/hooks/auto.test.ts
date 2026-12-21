@@ -68,6 +68,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
     dirty: '',
     verdicts: [] as string[],
     evaluations: 0,
+    // The output budget each model.complete call asked for, and how many judge calls
+    // come back unanswered (empty-reply) before the queue answers (1.73.0).
+    completes: [] as number[],
+    emptyReply: 0,
     // The session's directory (its primary working directory).
     cwd: '/repo',
     // What `gh pr checks` reports (all checks), and with --required (undefined: none are required).
@@ -247,7 +251,13 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (e.command === 'reload-plugins') return { text: w.reloadReply }
     return { text: 'ok' }
   })
-  on('model.complete', () => {
+  on('model.complete', (_, e) => {
+    const budget = (e as { maxTokens?: number }).maxTokens ?? 0
+    w.completes.push(budget)
+    if (w.emptyReply > 0 && budget === 4000) {
+      w.emptyReply--
+      return { value: { isAnswered: false as const, reason: 'empty-reply' } }
+    }
     w.evaluations++
     const text = w.verdicts.shift() ?? '{"clauses": [{"clause": "the goal", "evidence": "x", "met": false}], "met": false, "reason": "x"}'
     if (text === 'throw') throw new Error('blocked model')
@@ -1563,6 +1573,31 @@ describe('the diff judge (1.12.0)', () => {
     await meet($, w)
     expect(w.merged).toHaveLength(1)
     expect(activity(w)).toContain('"verdict":"skipped"')
+  })
+
+  test('diff judge: the ask gives the judge 4000 tokens and an unanswered call is asked once more (1.73.0)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await planned($, w)
+    gate(w, '{"verdict": "ok", "reason": "implements f"}')
+    w.emptyReply = 1
+    await meet($, w)
+    expect(w.merged).toHaveLength(1)
+    expect(w.completes.filter(n => n === 4000)).toHaveLength(2)
+    expect(activity(w)).toContain('"verdict":"ok"')
+  })
+
+  test('diff judge: two unanswered calls are still unsure and hold a diff that touched existing tests (1.73.0)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await planned($, w)
+    gate(w, '{"verdict": "ok", "reason": "implements f"}')
+    w.emptyReply = 2
+    await $.classic.Stop(STOP)
+    await w.clock.advance(1_200)
+    expect(w.merged).toHaveLength(0)
+    expect(activity(w)).toContain('did not answer')
+    expect(w.completes.filter(n => n === 4000)).toHaveLength(2)
   })
 })
 
