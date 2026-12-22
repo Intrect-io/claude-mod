@@ -16,28 +16,13 @@ const togglesAtom = atom({ plugin: 'harness', key: 'toggles' } as const, DEFAULT
 const FALLBACK = /\[FALLBACK: AskUserQuestion unavailable\]/
 // Question endings CLAUDE.md §2 names as violations, wherever they sit near the end.
 const ASKING = /(어떻게 할까요|진행해도 될까요|진행할까요|원하시나요|괜찮을까요|할까요|하시겠어요|드릴까요)\s*[?？]?\s*$/
-const AUDIT_FIELDS = ['실행/테스트 확인', '호출처/영향 범위 확인', '요구사항 충족 확인', '동시성/경합']
-const CODE_FILE = /\.(py|pyi|ts|tsx|js|jsx|mjs|cjs|rs|go|java|kt|swift|c|cc|cpp|h|hpp|m|mm|cs|rb|php|sh|bash|zsh|sql|lua|scala|dart|vue|svelte|ipynb)$/i
 const HANGUL = /[가-힣]/
 
-export function isCodePath(path: unknown): boolean {
-  return typeof path === 'string' && CODE_FILE.test(path)
-}
-
-export type LintFacts = { codeEdited: boolean; askUsed: boolean; planMode: boolean }
+export type LintFacts = { askUsed: boolean; planMode: boolean }
 
 export function lintReport(text: string, facts: LintFacts): string[] {
   const prose = proseLines(text)
   const issues: string[] = []
-
-  const audited = /\[SELF-AUDIT\]/.test(text)
-  if (facts.codeEdited && !facts.askUsed && !audited && !/\[CONFIDENCE HALT\]/.test(text)) {
-    issues.push('This turn changed code: end the completion report with the [SELF-AUDIT] block (CLAUDE.md §2).')
-  }
-  if (audited) {
-    const missing = AUDIT_FIELDS.filter(field => !text.includes(field))
-    if (missing.length > 0) issues.push(`The [SELF-AUDIT] block is missing: ${missing.join(', ')} (CLAUDE.md §2).`)
-  }
 
   const last = prose.at(-1)?.trim() ?? ''
   const asking = prose.slice(-3).some(line => ASKING.test(line.trim()))
@@ -99,7 +84,7 @@ const SLASH_COMMAND = /<command-name>\s*\/[a-z-]+\s*<\/command-name>/
 
 export async function lintPrompt($: EngineInterface, e: Parameters<PromptHook>[1], next: Parameters<PromptHook>[2]) {
     if (e.agent_id === undefined) {
-      await update($, lintAtom, () => ({ codeEdited: false, askUsed: false, nudged: SLASH_COMMAND.test(e.prompt), mode: e.permission_mode }))
+      await update($, lintAtom, () => ({ askUsed: false, nudged: SLASH_COMMAND.test(e.prompt), mode: e.permission_mode }))
     }
 
     return next(e)
@@ -108,15 +93,8 @@ export async function lintPrompt($: EngineInterface, e: Parameters<PromptHook>[1
 export async function lintToolCall($: EngineInterface, e: Parameters<ToolCallHook>[1], next: Parameters<ToolCallHook>[2]) {
     const ran = await next(e)
     if (ran.deny !== undefined) return ran
-    const input = e as unknown as Record<string, unknown>
     if (e.tool === 'AskUserQuestion') {
       await update($, lintAtom, lint => ({ ...lint, askUsed: true }))
-    } else if (
-      ran.isError !== true &&
-      (((e.tool === 'Edit' || e.tool === 'Write') && isCodePath(input.file_path)) ||
-        (e.tool === 'NotebookEdit' && isCodePath(input.notebook_path)))
-    ) {
-      await update($, lintAtom, lint => ({ ...lint, codeEdited: true }))
     }
 
     return ran
@@ -131,7 +109,6 @@ export async function lintStop($: EngineInterface, e: Parameters<StopHook>[1], n
     const lint = await read($, lintAtom)
     if (lint.nudged) return below
     const issues = lintReport(e.last_assistant_message ?? '', {
-      codeEdited: lint.codeEdited,
       askUsed: lint.askUsed,
       planMode: (e.permission_mode ?? lint.mode) === 'plan',
     })

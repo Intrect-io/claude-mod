@@ -36,7 +36,7 @@ The rules in `~/.claude/CLAUDE.md`, enforced at the tool call. A check that is d
 
 - **guards** refuse or rewrite a single tool call: git, worktree location, delete, venv, port, Linear, memory and order guards.
 - **ship-gate** holds a release until the open PRs were listed, and a merge's Linear issues until they are moved to Done.
-- **report-lint** reads the final message of a turn and nudges once when it breaks the reporting rules (no `[SELF-AUDIT]` after a code change, a trailing plain-text question, an English-only line).
+- **report-lint** reads the final message of a turn and nudges once when it breaks the reporting rules (a trailing plain-text question, an English-only line).
 - **`report_problem`** (0.8.0) is a tool the model calls when a long or unattended turn meets a problem it cannot fix itself, such as a missing file, a broken credential or a tool that exits 0 without doing its work. It records the problem in `~/.claude/harness-problems.jsonl` and shows a toast, and the work goes on; `/harness status` shows the last three.
 - **Session tooling and workflow automation:** `/commit` preflight, `/repo-size`, `/repo-status`, `/slim`, and the heartbeat loop.
 

@@ -5,6 +5,7 @@ type On = Parameters<TestBody>[1]
 type Engine = Parameters<TestBody>[0]
 
 const PRESENTATION = { isFullscreen: false, columns: 80 }
+const ASKS = { stop_hook_active: false, last_assistant_message: '바꿨습니다.\n진행해도 될까요?', transcript_path: '/tmp/s.jsonl' }
 const STOP = { stop_hook_active: false, last_assistant_message: '완료했습니다.', transcript_path: '/tmp/s.jsonl' }
 
 type World = {
@@ -215,42 +216,30 @@ describe('report-lint', () => {
     await start($)
     await command($, 'off report-lint')
     await prompt($, '고쳐줘')
-    await $.tool.call({ tool: 'Write', file_path: '/repo/a.py', content: 'x = 1\n' })
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect((await $.classic.Stop(ASKS)).block).toBeUndefined()
 
     await command($, 'on report-lint')
     await prompt($, '다시 고쳐줘')
-    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.py', old_string: '1', new_string: '2' })
-    const first = await $.classic.Stop(STOP)
-    expect(first.block).toContain('SELF-AUDIT')
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    const first = await $.classic.Stop(ASKS)
+    expect(first.block).toContain('AskUserQuestion')
+    expect((await $.classic.Stop(ASKS)).block).toBeUndefined()
 
     await prompt($, '설명해줘')
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect((await $.classic.Stop(ASKS)).block).toContain('AskUserQuestion')
   })
 
   test('a slash-command turn gets no report nudge', async ($, on) => {
     world(on)
     await start($)
     await prompt($, '<command-name>/context</command-name>')
-    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.py', old_string: '1', new_string: '2' })
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
-  })
-
-  test('a markdown edit is not a code change', async ($, on) => {
-    world(on, { toggles: { guards: true, shipGate: true, reportLint: true } })
-    await start($)
-    await prompt($, '문서 고쳐줘')
-    await $.tool.call({ tool: 'Edit', file_path: '/repo/README.md', old_string: 'a', new_string: 'b' })
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect((await $.classic.Stop(ASKS)).block).toBeUndefined()
   })
 
   test('subagent stops are left alone', async ($, on) => {
     world(on, { toggles: { guards: true, shipGate: true, reportLint: true } })
     await start($)
     await prompt($, '고쳐줘')
-    await $.tool.call({ tool: 'Write', file_path: '/repo/a.py', content: 'x\n' })
-    expect((await $.classic.Stop({ ...STOP, agent_id: 'a1' })).block).toBeUndefined()
+    expect((await $.classic.Stop({ ...ASKS, agent_id: 'a1' })).block).toBeUndefined()
   })
 })
 
@@ -259,10 +248,9 @@ test('one stop carries one block: report-lint first, the ship gate on the next s
   w.prView = 'Fixes QQQ-1'
   await start($)
   await prompt($, 'QQQ-1 고치고 머지')
-  await $.tool.call({ tool: 'Write', file_path: '/repo/a.py', content: 'x\n' })
   await $.tool.call({ tool: 'Bash', command: 'gh pr merge 5' })
 
-  const first = await $.classic.Stop(STOP)
+  const first = await $.classic.Stop(ASKS)
   expect(first.block).toContain('Report lint')
   expect(first.block).not.toContain('Ship gate')
   expect((await $.classic.Stop(STOP)).block).toContain('Ship gate')

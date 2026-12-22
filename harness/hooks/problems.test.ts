@@ -114,7 +114,7 @@ test('/harness status shows how many problems were reported and the last three (
 })
 
 test('report-lint says why a plain-text question is flagged, and still exempts the fallback marker (0.8.0)', () => {
-  const facts = { codeEdited: false, askUsed: false, planMode: false }
+  const facts = { askUsed: false, planMode: false }
   const issues = lintReport('작업을 마쳤습니다.\n어느 쪽으로 진행할까요?', facts)
   expect(issues.join('\n')).toContain('ask it with AskUserQuestion')
   expect(issues.join('\n')).toContain('Only an AskUserQuestion call gets the unattended default after its timeout, so a plain-text question leaves an unattended session stopped')

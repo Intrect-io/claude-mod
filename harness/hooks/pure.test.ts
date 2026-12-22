@@ -184,16 +184,11 @@ table('release commands', isReleaseCommand, [
 ])
 
 describe('report lint', () => {
-  const base = { codeEdited: false, askUsed: false, planMode: false }
+  const base = { askUsed: false, planMode: false }
 
-  test('Self-Audit is required only for code-change completion reports', async () => {
-    expect(lintReport('완료했습니다.', { ...base, codeEdited: true })).toHaveLength(1)
-    const audit = '[SELF-AUDIT]\n- 실행/테스트 확인: ok\n- 호출처/영향 범위 확인: ok\n- 요구사항 충족 확인: ok\n- 동시성/경합: N/A'
-    expect(lintReport(`완료했습니다.\n${audit}`, { ...base, codeEdited: true })).toEqual([])
-    expect(lintReport('완료했습니다.\n[SELF-AUDIT]\n- 실행: ok', { ...base, codeEdited: true })[0]).toContain('missing')
-    expect(lintReport('[CONFIDENCE HALT] confidence: 50%', { ...base, codeEdited: true })).toEqual([])
-    expect(lintReport('선택이 필요합니다.', { ...base, codeEdited: true, askUsed: true })).toEqual([])
-    expect(lintReport('설명입니다.', base)).toEqual([])
+  test('a plain completion report needs no fixed block', async () => {
+    expect(lintReport('완료했습니다.', base)).toEqual([])
+    expect(lintReport('[CONFIDENCE HALT]\n- 막힌 지점: 자격증명 없음', base)).toEqual([])
   })
 
   test('a trailing plain-text question is flagged unless asked by tool or in plan mode', async () => {

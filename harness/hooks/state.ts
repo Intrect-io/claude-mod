@@ -27,7 +27,7 @@ export const INITIAL_HEARTBEAT: HeartbeatState = {
   firing: false,
 }
 
-export const INITIAL_LINT: LintState = { codeEdited: false, askUsed: false, nudged: false }
+export const INITIAL_LINT: LintState = { askUsed: false, nudged: false }
 
 export type ToolCallHook = Hook<'tool.call'>
 export type PromptHook = Hook<'classic.UserPromptSubmit'>

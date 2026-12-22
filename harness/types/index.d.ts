@@ -30,7 +30,6 @@ export type ShipState = {
 }
 
 export type LintState = {
-  codeEdited: boolean
   askUsed: boolean
   nudged: boolean
   mode?: string

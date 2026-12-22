@@ -88,7 +88,6 @@ Keeps repos under `~/dev` within a size budget: 5 GB of the whole directory, `.g
 ## report-lint (on)
 
 Nudges once per turn when the final message:
-- changed code and ends without `[SELF-AUDIT]`, or has the block but misses one of its four fields;
 - ends with a plain-text question, or uses one of the question endings CLAUDE.md §2 names ("어떻게 할까요", "진행해도 될까요", "~할까요") in its last three prose lines. `[FALLBACK: AskUserQuestion unavailable]` exempts this. The nudge says why: only an AskUserQuestion call gets the unattended default after its timeout, so a plain-text question leaves an unattended session stopped;
 - has an English-only prose line.
 
