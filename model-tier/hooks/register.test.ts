@@ -7,14 +7,14 @@ import { canTierChange, capTier, decide, decideEffort, explicitTiers, INITIAL, i
 const OPTS = { downgradeAfterTurns: 2, maxTokensForHaiku: 150000, maxTokensForDowngrade: 200000 }
 const at = (over: Partial<TierState>): TierState => ({ ...INITIAL, ...over })
 
-const STEP: TurnStepInput = { turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 3 }
+const STEP: TurnStepInput = { turnId: 't1', index: 0, model: 'claude-opus-5-6', messageCount: 3 }
 const SPAWN: AgentSpawnInput = {
   tool_use_id: 'toolu_1',
   prompt: 'find the config file',
   description: 'find config',
   subagentType: 'general-purpose',
   provider: { plugin: 'core', tier: 'core' },
-  parentModel: 'claude-opus-5-5',
+  parentModel: 'claude-opus-5-6',
   background: false,
   fork: false,
 }
@@ -86,9 +86,9 @@ describe('decide', () => {
   })
 
   test('tiers map to full ids, fable included, overridable per tier', () => {
-    expect(tierModels(undefined).fable).toBe('claude-fable-5-1')
+    expect(tierModels(undefined).fable).toBe('claude-fable-5-2')
     expect(tierModels('fable=claude-fable-5').fable).toBe('claude-fable-5')
-    expect(tierModels(undefined).sonnet).toBe('claude-sonnet-5-5')
+    expect(tierModels(undefined).sonnet).toBe('claude-sonnet-5-6')
     expect(tierModels('sonnet=claude-sonnet-5, bogus=x').sonnet).toBe('claude-sonnet-5')
     expect(tierModels('sonnet=claude-sonnet-5').haiku).toBe('claude-haiku-5-5')
   })
@@ -96,12 +96,12 @@ describe('decide', () => {
   test('explicitTiers names only the tiers the person changed from the built-in id', () => {
     expect([...explicitTiers(undefined)]).toEqual([])
     expect([...explicitTiers('')]).toEqual([])
-    expect([...explicitTiers('fable=claude-fable-5-1,opus=claude-opus-5-5,sonnet=claude-sonnet-5-5,haiku=claude-haiku-5-5')]).toEqual([])
+    expect([...explicitTiers('fable=claude-fable-5-2,opus=claude-opus-5-6,sonnet=claude-sonnet-5-6,haiku=claude-haiku-5-5')]).toEqual([])
     expect([...explicitTiers('sonnet=claude-sonnet-4-5, bogus=x')]).toEqual(['sonnet'])
   })
 
   test('isTier reads resolved ids', () => {
-    expect(isTier('claude-opus-5-5[1m]', 'opus')).toBe(true)
+    expect(isTier('claude-opus-5-6[1m]', 'opus')).toBe(true)
     expect(isTier('claude-haiku-5-5', 'sonnet')).toBe(false)
   })
 })
@@ -178,7 +178,7 @@ describe('decideEffort', () => {
 
 describe('providers (the router answering on codex or ollama)', () => {
   test('providerOf reads the answering model', () => {
-    expect(providerOf('claude-opus-5-5')).toBe('anthropic')
+    expect(providerOf('claude-opus-5-6')).toBe('anthropic')
     expect(providerOf('gpt-6.1-sol')).toBe('openai')
     expect(providerOf('codex')).toBe('openai')
     expect(providerOf('qwen3:8b')).toBe('unknown')
@@ -186,11 +186,11 @@ describe('providers (the router answering on codex or ollama)', () => {
   })
   test('modelFor maps the tier per provider and leaves what no map names', () => {
     const providers = providerTierModels(undefined)
-    expect(modelFor('claude-opus-5-5', 'fable', 'claude-fable-5-1', providers)).toBe('claude-fable-5-1')
-    expect(modelFor('x', 'opus', 'claude-opus-5-5', providers)).toBe('claude-opus-5-5')
-    expect(modelFor('openai/x', 'opus', 'claude-opus-5-5', providers)).toBe('codex')
-    expect(modelFor('openai/x', 'sonnet', 'claude-sonnet-5-5', providers)).toBe('default')
-    expect(modelFor('ollama/x', 'opus', 'claude-opus-5-5', providers)).toBe('ollama/x')
+    expect(modelFor('claude-opus-5-6', 'fable', 'claude-fable-5-2', providers)).toBe('claude-fable-5-2')
+    expect(modelFor('x', 'opus', 'claude-opus-5-6', providers)).toBe('claude-opus-5-6')
+    expect(modelFor('openai/x', 'opus', 'claude-opus-5-6', providers)).toBe('codex')
+    expect(modelFor('openai/x', 'sonnet', 'claude-sonnet-5-6', providers)).toBe('default')
+    expect(modelFor('ollama/x', 'opus', 'claude-opus-5-6', providers)).toBe('ollama/x')
     expect(providerTierModels('openai=fable:gpt-6.1-sol').openai?.fable).toBe('gpt-6.1-sol')
   })
   test('an answer on codex turns the tier into the codex mapping; back on Claude, back to claude ids', async ($, on) => {
@@ -198,7 +198,7 @@ describe('providers (the router answering on codex or ollama)', () => {
     on('command.register', () => ({ value: { command: 'tier' } }))
     on('ui.status', () => ({ value: undefined }))
     on('ui.toast', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     const sent: string[] = []
@@ -221,16 +221,16 @@ describe('providers (the router answering on codex or ollama)', () => {
     await drain($.turn.step(STEP)) // anthropic
     await drain($.turn.step({ ...STEP, index: 1 })) // router answers on codex
     await drain($.turn.step({ ...STEP, index: 2 })) // now sent as the openai alias for haiku
-    await drain($.turn.step({ ...STEP, index: 3, model: 'claude-opus-5-5' })) // engine still on Claude: the map sends sonnet? haiku→default? sent below
+    await drain($.turn.step({ ...STEP, index: 3, model: 'claude-opus-5-6' })) // engine still on Claude: the map sends sonnet? haiku→default? sent below
 
-    expect(sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'codex', 'codex'])
+    expect(sent).toEqual(['claude-opus-5-6', 'claude-opus-5-6', 'codex', 'codex'])
   })
 })
 
 describe('following the newest models', () => {
   const quiet = (on: Parameters<Parameters<typeof test>[1]>[1]) => {
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
@@ -242,14 +242,14 @@ describe('following the newest models', () => {
     const sent: string[] = []
     on('turn.step', async function* (_, e) {
       sent.push(e.model)
-      return answered(e, 1000, e.index === 0 ? 'claude-opus-5-6[1m]' : e.model)
+      return answered(e, 1000, e.index === 0 ? 'claude-opus-5-7[1m]' : e.model)
     })
 
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
     await drain($.turn.step(STEP))
     await drain($.turn.step({ ...STEP, index: 1 }))
 
-    expect(sent).toEqual(['claude-opus-5-5', 'claude-opus-5-6'])
+    expect(sent).toEqual(['claude-opus-5-6', 'claude-opus-5-7'])
   })
 
   test('a learned id the API refuses goes back to the built-in one and is not adopted again', async ($, on) => {
@@ -258,9 +258,9 @@ describe('following the newest models', () => {
     const sent: string[] = []
     on('turn.step', async function* (_, e) {
       sent.push(e.model)
-      if (e.model === 'claude-opus-5-6') throw new Error('model not allowed')
+      if (e.model === 'claude-opus-5-7') throw new Error('model not allowed')
       // The engine's own model keeps answering as the newer id.
-      return answered(e, 1000, 'claude-opus-5-6')
+      return answered(e, 1000, 'claude-opus-5-7')
     })
 
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -268,7 +268,7 @@ describe('following the newest models', () => {
     await drain($.turn.step({ ...STEP, index: 1 })) // sent as 5-6, refused, retried on the session's model
     await drain($.turn.step({ ...STEP, index: 2 })) // back on the built-in id, 5-6 not adopted again
 
-    expect(sent).toEqual(['claude-opus-5-5', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5-5'])
+    expect(sent).toEqual(['claude-opus-5-6', 'claude-opus-5-7', 'claude-opus-5-6', 'claude-opus-5-6'])
   })
 
   test('an older answer changes nothing', async ($, on) => {
@@ -283,14 +283,14 @@ describe('following the newest models', () => {
     await drain($.turn.step(STEP))
     await drain($.turn.step({ ...STEP, index: 1 }))
 
-    expect(sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
+    expect(sent).toEqual(['claude-opus-5-6', 'claude-opus-5-6'])
   })
 })
 
 describe('the plugin', () => {
   test('a complex prompt sends the next request to opus', async ($, on) => {
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+    on('session.model', () => ({ value: 'claude-sonnet-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
@@ -309,9 +309,9 @@ describe('the plugin', () => {
 
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
     await $.prompt.submit({ text: 'Redesign the cache layer across these services', wait: false, origin: { kind: 'composer' } })
-    await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-5' }))
+    await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-6' }))
 
-    expect(sent).toEqual(['claude-opus-5-5'])
+    expect(sent).toEqual(['claude-opus-5-6'])
     expect(context?.some(c => c.includes('runs on opus'))).toBe(true)
   })
 
@@ -319,7 +319,7 @@ describe('the plugin', () => {
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     const sent: string[] = []
@@ -335,14 +335,14 @@ describe('the plugin', () => {
 
     expect(r.deny).toBeUndefined()
     expect(r.result).toBe('Switched to haiku from the next request.')
-    expect(sent).toEqual(['claude-opus-5-5', 'claude-haiku-5-5'])
+    expect(sent).toEqual(['claude-opus-5-6', 'claude-haiku-5-5'])
   })
 
   test('loaded into a large running session, a trivial prompt keeps opus', async ($, on) => {
     on('ui.status', () => ({ value: undefined }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({
       value: { startedAt: 0, context: { tokens: 600000, window: 1000000 }, rateLimits: [] },
     }))
@@ -360,14 +360,14 @@ describe('the plugin', () => {
     await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
     await drain($.turn.step(STEP))
 
-    expect(sent).toEqual(['claude-opus-5-5'])
+    expect(sent).toEqual(['claude-opus-5-6'])
   })
 
   test('on opus past the downgrade ceiling only the effort is classified', async ($, on) => {
     on('ui.status', () => ({ value: undefined }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({
       value: { startedAt: 0, context: { tokens: 600000, window: 1000000 }, rateLimits: [] },
     }))
@@ -404,7 +404,7 @@ describe('the plugin', () => {
     await $.prompt.submit({ text: 'rename x to y', wait: false, origin: { kind: 'composer' } })
     await drain($.turn.step(STEP))
 
-    expect(sent).toEqual(['claude-opus-5-5'])
+    expect(sent).toEqual(['claude-opus-5-6'])
   })
 
   test('an untyped general-purpose subagent gets the classified tier', async ($, on) => {
@@ -432,7 +432,7 @@ describe('the plugin', () => {
 
     await $.agent.spawn(SPAWN)
 
-    expect(model).toBe('claude-opus-5-5')
+    expect(model).toBe('claude-opus-5-6')
   })
 
   test('a subagent type outside routableAgents keeps its own model', async ($, on) => {
@@ -493,7 +493,7 @@ describe('the plugin', () => {
 
     await drain($.turn.step({ ...STEP, agentId: 'a1' }))
 
-    expect(sent).toEqual(['claude-opus-5-5'])
+    expect(sent).toEqual(['claude-opus-5-6'])
   })
 
   test('a refused tier falls back to the session model', async ($, on) => {
@@ -508,13 +508,13 @@ describe('the plugin', () => {
 
     const r = await drain($.turn.step(STEP))
 
-    expect(sent).toEqual(['claude-haiku-5-5', 'claude-opus-5-5'])
-    expect(r.usage?.model).toBe('claude-opus-5-5')
+    expect(sent).toEqual(['claude-haiku-5-5', 'claude-opus-5-6'])
+    expect(r.usage?.model).toBe('claude-opus-5-6')
   })
 
   test('the classified effort rides the request; the model can correct it', async ($, on) => {
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
@@ -549,7 +549,7 @@ describe('the plugin', () => {
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -562,7 +562,7 @@ describe('the plugin', () => {
 
   test('an exceptionally hard prompt stays on opus, set_tier cannot pick fable, /tier fable can', async ($, on) => {
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
@@ -585,7 +585,7 @@ describe('the plugin', () => {
 
     expect(r.result).toBe('fable is above the auto tier cap (opus); only the person can pick it with /tier fable. The tier stays opus. Effort max from the next request.')
     expect(pinned.text).toBe('Pinned to fable. /tier auto to release.')
-    expect(sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'claude-fable-5-1'])
+    expect(sent).toEqual(['claude-opus-5-6', 'claude-opus-5-6', 'claude-fable-5-2'])
   })
 
   test('session.start draws the tier piece and takes down any row; session.end clears the piece by the ending id', async ($, on) => {
@@ -594,7 +594,7 @@ describe('the plugin', () => {
       statuses.push((e as { text?: unknown }).text)
       return { value: undefined }
     })
-    on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+    on('session.model', () => ({ value: 'claude-sonnet-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
@@ -618,7 +618,7 @@ describe('the plugin', () => {
   test('a classifier that times out leaves a timeout log line in ~/.claude/model-tier.log with the tier and effort kept', async ($, on) => {
     const clock = mock.clock(on, { now: 1_000 })
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+    on('session.model', () => ({ value: 'claude-sonnet-5-6' }))
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
     on('command.register', () => ({ value: { command: 'tier' } }))
@@ -667,7 +667,7 @@ describe('the plugin', () => {
     function lateWorld(on: Parameters<Parameters<typeof test>[1]>[1]) {
       const clock = mock.clock(on, { now: 1_000 })
       on('ui.status', () => ({ value: undefined }))
-      on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+      on('session.model', () => ({ value: 'claude-sonnet-5-6' }))
       on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
       on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
       on('command.register', () => ({ value: { command: 'tier' } }))
@@ -717,13 +717,13 @@ describe('the plugin', () => {
       const submitted = $.prompt.submit({ text: 'Redesign the cache layer across these services', wait: false, origin: { kind: 'composer' } })
       await w.clock.advance(3_000)
       await submitted
-      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-5' }))
-      expect(w.sent).toEqual(['claude-sonnet-5-5'])
+      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-6' }))
+      expect(w.sent).toEqual(['claude-sonnet-5-6'])
 
       for (const answer of w.parked.splice(0)) answer('complex')
       await w.settle()
-      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-5' }))
-      expect(w.sent).toEqual(['claude-sonnet-5-5', 'claude-opus-5-5'])
+      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-6' }))
+      expect(w.sent).toEqual(['claude-sonnet-5-6', 'claude-opus-5-6'])
       expect(w.late()).toMatchObject([{ event: 'classifier-late', applied: true, waited: true }])
     })
 
@@ -754,17 +754,17 @@ describe('the plugin', () => {
       await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
       const ask = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
       await ask('Redesign the cache layer across these three services')
-      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-5' }))
+      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-6' }))
 
       w.setReady('trivial')
       await ask('continue')
       await ask('다음 단계 진행해')
-      await drain($.turn.step({ ...STEP, index: 1, model: 'claude-sonnet-5-5' }))
+      await drain($.turn.step({ ...STEP, index: 1, model: 'claude-sonnet-5-6' }))
       await ask('What is the Nyquist frequency for 48 kHz audio, exactly?')
       await ask('And what is it for 44.1 kHz audio, the CD sample rate?')
-      await drain($.turn.step({ ...STEP, index: 2, model: 'claude-sonnet-5-5' }))
+      await drain($.turn.step({ ...STEP, index: 2, model: 'claude-sonnet-5-6' }))
 
-      expect(w.sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'])
+      expect(w.sent).toEqual(['claude-opus-5-6', 'claude-opus-5-6', 'claude-haiku-5-5'])
     })
 
     test('a late label for a short follow-up obeys the same rule', async ($, on) => {
@@ -772,7 +772,7 @@ describe('the plugin', () => {
       w.setReady('standard')
       await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
       await $.prompt.submit({ text: 'Implement the retry policy for the uploader service', wait: false, origin: { kind: 'composer' } })
-      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-5' }))
+      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-6' }))
 
       // Two follow-ups whose trivial labels arrive late: without the rule the
       // second would complete the downgrade to haiku.
@@ -785,10 +785,10 @@ describe('the plugin', () => {
       await $.prompt.submit({ text: 'continue', wait: false, origin: { kind: 'composer' } })
       for (const answer of w.parked.splice(0)) answer('trivial')
       await w.settle()
-      await drain($.turn.step({ ...STEP, index: 1, model: 'claude-sonnet-5-5' }))
+      await drain($.turn.step({ ...STEP, index: 1, model: 'claude-sonnet-5-6' }))
 
       expect(w.late()).toMatchObject([{ applied: true }, { applied: true }])
-      expect(w.sent).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-5'])
+      expect(w.sent).toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-6'])
     })
 
     test('a newer prompt wins over a late label for an older one', async ($, on) => {
@@ -804,8 +804,8 @@ describe('the plugin', () => {
       await w.settle()
       for (const answer of older) answer('exceptionally-hard')
       await w.settle()
-      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-5' }))
-      expect(w.sent).not.toContain('claude-opus-5-5')
+      await drain($.turn.step({ ...STEP, model: 'claude-sonnet-5-6' }))
+      expect(w.sent).not.toContain('claude-opus-5-6')
       expect(w.late().find(line => line.waited === true)).toMatchObject({ applied: false })
     })
   })
@@ -813,7 +813,7 @@ describe('the plugin', () => {
   test('the turn note appears only when it changes: first turn, a new pick, a held downgrade or a timeout', async ($, on) => {
     const clock = mock.clock(on, { now: 1_000 })
     on('ui.status', () => ({ value: undefined }))
-    on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+    on('session.model', () => ({ value: 'claude-sonnet-5-6' }))
     // A context already sent: downgrades wait for downgradeAfterTurns verdicts.
     on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000, tokens: 5000 }, rateLimits: [] } }))
     on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
