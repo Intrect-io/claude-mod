@@ -27,8 +27,6 @@ export type ShipState = {
   pending: PendingIssue[]
   stopBlocks: number
   prListed: boolean
-  codeqlRan: boolean
-  skipCodeql: boolean
 }
 
 export type LintState = {
@@ -63,6 +61,8 @@ declare module 'claude-code' {
       heartbeat: Shaped<HeartbeatState>
       // The venv note was given in this session.
       venvNoted: Shaped<boolean>
+      // Issue UUID to identifier, learned from Linear results.
+      linearNames: Record<string, string>
     }
   }
 }

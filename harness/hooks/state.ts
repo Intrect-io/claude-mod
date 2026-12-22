@@ -16,8 +16,6 @@ export const INITIAL_SHIP: ShipState = {
   pending: [],
   stopBlocks: 0,
   prListed: false,
-  codeqlRan: false,
-  skipCodeql: false,
 }
 
 export const INITIAL_HEARTBEAT: HeartbeatState = {

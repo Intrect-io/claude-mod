@@ -2548,7 +2548,9 @@ describe('a directory with no git repository', () => {
 
 describe('Linear sync', () => {
   // A fake Linear behind $.mcp.call: issues, comments and every write.
-  function linear(on: On, w: W) {
+  // `current`: the tool set of 2026-12-22, which names issues by UUID.
+  function linear(on: On, w: W, current = false) {
+    const uuid = (id: string) => `00000000-0000-4000-8000-${id.replace(/\D/g, '').padStart(12, '0')}`
     const l = {
       issues: [{ id: 'KT-1', title: 'add() is wrong', updatedAt: '2026-11-13T10:00:00Z', status: 'Todo', statusType: 'unstarted' }] as Array<Record<string, string>>,
       comments: {} as Record<string, Array<{ body: string; createdAt: string }>>,
@@ -2560,7 +2562,31 @@ describe('Linear sync', () => {
     w.files.set('/home/.claude/linear.json', JSON.stringify({ repo_mapping: { repo: { team: 'T', projectName: 'Repo' } } }))
     const text = (v: unknown) => ({ value: { content: [{ type: 'text' as const, text: JSON.stringify(v) }], isError: false } })
     on('mcp.call', (_, e) => {
-      const a = e.args
+      const a = e.args as Record<string, any>
+      if (current) {
+        const shown = (i: Record<string, string>) => ({ ...i, id: uuid(i.id!), identifier: i.id })
+        const named = (id: string) => l.issues.find(i => i.id === id || uuid(i.id!) === id)
+        if (e.tool === 'ListIssues') return text({ issues: a.skip > 0 ? [] : l.issues.filter(i => a.filter.statusType.$is.includes(i.statusType)).map(shown) })
+        if (e.tool === 'RetrieveEntities') {
+          const issue = named(a.entities[0].id)
+          const { offset = 0, limit = 10 } = a.selectByType.Issue.comments ?? {}
+          const all = l.comments[issue?.id ?? ''] ?? []
+          return text({ entities: issue === undefined ? [] : [{ ...shown(issue), comments: { page: { totalCount: all.length }, items: all.slice(offset, offset + limit) } }] })
+        }
+        if (e.tool === 'UpdateIssue') {
+          const issue = named(a.issue.id)!
+          l.writes.push(`state ${issue.id} ${a.state.type}`)
+          Object.assign(issue, { statusType: a.state.type })
+          return text({ issue: shown(issue) })
+        }
+        if (e.tool === 'PostComment') {
+          const issue = named(a.target.id)!
+          l.writes.push(`comment ${issue.id} ${a.body}`)
+          ;(l.comments[issue.id!] ??= []).push({ body: a.body, createdAt: '2026-11-13T11:00:00Z' })
+          return text({ comment: { id: 'c' } })
+        }
+        return { value: { content: [{ type: 'text' as const, text: `unknown tool ${e.tool}` }], isError: true } }
+      }
       if (e.tool === 'list_issues') return text({ issues: l.issues.filter(i => i.statusType === a.state), hasNextPage: false })
       if (e.tool === 'list_comments') return text({ comments: l.comments[String(a.issueId)] ?? [] })
       if (e.tool === 'get_issue') return text(l.issues.find(i => i.id === a.id) ?? {})
@@ -2604,6 +2630,25 @@ describe('Linear sync', () => {
     expect(l.writes).toContain('state KT-1 completed')
     expect(l.writes.find(x => x.startsWith('comment KT-1'))).toContain('[auto-claude] Merged into main')
     expect((await cmd($, 'status')).text).toContain('linear: project Repo')
+  })
+
+  test("Linear's current tool set: read by identifier, written by UUID, each write sent once", async ($, on) => {
+    const w = world(on)
+    const l = linear(on, w, true)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    expect(w.prompts[0]).toContain('KT-1 [Todo] add() is wrong')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE.replace('- [ ] add()', '- [ ] [KT-1] add()'))
+    await ready($)
+    await w.clock.advance(1_200)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    expect(l.writes.filter(x => x.startsWith('state'))).toEqual(['state KT-1 started', 'state KT-1 completed'])
+    expect(l.writes.filter(x => x.startsWith('comment'))).toHaveLength(1)
+    expect(l.writes.find(x => x.startsWith('comment KT-1'))).toContain('[auto-claude] Merged into main')
   })
 
   // ---- 1.17.4: Done only on the last line naming the issue; no person comment on an app-owned issue

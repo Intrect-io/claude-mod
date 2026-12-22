@@ -17,7 +17,7 @@ import { lintPrompt, lintStop, lintToolCall } from './report-lint'
 import { segment } from './segment'
 import { DAY_MS, sweepStatusline } from './statusline-gc'
 import { REPORT_TOOL, problemsPath, problemsStatus, readProblems, reportProblem } from './problems'
-import { issueIds, registerShipGate, shipPrompt, shipStop } from './ship-gate'
+import { issueIds, linearToolCall, registerShipGate, shipPrompt, shipStop } from './ship-gate'
 import { DEFAULT_TOGGLES, INITIAL_SHIP } from './state'
 
 const envAtom = atom({ plugin: 'harness', key: 'env' } as const, {}, { shape: 'env-1' })
@@ -193,7 +193,7 @@ export const register: Register = (on, options) => {
     scheduleSweep($)
     await $.command.register({
       name: COMMAND,
-      description: 'Harness: /harness [status | on|off guards|ship-gate|report-lint|repo-size | skip-codeql | heartbeat start [5m]|stop|status]',
+      description: 'Harness: /harness [status | on|off guards|ship-gate|report-lint|repo-size | heartbeat start [5m]|stop|status]',
     })
     // A user command of the same name keeps its name; the rest still register.
     for (const spec of EXTRA_COMMANDS) {
@@ -222,7 +222,7 @@ export const register: Register = (on, options) => {
   // The engine takes one matcher-less hook per event from a plugin, so the
   // features' handlers for the same event run as one chain.
   on('tool.call', async ($, e, next) => {
-    const result = await guardsToolCall($, e, Object.assign((ev: typeof e) => lintToolCall($, ev, Object.assign((ev2: typeof e) => trackToolCall($, ev2, next), next)), next), guardOptions)
+    const result = await guardsToolCall($, e, Object.assign((ev: typeof e) => lintToolCall($, ev, Object.assign((ev2: typeof e) => trackToolCall($, ev2, Object.assign((ev3: typeof e) => linearToolCall($, ev3, next), next)), next)), next), guardOptions)
     // repo-size: a command that may have freed space is measured again.
     const command = (e as unknown as { command?: unknown }).command
     if (e.tool === 'Bash' && typeof command === 'string' && result.deny === undefined && shrinksRepo(command) && (await read($, togglesAtom)).repoSize) {
@@ -302,11 +302,6 @@ export const register: Register = (on, options) => {
       return { text }
     }
 
-    if (action === 'skip-codeql') {
-      await update($, shipAtom, ship => ({ ...ship, skipCodeql: true }))
-
-      return { text: 'Ship gate: CodeQL waived for releases in this session only.' }
-    }
     if (action === 'on' || action === 'off') {
       const key = FEATURES[name]
       if (key === undefined) return { text: `Unknown feature "${name}". One of: ${Object.keys(FEATURES).join(', ')}.` }
@@ -327,7 +322,7 @@ export const register: Register = (on, options) => {
       text: [
         `guards ${toggles.guards ? 'on' : 'off'} · ship-gate ${toggles.shipGate ? 'on' : 'off'} · report-lint ${toggles.reportLint ? 'on' : 'off'} · repo-size ${toggles.repoSize ? 'on' : 'off'}`,
         `venv: ${env.venv ?? `missing (${env.venvMissing ?? 'unknown platform'})`}`,
-        `ship-gate this session: open-PR check ${ship.prListed ? 'done' : 'not yet'}, CodeQL ${ship.codeqlRan ? 'ran' : ship.skipCodeql ? 'waived' : 'not yet'}, issues awaiting Done: ${ship.pending.filter(issue => !issue.done || !issue.commented).map(issue => issue.id).join(', ') || 'none'}`,
+        `ship-gate this session: open-PR check ${ship.prListed ? 'done' : 'not yet'}, issues awaiting Done: ${ship.pending.filter(issue => !issue.done || !issue.commented).map(issue => issue.id).join(', ') || 'none'}`,
         problemsStatus(problems),
       ].join('\n'),
     }

@@ -50,14 +50,16 @@ Refuses or rewrites a single tool call.
 - This enforces *light*. *Current* is not decidable from one tool call, so the refusal text asks for the stale part to be removed in the same edit.
 
 **Linear (CLAUDE.md §1.5)**
-- `save_issue` creates and `save_comment` writes only when the user asked for Linear work in this session. Any one of these counts as asking:
+- Both generations of the Linear MCP tools are covered: `save_issue`, `save_comment`, `list_issues`, and since 2026-12-22 `CreateIssue`, `UpdateIssue`, `BulkUpdateIssue`, `PostComment`, `ListIssues`.
+- Issues are created and comments written only when the user asked for Linear work in this session. Any one of these counts as asking:
   - a prompt naming Linear, 리니어, 이슈 or an issue ID;
   - `/linear-manage` or `/heartbeat-loop`;
   - the heartbeat being on;
   - a live orchestration grant whose `allowed` list mentions Linear.
 - A plugin loaded mid-session reads earlier prompts from the transcript, with injected reminders stripped.
-- Cancel/Duplicate states and `parentId` (a split) need an AskUserQuestion in the same turn. A state given as a UUID cannot be told apart.
-- An unscoped `list_issues` (no project, team, assignee, query, parent, cycle or label) is refused, with the repo's team from `~/.claude/linear.json` as a hint. Only `repo_mapping` is read from that file.
+- Cancel/Duplicate states, duplicate relations, a parent (a split) and every `Delete*` tool need an AskUserQuestion in the same turn. A state given as a UUID cannot be told from a cancel, so the current tools must pass it by name or type.
+- `MergePullRequest` and `EnablePullRequestAutoMerge` are refused: `gh pr merge` is the route the ship gate and an auto-claude run's merge policy read.
+- An unscoped issue list (no project, team, assignee, query, parent, cycle or label) is refused, with the repo's team from `~/.claude/linear.json` as a hint. Only `repo_mapping` is read from that file.
 
 **Trading orders**
 - Tools matching the `orderTools` option need an AskUserQuestion in the same turn.
@@ -81,7 +83,7 @@ Keeps repos under `~/dev` within a size budget: 5 GB of the whole directory, `.g
 ## ship-gate (on)
 
 - After `gh pr merge`, issues the user named in this session that the PR references need a Done transition and an evidence comment before the turn ends. The Stop is blocked up to twice, then only a toast.
-- Releases need a `gh pr list` and a CodeQL run in the session first. That covers `gh release create`, tag pushes, `npm|cargo publish` and deploys. `/harness skip-codeql` waives CodeQL for the session.
+- Releases need a `gh pr list` in the session first. That covers `gh release create`, tag pushes, `npm|cargo publish` and deploys.
 
 ## report-lint (on)
 

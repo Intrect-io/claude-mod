@@ -19,9 +19,9 @@ import { splitPorcelain } from './commit'
 import { fireTag, holdReason, parseInterval } from './heartbeat'
 import { grantAllowsLinear, grantVerdict, senderName } from './grant'
 import { gcSignature, gcSummary } from './memory-gc'
-import { checkListIssues, checkSaveComment, checkSaveIssue, isLinearRequest, withoutReminders } from './linear-guard'
+import { checkComment, checkIssueWrite, checkLinearAction, checkListIssues, commentTarget, isLinearRequest, issueNames, issueWrite, withoutReminders } from './linear-guard'
 import { isEnglishLine, lintReport } from './report-lint'
-import { closingIds, isCodeqlAnalyze, isDoneState, isPrList, isReleaseCommand, issueIds, linearIds, mergedPr } from './ship-gate'
+import { closingIds, isDoneState, isPrList, isReleaseCommand, issueIds, linearIds, mergedPr } from './ship-gate'
 
 const ENV = { home: '/Users/u', tmpdir: '/var/folders/xx/T/', venv: '/Users/u/dev/mlx_env/bin/activate' }
 const ROOT = '/Users/u/dev/repo'
@@ -147,7 +147,7 @@ test('port 1234 and openswarm review', async () => {
 })
 
 describe('ship-gate parsing', () => {
-  test('issue ids, merges, PR lists, CodeQL, Done states', async () => {
+  test('issue ids, merges, PR lists, Done states', async () => {
     expect(issueIds('feat: x (INT-12)\nfixes STO-1737 and INT-12')).toEqual(['INT-12', 'STO-1737'])
     expect(closingIds('feat: x (INT-12)\nfixes STO-1737 and INT-12')).toEqual(['STO-1737', 'INT-12'])
     expect(closingIds('Closes: AUD-1, AUD-2 & AUD-3. Refs AUD-9')).toEqual(['AUD-1', 'AUD-2', 'AUD-3'])
@@ -161,7 +161,6 @@ describe('ship-gate parsing', () => {
     expect(isPrList('gh pr list --author @me')).toBe(true)
     expect(isPrList('gh pr list --state open')).toBe(true)
     expect(isPrList('gh pr list --state closed')).toBe(false)
-    expect(isCodeqlAnalyze('codeql database analyze /tmp/db codeql/python-queries --format=sarif-latest')).toBe(true)
     expect(isDoneState('Done')).toBe(true)
     expect(isDoneState('completed')).toBe(true)
     expect(isDoneState('In Progress')).toBe(false)
@@ -228,28 +227,68 @@ describe('linear guard', () => {
   const asked = { ...none, requested: true }
 
   test('creating an issue needs a Linear request in this session', async () => {
-    expect(checkSaveIssue({ title: 'x', team: 'T' }, none)).toContain('§1.5')
-    expect(checkSaveIssue({ title: 'x', team: 'T' }, asked)).toBeUndefined()
-    expect(checkSaveIssue({ id: 'QQQ-1', state: 'Done' }, none)).toBeUndefined()
+    expect(checkIssueWrite(issueWrite('save_issue', { title: 'x', team: 'T' }), none)).toContain('§1.5')
+    expect(checkIssueWrite(issueWrite('save_issue', { title: 'x', team: 'T' }), asked)).toBeUndefined()
+    expect(checkIssueWrite(issueWrite('save_issue', { id: 'QQQ-1', state: 'Done' }), none)).toBeUndefined()
   })
 
   test('cancel and split need an AskUserQuestion in the turn', async () => {
-    expect(checkSaveIssue({ id: 'QQQ-1', state: 'Canceled' }, asked)).toContain('cancelling')
-    expect(checkSaveIssue({ id: 'QQQ-1', state: 'Duplicate' }, asked)).toContain('cancelling')
-    expect(checkSaveIssue({ title: 'sub', parentId: 'QQQ-1' }, asked)).toContain('sub-issue')
-    expect(checkSaveIssue({ id: 'QQQ-1', state: 'Canceled' }, { ...asked, askUsed: true })).toBeUndefined()
+    expect(checkIssueWrite(issueWrite('save_issue', { id: 'QQQ-1', state: 'Canceled' }), asked)).toContain('cancelling')
+    expect(checkIssueWrite(issueWrite('save_issue', { id: 'QQQ-1', state: 'Duplicate' }), asked)).toContain('cancelling')
+    expect(checkIssueWrite(issueWrite('save_issue', { title: 'sub', parentId: 'QQQ-1' }), asked)).toContain('sub-issue')
+    expect(checkIssueWrite(issueWrite('save_issue', { id: 'QQQ-1', state: 'Canceled' }), { ...asked, askUsed: true })).toBeUndefined()
   })
 
   test('comments need a request or a mentioned issue', async () => {
-    expect(checkSaveComment({ issueId: 'QQQ-1', body: 'x' }, none)).toContain('§1.5')
-    expect(checkSaveComment({ issueId: 'QQQ-1', body: 'x' }, { ...none, mentioned: ['QQQ-1'] })).toBeUndefined()
+    expect(checkComment(commentTarget({ issueId: 'QQQ-1', body: 'x' }), none)).toContain('§1.5')
+    expect(checkComment(commentTarget({ issueId: 'QQQ-1', body: 'x' }), { ...none, mentioned: ['QQQ-1'] })).toBeUndefined()
   })
 
   test('an unscoped list_issues is refused, with the mapped team as a hint', async () => {
     expect(checkListIssues({ state: 'started' }, 'STONKS')).toContain('STONKS')
     expect(checkListIssues({ project: 'Intrect-platform' })).toBeUndefined()
     expect(checkListIssues({ assignee: 'me' })).toBeUndefined()
-    expect(checkListIssues({ team: '' })).toContain('list_issues')
+    expect(checkListIssues({ team: '' })).toContain('listing issues')
+  })
+
+  // The tool set Linear's server has offered since 2026-12-22: objects, UUIDs, one tool per action.
+  const U = '189d0763-3362-4a8a-9fea-40948af0fadf'
+
+  test('the current Linear tools meet the same rules as save_issue', async () => {
+    const check = (tool: string, input: Record<string, unknown>, facts = asked) => checkIssueWrite(issueWrite(tool, input), facts)
+    expect(check('CreateIssue', { title: 'x' }, none)).toContain('§1.5')
+    expect(check('CreateIssue', { title: 'x' })).toBeUndefined()
+    expect(check('CreateIssue', { title: 'x', parent: { id: U } })).toContain('sub-issue')
+    expect(check('UpdateIssue', { issue: { id: U }, state: { name: 'Done' } }, none)).toBeUndefined()
+    expect(check('UpdateIssue', { issue: { id: U }, state: { type: 'canceled' } })).toContain('cancelling')
+    expect(check('UpdateIssue', { issue: { id: U }, parent: null })).toBeUndefined()
+    expect(check('UpdateIssue', { issue: { id: U }, issueRelations: [{ isDuplicateOf: U }] })).toContain('cancelling')
+    expect(check('UpdateIssue', { issue: { id: U }, issueRelations: [{ isRelatedTo: U }] })).toBeUndefined()
+    expect(check('BulkUpdateIssue', { issues: [{ id: U }], state: { name: 'Canceled' } })).toContain('cancelling')
+    expect(check('UpdateIssue', { issue: { id: U }, state: { id: U } })).toContain('{name} or {type}')
+    expect(check('UpdateIssue', { issue: { id: U }, state: { type: 'canceled' } }, { ...asked, askUsed: true })).toBeUndefined()
+    expect(issueWrite('BulkUpdateIssue', { issues: [{ id: U }, { id: 'b' }] }).ids).toEqual([U, 'b'])
+    expect(commentTarget({ target: { type: 'Issue', id: U }, body: 'x' })).toBe(U)
+  })
+
+  test('ListIssues over every team is refused unless its filter narrows it', async () => {
+    expect(checkListIssues({ view: { type: 'All' }, filter: { statusType: { $is: 'started' } } }, 'STONKS')).toContain('STONKS')
+    expect(checkListIssues({ view: { type: 'All' }, filter: { and: [{ team: { $is: U } }] } })).toBeUndefined()
+    expect(checkListIssues({ view: { type: 'Project', projectId: U } })).toBeUndefined()
+  })
+
+  test('deletes need approval; merges go through gh', async () => {
+    expect(checkLinearAction('DeleteIssue', false)).toContain('approval')
+    expect(checkLinearAction('DeleteIssue', true)).toBeUndefined()
+    expect(checkLinearAction('MergePullRequest', true)).toContain('gh pr merge')
+    expect(checkLinearAction('EnablePullRequestAutoMerge', false)).toContain('gh pr merge')
+    expect(checkLinearAction('RetrieveEntities', false)).toBeUndefined()
+  })
+
+  test('issue names are read from a result; a nested entity never lends its ID', async () => {
+    expect(issueNames(JSON.stringify({ issue: { id: U, title: 'x', identifier: 'AUD-3379' } }))).toEqual({ [U]: 'AUD-3379' })
+    expect(issueNames([{ type: 'text', text: JSON.stringify({ issue: { id: U, identifier: 'AUD-3379' } }) }])).toEqual({ [U]: 'AUD-3379' })
+    expect(issueNames(JSON.stringify({ issues: [{ id: U, projectMilestone: { id: '886060f0-87d0-40b1-8265-594fd837f827', name: 'M7' }, identifier: 'AUD-1' }] }))).toEqual({})
   })
 
   test('request words, issue IDs and reminders', async () => {
