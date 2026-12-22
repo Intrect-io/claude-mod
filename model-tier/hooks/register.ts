@@ -67,13 +67,13 @@ export function routableAgents(spec: unknown): Set<string> {
 // in ANTHROPIC_BASE_URL answers it 404, which the engine then papers over with
 // fallbackModel ("Switched to Opus 5 because sonnet is not available").
 export const DEFAULT_TIER_MODELS: Record<Tier, string> = {
-  fable: 'claude-fable-5-1',
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
+  fable: 'claude-fable-5-2',
+  opus: 'claude-opus-5-6',
+  sonnet: 'claude-sonnet-5-6',
   haiku: 'claude-haiku-5-5',
 }
 
-/** `opus=claude-opus-5-5,haiku=…` over the defaults; bad entries are ignored. */
+/** `opus=claude-opus-5-6,haiku=…` over the defaults; bad entries are ignored. */
 export function tierModels(spec: unknown): Record<Tier, string> {
   const models = { ...DEFAULT_TIER_MODELS }
   if (typeof spec !== 'string') return models

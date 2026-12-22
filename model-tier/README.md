@@ -8,7 +8,7 @@ only by `/tier fable` unless `maxAutoTier` allows it.
 
 - **Classifier (on prompt submit).** `$.model.classify` labels the prompt
   `trivial` / `standard` / `complex` / `exceptionally-hard` on a cheap model
-  (haiku by default), mapped to haiku / sonnet / opus / fable (`claude-fable-5-1`).
+  (haiku by default), mapped to haiku / sonnet / opus / fable (`claude-fable-5-2`).
   - Fable is the top tier, for novel research, deep design across many systems, or work where opus already failed.
   - Its label is named as a rare case on purpose, because fable is the scarcest and most rate-limited model.
   - `maxAutoTier` (default `opus`) caps what the classifier, subagent routing and `set_tier` pick.
@@ -19,7 +19,7 @@ only by `/tier fable` unless `maxAutoTier` allows it.
 - **Newest models.** A request built here carries a full model id, and an alias is not resolved on this path,
   so a new release (say `claude-sonnet-5-6`) would not be sent by itself. The plugin learns it instead:
   when the model that answered a main-loop request is a higher version of the same family as the tier's
-  id (`claude-sonnet-5-6` over `claude-sonnet-5-5`, a `[1m]` flag or date stamp aside), that id is sent
+  id (`claude-sonnet-5-7` over `claude-sonnet-5-6`, a `[1m]` flag or date stamp aside), that id is sent
   for the tier from the next request, and kept in `$.store` for later sessions.
   - A model arrives this way through `/model`, a Claude Code update that moves its own default, or a
     router that answers newer. The plugin makes no request for it and needs no credentials.
@@ -120,7 +120,7 @@ showing the session's configured model: this mod rewrites requests, not the sett
 | `maxTokensForHaiku` | `150000` | prompt-token ceiling for haiku |
 | `maxTokensForDowngrade` | `200000` | above this, the tier only goes up |
 | `classifierModel` | `haiku` | model used to label prompts |
-| `tierModels` | empty | override the id sent for a tier (`sonnet=claude-sonnet-5-5,…`); a named tier is never replaced by a newer one |
+| `tierModels` | empty | override the id sent for a tier (`sonnet=claude-sonnet-5-6,…`); a named tier is never replaced by a newer one |
 | `learnModels` | `true` | adopt a newer version of a tier's model once it has answered |
 | `classifierTimeoutMs` | `3000` | keep the current tier and effort when classifying takes longer |
 | `routeEffort` | `true` | also classify and send a reasoning effort per turn |
