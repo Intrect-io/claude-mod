@@ -109,7 +109,7 @@ export function issueLine(issue: Pick<LinearIssue, 'id' | 'title'>, followUp: bo
   const what = followUp
     ? `the comments and changes on ${issue.id} since ${since ?? 'its last milestone'} are handled on this branch`
     : `what Linear ${issue.id} asks is resolved on this branch`
-  return `- [ ] [${issue.id}] ${clean(issue.title, 90)}: ${what} (read it first: get_issue and list_comments on ${issue.id}; never change its state or comment on it: auto-claude does)`
+  return `- [ ] [${issue.id}] ${clean(issue.title, 90)}: ${what} (read it first: the issue and its comments in Linear; never change its state or comment on it: auto-claude does)`
 }
 
 // The open issues for the planning prompt.
@@ -119,7 +119,7 @@ export function issueBrief(issues: readonly LinearIssue[], project: string): str
   return [
     `Linear project "${project}" has ${open.length} open issue(s) (auto-claude reads it every ${SYNC_MS / 60_000} min and queues what changes):`,
     ...open.slice(0, 60).map(i => `- ${i.id} [${i.status ?? i.statusType ?? '?'}] ${clean(i.title, 100)}`),
-    'Read the ones that bear on the goal (get_issue, list_comments). Each milestone that resolves issues starts with their IDs: `- [ ] [AX-12] <end state> :: check: <command>`. auto-claude moves them to started and, once merged, to Done with an evidence comment: never change their state or comment on them yourself. An open issue you leave out gets one line under ## Decisions saying why.',
+    'Read the ones that bear on the goal (the issue and its comments). Each milestone that resolves issues starts with their IDs: `- [ ] [AX-12] <end state> :: check: <command>`. auto-claude moves them to started and, once merged, to Done with an evidence comment: never change their state or comment on them yourself. An open issue you leave out gets one line under ## Decisions saying why.',
   ].join('\n')
 }
 
@@ -153,42 +153,141 @@ async function call($: EngineInterface, tool: string, args: Record<string, unkno
 // 2026-11-13). New issues land in backlog by default, so backlog counts.
 export const OPEN_TYPES = ['triage', 'backlog', 'unstarted', 'started'] as const
 
+// Linear replaced its MCP tools on 2026-12-22 (save_issue became UpdateIssue, with UUIDs and
+// objects). Which set answers depends on the connection, so a read tries the set that answered
+// last and then the other; a write uses the set its own read just found, and is never sent twice.
+type Api = 'classic' | 'current'
+let answered: Api = 'classic'
+
+async function either<T>(reads: Record<Api, () => Promise<T>>): Promise<T> {
+  const first = answered
+  const second: Api = first === 'classic' ? 'current' : 'classic'
+  try {
+    return await reads[first]()
+  } catch (error) {
+    const got = await reads[second]().catch(() => {
+      throw error
+    })
+    answered = second
+    return got
+  }
+}
+
+function issueOf(raw: unknown, statusType?: string): LinearIssue | undefined {
+  const i = (raw ?? {}) as Record<string, unknown>
+  const id = typeof i.identifier === 'string' ? i.identifier : i.id
+  if (typeof id !== 'string' || typeof i.updatedAt !== 'string') return undefined
+  return {
+    id,
+    title: String(i.title ?? ''),
+    updatedAt: i.updatedAt,
+    statusType: typeof i.statusType === 'string' ? i.statusType : statusType,
+    status: typeof i.status === 'string' ? i.status : undefined,
+  }
+}
+
+const FIELDS = { identifier: true, title: true, updatedAt: true, status: true, statusType: true }
+
 export async function listOpen($: EngineInterface, project: string): Promise<LinearIssue[]> {
   const all: LinearIssue[] = []
-  for (const state of OPEN_TYPES) {
-    const got = (await call($, 'list_issues', { project, state, limit: 100, orderBy: 'updatedAt', fields: ['id', 'title', 'updatedAt', 'status', 'statusType'] })) as { issues?: unknown[] }
-    for (const raw of got.issues ?? []) {
-      const i = raw as Record<string, unknown>
-      if (typeof i.id === 'string' && typeof i.updatedAt === 'string' && !all.some(x => x.id === i.id)) {
-        all.push({ id: i.id, title: String(i.title ?? ''), updatedAt: i.updatedAt, statusType: typeof i.statusType === 'string' ? i.statusType : state, status: typeof i.status === 'string' ? i.status : undefined })
-      }
+  const add = (issues: unknown[] | undefined, state: string) => {
+    for (const raw of issues ?? []) {
+      const issue = issueOf(raw, state)
+      if (issue !== undefined && !all.some(x => x.id === issue.id)) all.push(issue)
     }
+  }
+  for (const state of OPEN_TYPES) {
+    const got = await either<{ issues?: unknown[] }>({
+      classic: async () => (await call($, 'list_issues', { project, state, limit: 100, orderBy: 'updatedAt', fields: ['id', 'title', 'updatedAt', 'status', 'statusType'] })) as { issues?: unknown[] },
+      // At most 50 a page; `project` must be a UUID (projectId in linear.json).
+      current: async () => {
+        const issues: unknown[] = []
+        for (let skip = 0; skip < 100; skip += 50) {
+          const page = (await call($, 'ListIssues', {
+            view: { type: 'Project', projectId: project },
+            filter: { statusType: { $is: [state] } },
+            orderBy: 'updatedAt',
+            limit: 50,
+            skip,
+            select: FIELDS,
+          })) as { issues?: unknown[] }
+          if (!Array.isArray(page.issues)) throw new Error('ListIssues: no issues in the answer')
+          issues.push(...page.issues)
+          if (page.issues.length < 50) break
+        }
+        return { issues }
+      },
+    })
+    add(got.issues, state)
   }
   // Newest change first, so the comment scan reads the live ones.
   return all.filter(isOpen).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
 }
 
+async function retrieve($: EngineInterface, id: string, select: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const got = (await call($, 'RetrieveEntities', { entities: [{ type: 'Issue', id }], selectByType: { Issue: select } })) as { entities?: unknown[] }
+  const entity = got.entities?.[0]
+  // An answer of another shape must not pass for a read: the other set's error is the real one.
+  if (typeof entity !== 'object' || entity === null) throw new Error(`RetrieveEntities: no issue ${id}`)
+  return entity as Record<string, unknown>
+}
+
+const COMMENT_PAGE = 10
+
 export async function listComments($: EngineInterface, id: string): Promise<LinearComment[]> {
-  const got = (await call($, 'list_comments', { issueId: id, limit: 10, orderBy: 'createdAt' })) as { comments?: unknown[] }
-  return (got.comments ?? []).flatMap(raw => {
+  const got = await either<unknown[]>({
+    classic: async () => ((await call($, 'list_comments', { issueId: id, limit: COMMENT_PAGE, orderBy: 'createdAt' })) as { comments?: unknown[] }).comments ?? [],
+    // Comments come oldest first, so the newest page is read from the end.
+    current: async () => {
+      type Page = { page?: { totalCount?: number }; items?: unknown[] }
+      const read = async (offset: number) =>
+        ((await retrieve($, id, { comments: { offset, limit: COMMENT_PAGE, select: { body: true, createdAt: true } } })).comments ?? {}) as Page
+      const head = await read(0)
+      const total = head.page?.totalCount ?? 0
+      return (total > COMMENT_PAGE ? await read(total - COMMENT_PAGE) : head).items ?? []
+    },
+  })
+  return got.flatMap(raw => {
     const c = raw as Record<string, unknown>
     return typeof c.body === 'string' && typeof c.createdAt === 'string' ? [{ body: c.body, createdAt: c.createdAt }] : []
   })
 }
 
 export async function getIssue($: EngineInterface, id: string): Promise<LinearIssue | undefined> {
-  const i = (await call($, 'get_issue', { id, fields: ['id', 'title', 'updatedAt', 'status', 'statusType'] })) as Record<string, unknown>
-  return typeof i?.id === 'string' && typeof i.updatedAt === 'string'
-    ? { id: i.id, title: String(i.title ?? ''), updatedAt: i.updatedAt, statusType: typeof i.statusType === 'string' ? i.statusType : undefined, status: typeof i.status === 'string' ? i.status : undefined }
-    : undefined
+  return issueOf(
+    await either<unknown>({
+      classic: () => call($, 'get_issue', { id, fields: ['id', 'title', 'updatedAt', 'status', 'statusType'] }),
+      current: () => retrieve($, id, FIELDS),
+    }),
+  )
+}
+
+// The issue's UUID on the current tools, which writes need; undefined where the classic set answers.
+async function currentId($: EngineInterface, id: string): Promise<string | undefined> {
+  return either<string | undefined>({
+    classic: async () => {
+      await call($, 'get_issue', { id, fields: ['id'] })
+      return undefined
+    },
+    current: async () => {
+      const uuid = (await retrieve($, id, { identifier: true })).id
+      if (typeof uuid !== 'string') throw new Error(`RetrieveEntities: no issue ${id}`)
+      return uuid
+    },
+  })
 }
 
 export async function setState($: EngineInterface, id: string, state: 'started' | 'completed'): Promise<void> {
-  await call($, 'save_issue', { id, state })
+  const uuid = await currentId($, id)
+  if (uuid === undefined) await call($, 'save_issue', { id, state })
+  else await call($, 'UpdateIssue', { issue: { id: uuid }, state: { type: state } })
 }
 
 export async function comment($: EngineInterface, id: string, body: string): Promise<void> {
-  await call($, 'save_comment', { issueId: id, body: `${MARK} ${body}` })
+  const uuid = await currentId($, id)
+  const text = `${MARK} ${body}`
+  if (uuid === undefined) await call($, 'save_comment', { issueId: id, body: text })
+  else await call($, 'PostComment', { target: { type: 'Issue', id: uuid }, body: text })
 }
 
 // One sync: reads the open issues and the newest comments, returns the lines to

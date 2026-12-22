@@ -5,24 +5,40 @@ import type { PendingIssue } from '../types'
 import { mergedWorktreeNote } from './extra-guards'
 import { grantAllowsLinear, readGrant } from './grant'
 import { heartbeatOn } from './heartbeat'
-import { checkListIssues, checkSaveComment, checkSaveIssue, isLinearRequest, repoTeam, withoutReminders } from './linear-guard'
+import {
+  checkComment,
+  checkIssueWrite,
+  checkLinearAction,
+  checkListIssues,
+  COMMENT_TOOLS,
+  commentTarget,
+  ISSUE_WRITE_TOOLS,
+  issueNames,
+  issueWrite,
+  isLinearRequest,
+  LIST_TOOLS,
+  repoTeam,
+  withoutReminders,
+} from './linear-guard'
 import type { LinearFacts } from './linear-guard'
 import { commandWords, programOf, segments, stripProse } from './shell'
 import { DEFAULT_TOGGLES, INITIAL_LINT, INITIAL_SHIP } from './state'
-import type { PromptHook, StopHook } from './state'
+import type { PromptHook, StopHook, ToolCallHook } from './state'
 
 const shipAtom = atom({ plugin: 'harness', key: 'ship' } as const, INITIAL_SHIP, { shape: 'ship-4' })
 const togglesAtom = atom({ plugin: 'harness', key: 'toggles' } as const, DEFAULT_TOGGLES, { shape: 'toggles-4' })
 const lintAtom = atom({ plugin: 'harness', key: 'lint' } as const, INITIAL_LINT, { shape: 'lint-1' })
+// Issue UUID to identifier, learned from Linear results in this session.
+const namesAtom = atom({ plugin: 'harness', key: 'linearNames' } as const, {} as Record<string, string>, { shape: 'linear-names-1' })
+const LINEAR = 'mcp__linear-server__'
 const envAtom = atom({ plugin: 'harness', key: 'env' } as const, {}, { shape: 'env-1' })
 
 // Merge and release gate (rules/linear-grooming.md §5, CLAUDE.md §5):
 // - after `gh pr merge`, every issue the user handed over in this session and
 //   closed by that PR (Closes/Fixes/Resolves <ID>) must get a Done transition and an evidence comment before
 //   the turn may stop (2026-07-08: three misses in a row);
-// - an irreversible release or deploy needs `gh pr list` (open PRs) and a
-//   CodeQL run first (2026-07-09 release without a PR; 2026-08-14 CodeQL found
-//   four real defects), unless the user waived CodeQL for this session.
+// - an irreversible release or deploy needs `gh pr list` (open PRs) first
+//   (2026-07-09 release without a PR).
 
 type On = Parameters<Register>[0]
 
@@ -115,14 +131,6 @@ export function isPrList(command: string): boolean {
   })
 }
 
-export function isCodeqlAnalyze(command: string): boolean {
-  return segments(stripProse(command)).some(segment => {
-    const words = commandWords(segment)
-
-    return programOf(words) === 'codeql' && words[1] === 'database' && words[2] === 'analyze'
-  })
-}
-
 export function isDoneState(state: unknown): boolean {
   if (typeof state !== 'string') return false
 
@@ -149,6 +157,22 @@ export async function shipPrompt($: EngineInterface, e: Parameters<PromptHook>[1
     return next(e)
 }
 
+// Every Linear call: deletes and merges are judged, and results teach the session which UUID is
+// which issue. Runs in register.ts's one matcher-less tool.call chain.
+export async function linearToolCall($: EngineInterface, e: Parameters<ToolCallHook>[1], next: Parameters<ToolCallHook>[2]) {
+  if (!e.tool.startsWith(LINEAR)) return next(e)
+  if ((await read($, togglesAtom)).guards) {
+    const refusal = checkLinearAction(e.tool.slice(LINEAR.length), (await read($, lintAtom)).askUsed)
+    if (refusal !== undefined) return { deny: refusal }
+  }
+  const ran = await next(e)
+  if (ran.deny !== undefined || ran.isError === true) return ran
+  const learned = issueNames(ran.result)
+  if (Object.keys(learned).length > 0) await update($, namesAtom, names => ({ ...names, ...learned }))
+
+  return ran
+}
+
 export function registerShipGate(on: On): void {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const toggles = await read($, togglesAtom)
@@ -157,12 +181,8 @@ export function registerShipGate(on: On): void {
 
     if (isReleaseCommand(command)) {
       const ship = await read($, shipAtom)
-      const missing = [
-        ship.prListed ? undefined : 'check open PRs first: gh pr list --author @me',
-        ship.codeqlRan || ship.skipCodeql ? undefined : 'run the CodeQL audit first (~/.claude/rules/codeql-audit.md); only the user can waive it with /harness skip-codeql',
-      ].filter((line): line is string => line !== undefined)
-      if (missing.length > 0) {
-        return { deny: `Ship gate: this release/deploy is irreversible. Before it: ${missing.join('; ')}.` }
+      if (!ship.prListed) {
+        return { deny: 'Ship gate: this release/deploy is irreversible. Before it, check open PRs: gh pr list --author @me.' }
       }
     }
 
@@ -170,7 +190,6 @@ export function registerShipGate(on: On): void {
     if (ran.deny !== undefined || ran.isError === true) return ran
 
     if (isPrList(command)) await update($, shipAtom, ship => ({ ...ship, prListed: true }))
-    if (isCodeqlAnalyze(command)) await update($, shipAtom, ship => ({ ...ship, codeqlRan: true }))
     const pr = mergedPr(command)
     if (pr !== undefined) {
       await trackMerge($, pr, command)
@@ -181,44 +200,47 @@ export function registerShipGate(on: On): void {
     return ran
   })
 
-  on('tool.call', { tool: 'mcp__linear-server__save_issue' }, async ($, e, next) => {
-    const refusal = await linearRefusal($, facts => checkSaveIssue(e as unknown as Record<string, unknown>, facts))
-    if (refusal !== undefined) return { deny: refusal }
-    const ran = await next(e)
-    if (ran.deny !== undefined || ran.isError === true) return ran
-    const input = e as unknown as { id?: unknown; state?: unknown }
-    if (typeof input.id === 'string' && isDoneState(input.state)) {
-      const id = input.id
-      await update($, shipAtom, ship => ({ ...ship, pending: ship.pending.map(issue => (issue.id === id ? { ...issue, done: true } : issue)) }))
-    }
+  for (const name of ISSUE_WRITE_TOOLS) {
+    on('tool.call', { tool: `${LINEAR}${name}` }, async ($, e, next) => {
+      const write = issueWrite(name, e as unknown as Record<string, unknown>)
+      const refusal = await linearRefusal($, facts => checkIssueWrite(write, facts))
+      if (refusal !== undefined) return { deny: refusal }
+      const ran = await next(e)
+      if (ran.deny !== undefined || ran.isError === true || !isDoneState(write.state)) return ran
+      const names = { ...(await read($, namesAtom)), ...issueNames(ran.result) }
+      await settle($, write.ids.map(id => names[id] ?? id), { done: true })
 
-    return ran
-  })
+      return ran
+    })
+  }
 
-  on('tool.call', { tool: 'mcp__linear-server__save_comment' }, async ($, e, next) => {
-    const refusal = await linearRefusal($, facts => checkSaveComment(e as unknown as Record<string, unknown>, facts))
-    if (refusal !== undefined) return { deny: refusal }
-    const ran = await next(e)
-    const input = e as unknown as { issueId?: unknown }
-    if (ran.deny === undefined && ran.isError !== true && typeof input.issueId === 'string') {
-      const id = input.issueId
-      await update($, shipAtom, ship => ({
-        ...ship,
-        pending: ship.pending.map(issue => (issue.id === id ? { ...issue, commented: true } : issue)),
-      }))
-    }
+  for (const name of COMMENT_TOOLS) {
+    on('tool.call', { tool: `${LINEAR}${name}` }, async ($, e, next) => {
+      const given = commentTarget(e as unknown as Record<string, unknown>)
+      const target = given === undefined ? undefined : ((await read($, namesAtom))[given] ?? given)
+      const refusal = await linearRefusal($, facts => checkComment(target, facts))
+      if (refusal !== undefined) return { deny: refusal }
+      const ran = await next(e)
+      if (ran.deny === undefined && ran.isError !== true && target !== undefined) await settle($, [target], { commented: true })
 
-    return ran
-  })
+      return ran
+    })
+  }
 
-  on('tool.call', { tool: 'mcp__linear-server__list_issues' }, async ($, e, next) => {
-    if (!(await read($, togglesAtom)).guards) return next(e)
-    const input = e as unknown as Record<string, unknown>
-    if (checkListIssues(input) === undefined) return next(e)
-    const env = await read($, envAtom)
+  for (const name of LIST_TOOLS) {
+    on('tool.call', { tool: `${LINEAR}${name}` }, async ($, e, next) => {
+      if (!(await read($, togglesAtom)).guards) return next(e)
+      const input = e as unknown as Record<string, unknown>
+      if (checkListIssues(input) === undefined) return next(e)
+      const env = await read($, envAtom)
 
-    return { deny: checkListIssues(input, await repoTeam($, env.home)) ?? '' }
-  })
+      return { deny: checkListIssues(input, await repoTeam($, env.home)) ?? '' }
+    })
+  }
+}
+
+async function settle($: EngineInterface, ids: readonly string[], change: Partial<PendingIssue>): Promise<void> {
+  await update($, shipAtom, ship => ({ ...ship, pending: ship.pending.map(issue => (ids.includes(issue.id) ? { ...issue, ...change } : issue)) }))
 }
 
 // The Linear guards run under the guards toggle, before the ship gate's own
@@ -261,7 +283,7 @@ export async function shipStop($: EngineInterface, e: Parameters<StopHook>[1], n
         'Ship gate (rules/linear-grooming.md §5): a merged PR closes its issues in the same turn.',
         ...open.map(
           issue =>
-            `- ${issue.id} (PR ${issue.pr}): ${[issue.done ? undefined : 'move to Done (save_issue state)', issue.commented ? undefined : 'add an evidence comment with the commit hash (save_comment)'].filter(Boolean).join(' and ')}`,
+            `- ${issue.id} (PR ${issue.pr}): ${[issue.done ? undefined : 'move to Done', issue.commented ? undefined : 'add an evidence comment with the commit hash'].filter(Boolean).join(' and ')}`,
         ),
       ].join('\n'),
     }

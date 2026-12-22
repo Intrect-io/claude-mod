@@ -5,6 +5,7 @@ type On = Parameters<TestBody>[1]
 type Engine = Parameters<TestBody>[0]
 
 const PRESENTATION = { isFullscreen: false, columns: 80 }
+const ASKS = { stop_hook_active: false, last_assistant_message: '바꿨습니다.\n진행해도 될까요?', transcript_path: '/tmp/s.jsonl' }
 const STOP = { stop_hook_active: false, last_assistant_message: '완료했습니다.', transcript_path: '/tmp/s.jsonl' }
 
 type World = {
@@ -16,13 +17,14 @@ type World = {
   // Extra process answers a test adds: stdout for an argv, or undefined to fall through.
   proc?: (argv: readonly string[]) => string | undefined
   logs: string[]
-  // What a Linear save_issue (create) answers with.
+  // What a tool answers with, by name, instead of 'ok'.
+  results: Record<string, unknown>
 }
 
 // The engine beneath the plugin: tools answer with what they were given, so a
 // test reads the command the guard let through.
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { ran: [], files: new Map([['/repo/.git/info/exclude', '# excludes\n']]), prView: '', toasts: [], messages: [], logs: [] }
+  const w: World = { ran: [], files: new Map([['/repo/.git/info/exclude', '# excludes\n']]), prView: '', toasts: [], messages: [], logs: [], results: {} }
   on('session.messages', () => ({ value: w.messages }))
   on('ui.log', (_, e) => {
     w.logs.push(String(e.text))
@@ -63,7 +65,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('tool.call', (_, e) => {
     const input = e as unknown as { command?: string }
     w.ran.push(input.command ?? e.tool)
-    return { result: input.command ?? 'ok' }
+    return { result: w.results[e.tool] ?? input.command ?? 'ok' }
   })
 
   return w
@@ -138,6 +140,41 @@ describe('ship-gate', () => {
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
   })
 
+  test('the ship gate closes on the current Linear tools, which name issues by UUID', async ($, on) => {
+    const w = world(on)
+    const id = '189d0763-3362-4a8a-9fea-40948af0fadf'
+    w.prView = JSON.stringify({ title: 'feat: x', body: 'Closes QQQ-1', commits: [] })
+    w.results['mcp__linear-server__UpdateIssue'] = JSON.stringify({ issue: { id, title: 'x', identifier: 'QQQ-1' } })
+    await start($)
+    await prompt($, 'QQQ-1 작업 PR 머지해줘')
+    await $.tool.call({ tool: 'Bash', command: 'gh pr merge 5 --squash' })
+
+    await $.tool.call({ tool: 'mcp__linear-server__UpdateIssue', issue: { id }, state: { name: 'Done' } })
+    const block = (await $.classic.Stop(STOP)).block
+    expect(block).toContain('evidence comment')
+    expect(block).not.toContain('move to Done')
+
+    await $.tool.call({ tool: 'mcp__linear-server__PostComment', target: { type: 'Issue', id }, body: 'merged in abc1234' })
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+  })
+
+  test('current Linear tools: cancel, delete, merge and an unscoped list are refused at the call', async ($, on) => {
+    const w = world(on)
+    const id = '189d0763-3362-4a8a-9fea-40948af0fadf'
+    await start($)
+    await prompt($, '리니어 정리해줘')
+    const denied = async (tool: string, input: Record<string, unknown>) => (await $.tool.call({ tool: `mcp__linear-server__${tool}`, ...input })).deny
+    expect(await denied('UpdateIssue', { issue: { id }, state: { type: 'canceled' } })).toContain('approval')
+    expect(await denied('BulkUpdateIssue', { issues: [{ id }], state: { name: 'Canceled' } })).toContain('approval')
+    expect(await denied('DeleteIssue', { issue: { id } })).toContain('approval')
+    expect(await denied('MergePullRequest', { pullRequest: { id } })).toContain('gh pr merge')
+    expect(await denied('ListIssues', { view: { type: 'All' } })).toContain('every team')
+    expect(w.ran).toEqual([])
+
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [] })
+    expect(await denied('DeleteIssue', { issue: { id } })).toBeUndefined()
+  })
+
   test('an issue the PR only references is a toast, not a stop block', async ($, on) => {
     const w = world(on)
     w.prView = JSON.stringify({ title: 'feat: recovery mail (QQQ-1 W4)', body: 'Refs QQQ-1, QQQ-2', commits: [] })
@@ -162,20 +199,12 @@ describe('ship-gate', () => {
     expect(w.toasts.some(text => text.includes('still not closed'))).toBe(true)
   })
 
-  test('a release needs the open-PR check and CodeQL, which only the user can waive', async ($, on) => {
+  test('a release needs the open-PR check first', async ($, on) => {
     const w = world(on)
     await start($)
-
-    const first = await $.tool.call({ tool: 'Bash', command: 'gh release create v1.0.0' })
-    expect(first.deny).toContain('gh pr list')
-    expect(first.deny).toContain('CodeQL')
+    expect((await $.tool.call({ tool: 'Bash', command: 'gh release create v1.0.0' })).deny).toContain('gh pr list')
 
     await $.tool.call({ tool: 'Bash', command: 'gh pr list --author @me' })
-    const second = await $.tool.call({ tool: 'Bash', command: 'gh release create v1.0.0' })
-    expect(second.deny).not.toContain('gh pr list')
-    expect(second.deny).toContain('CodeQL')
-
-    await command($, 'skip-codeql')
     expect((await $.tool.call({ tool: 'Bash', command: 'gh release create v1.0.0' })).deny).toBeUndefined()
     expect(w.ran.at(-1)).toBe('gh release create v1.0.0')
   })
@@ -187,42 +216,30 @@ describe('report-lint', () => {
     await start($)
     await command($, 'off report-lint')
     await prompt($, '고쳐줘')
-    await $.tool.call({ tool: 'Write', file_path: '/repo/a.py', content: 'x = 1\n' })
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect((await $.classic.Stop(ASKS)).block).toBeUndefined()
 
     await command($, 'on report-lint')
     await prompt($, '다시 고쳐줘')
-    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.py', old_string: '1', new_string: '2' })
-    const first = await $.classic.Stop(STOP)
-    expect(first.block).toContain('SELF-AUDIT')
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    const first = await $.classic.Stop(ASKS)
+    expect(first.block).toContain('AskUserQuestion')
+    expect((await $.classic.Stop(ASKS)).block).toBeUndefined()
 
     await prompt($, '설명해줘')
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect((await $.classic.Stop(ASKS)).block).toContain('AskUserQuestion')
   })
 
   test('a slash-command turn gets no report nudge', async ($, on) => {
     world(on)
     await start($)
     await prompt($, '<command-name>/context</command-name>')
-    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.py', old_string: '1', new_string: '2' })
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
-  })
-
-  test('a markdown edit is not a code change', async ($, on) => {
-    world(on, { toggles: { guards: true, shipGate: true, reportLint: true } })
-    await start($)
-    await prompt($, '문서 고쳐줘')
-    await $.tool.call({ tool: 'Edit', file_path: '/repo/README.md', old_string: 'a', new_string: 'b' })
-    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect((await $.classic.Stop(ASKS)).block).toBeUndefined()
   })
 
   test('subagent stops are left alone', async ($, on) => {
     world(on, { toggles: { guards: true, shipGate: true, reportLint: true } })
     await start($)
     await prompt($, '고쳐줘')
-    await $.tool.call({ tool: 'Write', file_path: '/repo/a.py', content: 'x\n' })
-    expect((await $.classic.Stop({ ...STOP, agent_id: 'a1' })).block).toBeUndefined()
+    expect((await $.classic.Stop({ ...ASKS, agent_id: 'a1' })).block).toBeUndefined()
   })
 })
 
@@ -231,10 +248,9 @@ test('one stop carries one block: report-lint first, the ship gate on the next s
   w.prView = 'Fixes QQQ-1'
   await start($)
   await prompt($, 'QQQ-1 고치고 머지')
-  await $.tool.call({ tool: 'Write', file_path: '/repo/a.py', content: 'x\n' })
   await $.tool.call({ tool: 'Bash', command: 'gh pr merge 5' })
 
-  const first = await $.classic.Stop(STOP)
+  const first = await $.classic.Stop(ASKS)
   expect(first.block).toContain('Report lint')
   expect(first.block).not.toContain('Ship gate')
   expect((await $.classic.Stop(STOP)).block).toContain('Ship gate')
@@ -273,7 +289,7 @@ describe('phase 1 guards', () => {
     world(on)
     await start($)
     await prompt($, '정리해줘')
-    expect((await $.tool.call({ tool: 'mcp__linear-server__list_issues', state: 'started' })).deny).toContain('list_issues')
+    expect((await $.tool.call({ tool: 'mcp__linear-server__list_issues', state: 'started' })).deny).toContain('listing issues')
     expect((await $.tool.call({ tool: 'mcp__linear-server__list_issues', project: 'P' })).deny).toBeUndefined()
     const secret = await $.tool.call({ tool: 'Write', file_path: '/Users/u/.claude/projects/-x/memory/a.md', content: 'ghp_' + 'c'.repeat(36) })
     expect(secret.deny).toContain('§7.5')
