@@ -8,6 +8,7 @@ An unattended run of one repository, through to what it built being live. Give i
 /auto-claude start --always-on [aim]  # the same, then stand by and wake for new work
 /auto-claude start --queue # build .claude/goals.md as it is: branches only, nothing shipped
 /auto-claude approve [pr]  # let a PR held for protected files land, or merge any open PR of the repository (see "Merging what the run did not build")
+/auto-claude check [note]  # you are here: the run says where it stands and asks what is yours to decide (see "The check-in"); in the middle of a turn, /auto-claude-check
 /auto-claude standby       # a finished run (or the one going) stands by from now on
 /auto-claude stats [days]  # where each run's time and tokens went, over the last 7 days by default
 /auto-claude status | stop (or off) | resume
@@ -689,7 +690,7 @@ A session that hosts a run used to refuse every merge. Measured 2026-11-22..12-0
   - **Reading releases (1.63.0).** The `gh release` line refuses every subcommand except `view`, `list` and `download`, so a builder may fetch a release asset, and a release is still never created, edited, uploaded to or deleted. It reads past `-R owner/repo` or `--repo` between `release` and the subcommand, and never takes a flag's value for the subcommand (`gh release -R view create` is refused). A subcommand gh adds later is refused until this list names it.
   - **Old deny files.** At run start, a deny file that still holds the old default `\bgh\s+release\b`, which refused all of `gh release`, gets the new line in its place. Every other line, including those the person added, stays where it is. A run already on keeps its file until it is started again. On 2026-12-15 at 03:43 a de-leak-rt builder fetched a release asset through `gh api`, because the old line refused even `gh release download`.
 - **Guards** (in the session running the run):
-  - **Throughout the run**, including planning: AskUserQuestion, EnterPlanMode and `ProposeGoal` are refused. A session `/goal` would block the loop's stops, so `/auto-claude start` and `resume` also run `/goal clear` where the engine has `/goal`.
+  - **Throughout the run**, including planning: AskUserQuestion, EnterPlanMode and `ProposeGoal` are refused. AskUserQuestion alone passes during a check-in the person opened (see "The check-in"). A session `/goal` would block the loop's stops, so `/auto-claude start` and `resume` also run `/goal clear` where the engine has `/goal`.
   - **While a milestone is built**, these are refused:
     - force pushes, and pushes other than a `goal/*` branch;
     - `git reset --hard`;
@@ -700,6 +701,18 @@ A session that hosts a run used to refuse every merge. Measured 2026-11-22..12-0
     - any regex in `.claude/goal-loop.deny`.
 - **Caps.** A run stops and reports after `maxMerges` (20) merges, after `maxHours` (24) of working time, or after `maxRounds` (3) rounds without the final check passing. Time spent with nothing to do but wait on `:: after:` lines does not count toward `maxHours`, up to `maxWaitHours` (72) of it. Since 1.23.0, waiting on a job whose `:: progress:` still moves is left out with no limit, so a 20-day run of 7 h trainings is not cut off; a stalled or silent wait counts as before.
 - **Kill switch.** Create `.claude/auto-claude.stop`, or run `/auto-claude stop`. Either one ends the loop's milestone as well: it is no longer judged, and its guards lift. `/auto-claude start` and `resume` move a stop file left from an earlier run to `.claude/auto-claude.stop.cleared`. `resume` goes back to the phase the run stopped in: planning stays planning.
+
+## The check-in (1.75.0)
+
+A run refuses questions because nobody is there to answer. When you are there, `/auto-claude check [note]` lets it ask you, once.
+
+- **What happens.** Claude says in a few lines where the run stands, then asks with AskUserQuestion what is yours to decide: assumptions it could still change, blockers it would defer, forks ahead. It records the answers (the commit message while a milestone is built, else `## Decisions`) and goes on. With nothing to decide, it says so.
+- **In the middle of a turn**, type `/auto-claude-check [note]`. Claude Code holds `/auto-claude ...` until the turn ends, which can be hours; this name runs at once, and Claude gets the check-in with its next tool result. If the turn ends first, it is submitted as a prompt.
+- **As a message**, the bare words `auto-claude check` do the same.
+- **How long.** Questions pass until the next Stop of the turn that got the check-in, 20 minutes at most. Then the run is unattended again. Every other guard stays on throughout.
+- **Who.** Only the person (the terminal or Remote Control), in the session that runs the run. A subagent never asks.
+- **No answer.** The dialog's own timeout applies (`askUserQuestionTimeout`); Claude then takes its recommended option, or the safest when it cannot be undone. Without that setting an open question holds the run until it is answered.
+- An answer merges, releases and deploys nothing: `/auto-claude approve` is still its own word.
 
 ## Nothing waits on the person
 
@@ -929,6 +942,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.71.0**: while a milestone is built, a git write that lands in another milestone's worktree is refused whatever form names it (the shell's folder, `cd`, a subshell, `git -C`, `--git-dir`, `--work-tree`, a nested shell, `find -exec`), and the refusal names the current worktree as where the work goes; the shell's folder is kept across a plugin reload; on 2026-12-16 a turn left open across its line's restart committed dc15aee in the worktree the line had left
 - **1.72.0**: the Final check runs as a job of its own, so a check up to 25 min passes and one cut at the 30 min limit is restarted up to three times with no round spent; its record (`finalJob`) lets a reload or takeover find the same job; `.claude/auto-claude.on` names the version the driver loaded, and a newer installed version that is not reloaded logs `self-reload-skipped` with the reason
 - **1.73.0**: the diff judge asks for 4000 output tokens instead of 400 and asks once more when a call comes back unanswered (`empty-reply`): at 400 a thinking model spent the whole budget before writing its verdict, the gate recorded unsure and held PRs that only added files (HER-2105, 74 observations in 6 days)
+- **1.75.0**: `/auto-claude check` (`/auto-claude-check` in the middle of a turn, or the words `auto-claude check` as a message): the person opens one check-in in which the run says where it stands and may ask them with AskUserQuestion; questions were refused for a run's whole length
 
 ## The loop
 

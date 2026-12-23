@@ -787,7 +787,8 @@ export async function deferCall($: EngineInterface, reasonRaw: unknown, category
 const WAIT_TOOLS: ReadonlySet<string> = new Set(['CronCreate', 'ScheduleWakeup', 'Monitor'])
 const WAIT_REFUSAL = `auto-claude run: do not wait or schedule a wake-up inside a turn. auto-claude watches CI, merges and deploys by itself. To wait on a training run, a cache build or another job, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done, then end the turn: the driver polls it and prompts this session again. To keep the person posted on a long job, give ${WAIT_TOOL_ID} a progress command: auto-claude reports it every hour with no wake-up of yours. Otherwise keep working on the milestone, or end the turn if it is done (sleeps under ${WAIT_MAX_S} s are fine).`
 
-export function guardRefusal(e: Record<string, unknown>, view: LoopView | null, runOn: boolean): string | undefined {
+// `checkIn`: the person opened a check-in (check.ts), so the main thread may ask them.
+export function guardRefusal(e: Record<string, unknown>, view: LoopView | null, runOn: boolean, checkIn = false): string | undefined {
   const tool = String(e.tool)
   const agent = e.agentId !== undefined
   if (agent && (runOn || view !== null)) {
@@ -799,7 +800,7 @@ export function guardRefusal(e: Record<string, unknown>, view: LoopView | null, 
     return `auto-claude milestone: a workflow agent runs git writes in the worktree only: cd ${view.worktree} && <command>, or git -C ${view.worktree} <command>. Committing is the main thread's job.`
   }
   if (runOn || view !== null) {
-    if (tool === 'AskUserQuestion') return `auto-claude run: nobody can answer. Decide with a stated assumption (the recommended or safest option), or call ${DEFER_TOOL_ID} for an external blocker.`
+    if (tool === 'AskUserQuestion' && (!checkIn || agent)) return `auto-claude run: nobody can answer. Decide with a stated assumption (the recommended or safest option), or call ${DEFER_TOOL_ID} for an external blocker.`
     if (tool === 'EnterPlanMode') return 'auto-claude run: plan mode would hold the run; plan inline and keep working.'
     if (tool === 'ProposeGoal' || tool === 'mcp__goal-mode__set_goal') return 'auto-claude run: the loop sets each milestone as the goal itself; a session goal would block it.'
     if (WAIT_TOOLS.has(tool) || (tool === 'Bash' && typeof e.command === 'string' && waitsLong(e.command))) return WAIT_REFUSAL
@@ -826,7 +827,7 @@ export const WORKFLOW_RULE = "Workflows and subagents: use them when the milesto
 
 export const loopPolicy = (): string => `# auto-claude milestone — ACTIVE
 You are building one milestone of an unattended auto-claude run. Nobody is watching this session.
-- Do not ask questions (AskUserQuestion is refused) and do not enter plan mode. Decide with a stated assumption and record it in the commit message.
+- Do not ask questions (AskUserQuestion is refused, except in a check-in the person opens: auto-claude tells you when) and do not enter plan mode. Decide with a stated assumption and record it in the commit message.
 - A "CONFIDENCE HALT" becomes a call to ${DEFER_TOOL_ID} with the reason and its category. ${deferRule()} Otherwise keep working.
 - Waiting on compute (a training run, a cache build, a job you launched, a file another milestone lands) is not a blocker: commit, call ${WAIT_TOOL_ID} with a shell command that exits 0 once it is done, an alive command that fails if the job died and, for a training run or anything over an hour, a progress command whose last line says how far it is (epoch, loss, ETA; exit 2 when it looks wrong), then end the turn. auto-claude reports that progress to the person; a cron, Monitor or scheduled wake-up is not how a run reports. Never defer for it.
 - Work only inside the milestone's worktree; commit after each meaningful step. Push only your goal/* branch, never main or with force. auto-claude pushes, merges and deploys for you.

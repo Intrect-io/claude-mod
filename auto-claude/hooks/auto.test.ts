@@ -33,6 +33,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
   const w = {
     files: new Map<string, string>([['/repo/.git/info/exclude', ''], ['/tmp/s.jsonl', '']]),
     prompts: [] as string[],
+    // What each prompt carried beside its text.
+    promptContexts: [] as (readonly string[] | undefined)[],
     commands: [] as string[],
     // Prompts and commands in the order they reached the engine.
     order: [] as string[],
@@ -241,6 +243,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
   })
   on('prompt.submit', (_, e) => {
     w.prompts.push(e.text)
+    w.promptContexts.push(e.context)
     w.order.push(`prompt ${e.text.slice(0, 40)}`)
     return { text: e.text }
   })
@@ -1958,6 +1961,106 @@ describe('the watchdog (P2, P4, P5)', () => {
     await w.clock.advance(2 * MIN + 1_200)
     expect(w.prompts.filter(p => p.includes('Retry 1/2'))).toHaveLength(1)
     expect(w.prompts.filter(p => p.includes('the session sat idle'))).toHaveLength(0)
+  })
+
+  // The check-in (1.75.0).
+  const ask = async ($: Engine, agentId?: string) => (await $.tool.call({ tool: 'AskUserQuestion', questions: [], ...(agentId !== undefined ? { agentId } : {}) } as never)) as { deny?: string; context?: readonly string[] }
+  const bash = async ($: Engine, agentId?: string) => (await $.tool.call({ tool: 'Bash', command: 'git status', ...(agentId !== undefined ? { agentId } : {}) } as never)) as { deny?: string; context?: readonly string[] }
+  const checkNow = async ($: Engine, kind = 'composer', args = '') => (await $.command.run({ command: 'auto-claude-check', args, origin: { kind, name: 'x' }, presentation: { isFullscreen: false, columns: 80 } } as never)).text ?? ''
+  const checkIns = (w: W) => w.prompts.filter(p => p.startsWith('[auto-claude] Check-in:'))
+  const turnOf = ($: Engine, text: string) => $.turn.start({ text, turnId: 'c' } as never)
+
+  test('check: typed while the session is idle, it submits the check-in; its turn may ask, a subagent may not, and its Stop closes it', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    expect((await ask($)).deny).toContain('nobody can answer')
+    expect((await cmd($, 'check the deploy too')).text).toBe('Check-in: Claude says where the run stands and asks what is yours to decide.')
+    await w.clock.advance(200)
+    expect(checkIns(w)).toHaveLength(1)
+    expect(checkIns(w)[0]).toContain('They added: the deploy too')
+    await turnOf($, `The auto-claude plugin sent a message:\n${checkIns(w)[0]}`)
+    expect((await ask($)).deny).toBeUndefined()
+    expect((await ask($, 'sub')).deny).toContain('nobody can answer')
+    expect((await $.tool.call({ tool: 'EnterPlanMode' } as never)).deny).toContain('plan mode')
+    expect((await $.tool.call({ tool: 'ScheduleWakeup' } as never)).deny).toContain('do not wait')
+    await $.classic.Stop(STOP)
+    expect((await ask($)).deny).toContain('nobody can answer')
+  })
+
+  test('check: typed in the middle of a turn, the next main-thread tool result carries it once, and it closes after 20 min', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    expect(await checkNow($)).toContain('next tool result')
+    expect(await checkNow($)).toContain('already on its way')
+    expect((await bash($, 'sub')).context).toBeUndefined()
+    expect((await bash($)).context?.at(-1)).toContain('[auto-claude] Check-in:')
+    expect((await bash($)).context).toBeUndefined()
+    expect((await ask($)).deny).toBeUndefined()
+    await w.clock.advance(21 * MIN)
+    expect((await ask($)).deny).toContain('nobody can answer')
+    await turnEnd($)
+    expect(checkIns(w)).toHaveLength(0)
+  })
+
+  test('check: a turn that ends with no tool call after it submits it as a prompt, and a kickoff turn ahead of it does not use it up', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await checkNow($)
+    await $.classic.Stop(STOP)
+    await turnEnd($)
+    await w.clock.advance(200)
+    expect(checkIns(w)).toHaveLength(1)
+    await turnOf($, '[auto-claude loop] Milestone #1: add() returns a+b')
+    await $.classic.Stop(STOP)
+    await turnEnd($)
+    await turnOf($, checkIns(w)[0]!)
+    expect((await ask($)).deny).toBeUndefined()
+    // Interrupted: no Stop comes, the end of the turn closes it.
+    await turnEnd($)
+    expect((await ask($)).deny).toContain('nobody can answer')
+    expect(checkIns(w)).toHaveLength(1)
+  })
+
+  test('check: only the person opens it, in the session that runs the run; it outlives a reload', async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    expect(await checkNow($)).toContain('No auto-claude run')
+    await planned($, w)
+    expect(await checkNow($, 'plugin')).toContain('Refused')
+    expect((await ask($)).deny).toContain('nobody can answer')
+    await turnStart($)
+    await checkNow($)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    expect((await bash($)).context?.at(-1)).toContain('[auto-claude] Check-in:')
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    expect((await ask($)).deny).toBeUndefined()
+    w.sessionId = 'other'
+    expect(await checkNow($)).toContain('belongs to another session')
+  })
+
+  test('check: the bare words as a message open it; other messages and other origins pass through', async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const say = (text: string, kind = 'composer') => $.prompt.submit({ text, origin: { kind, name: 'x' } } as never) as Promise<{ text?: string; drop?: string }>
+    expect((await say('auto-claude check why did CI fail?')).drop).toBeUndefined()
+    expect((await say('auto-claude check', 'plugin')).drop).toBeUndefined()
+    await w.clock.advance(200)
+    expect(checkIns(w)).toHaveLength(0)
+    expect((await ask($)).deny).toContain('nobody can answer')
+    // Idle: the message itself carries the check-in, and is not dropped.
+    expect(await say(' Auto-Claude check ')).toMatchObject({ text: ' Auto-Claude check ' })
+    expect(w.promptContexts.at(-1)?.at(-1)).toContain('[auto-claude] Check-in:')
+    await turnOf($, ' Auto-Claude check ')
+    expect((await ask($)).deny).toBeUndefined()
+    await $.classic.Stop(STOP)
+    await turnEnd($)
+    expect((await ask($)).deny).toContain('nobody can answer')
+    // In a turn: the message goes on, and the next tool result carries the check-in.
+    await turnStart($)
+    expect(await say('auto-claude check')).toMatchObject({ text: 'auto-claude check' })
+    expect((await bash($)).context?.at(-1)).toContain('[auto-claude] Check-in:')
   })
 
   test('a run clears a session /goal when it starts and refuses ProposeGoal and questions while it runs (P5)', async ($, on) => {
