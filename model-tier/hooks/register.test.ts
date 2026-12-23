@@ -86,6 +86,7 @@ describe('decide', () => {
   })
 
   test('tiers map to full ids, fable included, overridable per tier', () => {
+    expect(tierModels(undefined).mythos).toBe('claude-mythos-5-2')
     expect(tierModels(undefined).fable).toBe('claude-fable-5-2')
     expect(tierModels('fable=claude-fable-5').fable).toBe('claude-fable-5')
     expect(tierModels(undefined).sonnet).toBe('claude-sonnet-5-6')
@@ -136,6 +137,7 @@ describe('maxAutoTier', () => {
     expect(maxAutoTier(undefined)).toBe('opus')
     expect(maxAutoTier('ultra')).toBe('opus')
     expect(maxAutoTier('fable')).toBe('fable')
+    expect(maxAutoTier('mythos')).toBe('mythos')
   })
 
   test('caps a verdict above it and leaves the rest alone', () => {
@@ -143,6 +145,7 @@ describe('maxAutoTier', () => {
     expect(capTier('opus', 'opus')).toBe('opus')
     expect(capTier('haiku', 'opus')).toBe('haiku')
     expect(capTier('fable', 'fable')).toBe('fable')
+    expect(capTier('mythos', 'fable')).toBe('fable')
     expect(capTier('opus', 'sonnet')).toBe('sonnet')
   })
 })
@@ -586,6 +589,34 @@ describe('the plugin', () => {
     expect(r.result).toBe('fable is above the auto tier cap (opus); only the person can pick it with /tier fable. The tier stays opus. Effort max from the next request.')
     expect(pinned.text).toBe('Pinned to fable. /tier auto to release.')
     expect(sent).toEqual(['claude-opus-5-6', 'claude-opus-5-6', 'claude-fable-5-2'])
+  })
+
+  test('with the cap at fable the classifier stops at fable, set_tier cannot pick mythos, /tier mythos can', { options: { maxAutoTier: 'fable' } }, async ($, on) => {
+    on('ui.status', () => ({ value: undefined }))
+    on('session.model', () => ({ value: 'claude-opus-5-6' }))
+    on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
+    on('tool.register', () => ({ value: { tool: 'mcp__model-tier__set_tier' } }))
+    on('command.register', () => ({ value: { command: 'tier' } }))
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('model.classify', (_, e) => ({ value: (e.labels as readonly string[]).includes('complex') ? 'exceptionally-hard' : 'hard-open-problem' }))
+    on('prompt.submit', (_, e) => ({ text: e.text }))
+    const sent: string[] = []
+    on('turn.step', async function* (_, e) {
+      sent.push(e.model)
+      return answered(e)
+    })
+
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await $.prompt.submit({ text: 'Prove the scheduler is starvation-free under every interleaving', wait: false, origin: { kind: 'composer' } })
+    await drain($.turn.step(STEP))
+    const r = await $.tool.call({ tool: 'mcp__model-tier__set_tier', tier: 'mythos', effort: 'max', reason: 'fable is not enough' })
+    await drain($.turn.step({ ...STEP, index: 1 }))
+    const pinned = await $.command.run({ command: 'tier', args: 'mythos', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+    await drain($.turn.step({ ...STEP, index: 2 }))
+
+    expect(r.result).toBe('mythos is above the auto tier cap (fable); only the person can pick it with /tier mythos. The tier stays fable. Effort max from the next request.')
+    expect(pinned.text).toBe('Pinned to mythos. /tier auto to release.')
+    expect(sent).toEqual(['claude-fable-5-2', 'claude-fable-5-2', 'claude-mythos-5-2'])
   })
 
   test('session.start draws the tier piece and takes down any row; session.end clears the piece by the ending id', async ($, on) => {

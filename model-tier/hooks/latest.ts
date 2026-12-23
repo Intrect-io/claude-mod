@@ -1,6 +1,6 @@
 import type { Tier } from '../types'
 
-const FAMILIES: readonly Tier[] = ['haiku', 'sonnet', 'opus', 'fable']
+const FAMILIES: readonly Tier[] = ['haiku', 'sonnet', 'opus', 'fable', 'mythos']
 
 /** The context-window flag a resolved id may carry (`claude-opus-5-5[1m]`): not part of the id sent. */
 export const stripFlag = (id: string): string => id.replace(/\[[^\]]*\]$/, '')

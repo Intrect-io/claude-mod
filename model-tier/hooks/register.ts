@@ -15,11 +15,13 @@ export { capTier }
 
 const PLUGIN = 'model-tier'
 const SET_TIER = `mcp__${PLUGIN}__set_tier`
-const TIERS: readonly Tier[] = ['haiku', 'sonnet', 'opus', 'fable']
+const TIERS: readonly Tier[] = ['haiku', 'sonnet', 'opus', 'fable', 'mythos']
 const isTierName = (v: unknown): v is Tier => typeof v === 'string' && (TIERS as readonly string[]).includes(v)
 // The highest tier anything but the person picks: the classifier, subagent
 // routing and the model's own set_tier. Fable has its own, tighter rate limit
-// on Claude Teams, so by default only /tier fable reaches it.
+// on Claude Teams, so by default only /tier fable reaches it. No classifier label
+// maps to mythos: under any cap only /tier mythos, or set_tier when the cap is
+// mythos, picks it.
 export const DEFAULT_MAX_AUTO_TIER: Tier = 'opus'
 export const maxAutoTier = (v: unknown): Tier => (isTierName(v) ? v : DEFAULT_MAX_AUTO_TIER)
 // How much thinking the prompt needs, as the classifier names it. `max` is never
@@ -42,7 +44,7 @@ export function providerOf(model: string): string {
 }
 
 // The model that answers when cc-router moves a session to OpenAI.
-export const OPENAI_MODEL: Record<Tier, string> = { fable: 'codex', opus: 'codex', sonnet: 'default', haiku: 'default' }
+export const OPENAI_MODEL: Record<Tier, string> = { mythos: 'codex', fable: 'codex', opus: 'codex', sonnet: 'default', haiku: 'default' }
 export const OLLAMA_MODEL = 'ollama'
 
 export const DEFAULT_PROVIDER_TIER_MODELS: Record<string, Partial<Record<Tier, string>>> = {
@@ -67,6 +69,7 @@ export function routableAgents(spec: unknown): Set<string> {
 // in ANTHROPIC_BASE_URL answers it 404, which the engine then papers over with
 // fallbackModel ("Switched to Opus 5 because sonnet is not available").
 export const DEFAULT_TIER_MODELS: Record<Tier, string> = {
+  mythos: 'claude-mythos-5-2',
   fable: 'claude-fable-5-2',
   opus: 'claude-opus-5-6',
   sonnet: 'claude-sonnet-5-6',
@@ -342,6 +345,7 @@ export const register: Register = (on, options) => {
       name: 'set_tier',
       description:
         'Switch the model and/or the reasoning effort that run the rest of this task: ' +
+        (autoTiers.includes('mythos') ? 'mythos only where fable already failed; ' : '') +
         (autoTiers.includes('fable')
           ? 'fable for exceptionally hard problems (novel research, deep design across many systems, or where opus already failed); '
           : '') +
@@ -362,7 +366,7 @@ export const register: Register = (on, options) => {
     })
     await $.command.register({
       name: 'tier',
-      description: 'Pin the model tier (fable|opus|sonnet|haiku) or effort, return to auto routing, summarize the log (stats), or eval the classifier on a prompt set',
+      description: 'Pin the model tier (mythos|fable|opus|sonnet|haiku) or effort, return to auto routing, summarize the log (stats), or eval the classifier on a prompt set',
     })
 
     // A fresh session starts on whatever /model is set to.
@@ -418,7 +422,7 @@ export const register: Register = (on, options) => {
       void show($, s, enabled)
       return { text: `Auto routing on; tier stays ${s.tier} until the next prompt.` }
     }
-    if (!isTierName(arg)) return { text: 'Usage: /tier [auto|fable|opus|sonnet|haiku] | /tier effort [auto|low|medium|high|xhigh|max] | /tier models | /tier stats [days] | /tier eval [path.jsonl]' }
+    if (!isTierName(arg)) return { text: 'Usage: /tier [auto|mythos|fable|opus|sonnet|haiku] | /tier effort [auto|low|medium|high|xhigh|max] | /tier models | /tier stats [days] | /tier eval [path.jsonl]' }
     const s = await update($, state, (v): TierState => ({ ...v, tier: arg, source: 'pinned', pendingDown: undefined, pendingCount: 0 }))
     void show($, s, enabled)
     return { text: `Pinned to ${arg}. /tier auto to release.` }

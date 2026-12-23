@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Effort, Tier } from '../types'
 
-export const RANK: Record<Tier, number> = { haiku: 0, sonnet: 1, opus: 2, fable: 3 }
+export const RANK: Record<Tier, number> = { haiku: 0, sonnet: 1, opus: 2, fable: 3, mythos: 4 }
 export const capTier = (t: Tier, max: Tier): Tier => (RANK[t] > RANK[max] ? max : t)
 
 // The top label names a rare case outright: label names steer the classifier
