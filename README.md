@@ -65,6 +65,7 @@ plan ──▶ build each milestone in its own worktree ──▶ judge it (its 
 /auto-claude graph            # the run as a graph, in a pane beside the chat
 /auto-claude status | stats | stop | resume | standby
 /auto-claude approve [pr]     # land a PR held for protected files (the person's word)
+/auto-claude check            # let the run ask you what is yours to decide (/auto-claude-check in the middle of a turn)
 ```
 
 What each version added is in [auto-claude/README.md](auto-claude/README.md#history-at-a-glance).

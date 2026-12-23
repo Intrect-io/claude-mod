@@ -17,6 +17,8 @@ import { bootstrapRepo } from './bootstrap'
 import { claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
+import { CHECK_HEAD, checkOpen, checkText, isCheckMessage, parseCheck } from './check'
+import type { CheckIn } from './check'
 import type { Run } from './io'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
@@ -56,6 +58,7 @@ import type { StandbyConfig } from './standby'
 // branch (stacked), then rebased onto the default branch once it lands.
 
 const COMMAND = 'auto-claude'
+const CHECK_COMMAND = 'auto-claude-check'
 // The ready tool's full name, as the tool.call matcher sees it.
 const READY_TOOL_ID = 'mcp__auto-claude__auto_plan_ready'
 const RUN_DONE_TOOL_ID = `mcp__auto-claude__${RUN_DONE_TOOL}`
@@ -92,6 +95,45 @@ type MergeAsks = Record<string, { headRef: string; title: string; at: number }>
 async function readMergeAsks($: EngineInterface, root: string): Promise<MergeAsks> {
   const v = await $.store.get(MERGE_ASK(root)).catch(() => undefined)
   return typeof v === 'object' && v !== null ? (v as MergeAsks) : {}
+}
+
+// The person's check-in (1.75.0, check.ts), and its copy that outlives a reload.
+const CHECK = (sessionId: string) => `check:${sessionId}`
+let checkIn: CheckIn | undefined
+
+async function setCheck($: EngineInterface, next: CheckIn | undefined): Promise<void> {
+  checkIn = next
+  const key = CHECK(await $.session.id())
+  // What stands now, not what this call set: a later transition may have come meanwhile.
+  await $.store.set(key, checkIn ?? null).catch(() => undefined)
+}
+
+function submitCheck($: EngineInterface, c: CheckIn): Promise<void> {
+  const queued: CheckIn = { ...c, state: 'queued' }
+  const saved = setCheck($, queued)
+  // After the hook that called this: a prompt submitted inside command.run never entered.
+  $.clock.after(100, () => {
+    $.prompt.submit({ text: checkText(c.note) }).catch(() => {
+      if (checkIn === queued) void setCheck($, { ...c, state: 'waiting' })
+      $.ui.toast('auto-claude: the check-in was not submitted; it goes out with the next tool result.')
+    })
+  })
+  return saved
+}
+
+async function checkCommand($: EngineInterface, origin: PromptOrigin | undefined, note: string): Promise<string> {
+  if (origin === undefined || !PERSON_ORIGINS.has(origin.kind)) return `Refused: /${COMMAND} check counts only when the person types it (this came from ${origin?.kind ?? 'an unknown origin'}).`
+  const root = activeRoot ?? (await sessionRoot($)).root
+  const r = root === undefined ? undefined : await readRecord($, root)
+  if (!owns(r)) return 'No auto-claude run is working here, so questions are not refused: just ask Claude.'
+  if (r!.sessionId !== (await $.session.id())) return `The run belongs to another session (${r!.sessionId?.slice(0, 8) ?? 'unknown'}): type it there.`
+  const now = await $.clock.now()
+  if (checkIn !== undefined && checkIn.state !== 'told' && checkOpen(checkIn, now)) return 'A check-in is already on its way to Claude.'
+  const c: CheckIn = { state: 'waiting', at: now, ...(note !== '' ? { note } : {}) }
+  const idle = !watch.turnActive
+  await (idle ? submitCheck($, c) : setCheck($, c))
+  await appendLog($, r!.root, { event: 'check-in', idle })
+  return idle ? 'Check-in: Claude says where the run stands and asks what is yours to decide.' : 'Check-in: Claude gets it with its next tool result, says where the run stands and asks what is yours to decide.'
 }
 
 // The turn's opener (1.25.0): merge_pr counts only in a turn the person opened.
@@ -2628,7 +2670,7 @@ const clearedNote = (c: { cleared: boolean }) => (c.cleared ? ' A leftover .clau
 // finish first, for up to 30 s; a slower one is kept out by writeRecord.
 const REPLACE_WAIT_MS = 30_000
 
-const USAGE = `Usage: /${COMMAND} start [aim] (again while a run is on: replaces it) | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | graph | stats [days] | stop (or off) | resume`
+const USAGE = `Usage: /${COMMAND} start [aim] (again while a run is on: replaces it) | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | check [note] (/${CHECK_COMMAND} in the middle of a turn) | standby | status | graph | stats [days] | stop (or off) | resume`
 
 async function replaceRun($: EngineInterface, seen: AutoRecord): Promise<string> {
   const deadline = (await $.clock.now()) + REPLACE_WAIT_MS
@@ -3383,7 +3425,11 @@ export const register: Register = (on, options) => {
     advisorSeen = false
     await noteAdvisor($)
     await noteLoaded($)
-    await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | graph | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | standby | status | stop | resume' })
+    await $.command.register({ name: COMMAND, description: 'Unattended run of this repository: /auto-claude start [aim] (again: a new aim replaces the run) | graph | start --once [aim] | start --always-on [aim] | start --queue | approve [pr] | check | standby | status | stop | resume' })
+    // `/auto-claude check` typed while a turn is open waits for its end, hours in a long
+    // milestone. `immediate` is per name, and start, stop and resume are not made to run
+    // mid-turn, so the check-in has a name of its own.
+    await $.command.register({ name: CHECK_COMMAND, description: 'auto-claude run: Claude says where it stands and asks you what is yours to decide, now, also in the middle of a turn', argumentHint: '[note]', immediate: true })
     await $.tool.register({
       name: READY_TOOL,
       description: 'auto-claude: call once .claude/auto-plan.md (with its Final check and Deploy lines) and .claude/goals.md (milestone lines with checks) are written. It validates them and starts or continues the run.',
@@ -3447,6 +3493,7 @@ export const register: Register = (on, options) => {
     })
     // A fresh load knows nothing of the turns before it: quiet counts from now.
     planSeen = undefined
+    checkIn = parseCheck(await $.store.get(CHECK(await $.session.id())).catch(() => undefined))
     Object.assign(watch, { turnActive: false, turnSince: undefined, lastToolAt: undefined, lastTurnEndAt: undefined, judging: false, retryUntil: 0, backgroundSince: undefined, loadedAt: await $.clock.now() })
     // A reload while a workflow runs: the session still waits on it.
     const bg = (await $.store.get(BG(await $.session.id())).catch(() => undefined)) as { since?: unknown; process?: unknown } | undefined
@@ -3488,6 +3535,7 @@ export const register: Register = (on, options) => {
       await noteAdvisor($)
       watch.turnActive = true
       watch.turnSince = await $.clock.now()
+      if (checkIn?.state === 'queued' && e.text.includes(CHECK_HEAD)) await setCheck($, { ...checkIn, state: 'told', at: watch.turnSince })
     }
     return next(e)
   })
@@ -3513,12 +3561,30 @@ export const register: Register = (on, options) => {
       watch.turnActive = false
       watch.turnSince = undefined
       watch.lastTurnEndAt = await $.clock.now()
+      // The turn ended before a tool result could carry the check-in; an interrupted turn has no Stop to close one.
+      if (checkIn?.state === 'waiting' && checkOpen(checkIn, watch.lastTurnEndAt)) await submitCheck($, checkIn)
+      else if (checkIn?.state === 'told') await setCheck($, undefined)
     }
     return next(e)
   })
 
   // Who opened the turn (1.25.0): merge_pr counts only in one the person opened.
   on('prompt.submit', async ($, e, next) => {
+    if (isCheckMessage(e.text) && e.origin !== undefined && PERSON_ORIGINS.has(e.origin.kind) && activeRoot !== undefined) {
+      const r = await readRecord($, activeRoot)
+      if (owns(r) && r!.sessionId === (await $.session.id())) {
+        lastPromptOrigin = e.origin.kind
+        // The message goes on, never dropped: Claude Code puts a dropped one back in the
+        // prompt box, where it keeps the question dialog from taking an answer.
+        if (watch.turnActive) {
+          await checkCommand($, e.origin, '')
+          return next(e)
+        }
+        await setCheck($, { state: 'told', at: await $.clock.now() })
+        await appendLog($, r!.root, { event: 'check-in', idle: true })
+        return next({ ...e, context: [...(e.context ?? []), checkText()] })
+      }
+    }
     lastPromptOrigin = e.origin?.kind
     if (e.origin?.kind !== 'plugin' || activeRoot === undefined) return next(e)
     const root = activeRoot
@@ -3569,6 +3635,8 @@ export const register: Register = (on, options) => {
   on('classic.Stop', async ($, e, next) => {
     const below = await next(e)
     if (e.agent_id !== undefined) return below
+    // Before the judge: a Stop it blocks goes on in the same turn, as the unattended run again.
+    if (checkIn?.state === 'told') await setCheck($, undefined)
     // A workflow or subagent still running will open the next turn: until then
     // the session is waiting, not idle, and the milestone is not judged.
     const before = watch.backgroundSince
@@ -3711,7 +3779,7 @@ export const register: Register = (on, options) => {
     if (view === null && !runOn) return next(e)
     const input = e as unknown as Record<string, unknown>
     let refusal = loopViewNow === null ? undefined : await landsElsewhere($, input, loopViewNow)
-    refusal ??= guardRefusal(input, view, runOn)
+    refusal ??= guardRefusal(input, view, runOn, checkOpen(checkIn, watch.lastToolAt))
     const stale = view === null && runOn ? staleTurn(await readLoop($, r!.root)) : undefined
     if (refusal === undefined && stale !== undefined && staleWrite(e.tool, input, r!.root)) {
       refusal = `${stale} Writes are refused here and in that milestone's worktree${kickoffWorktree() !== undefined ? ` ${kickoffWorktree()}` : ''}: a commit made there lands on a branch its PR already has a head for. Tell the person what it would have changed, and why it does not apply now.`
@@ -3720,7 +3788,15 @@ export const register: Register = (on, options) => {
       const line = drill !== null ? drill.line : ((await readLoop($, view.repoRoot))?.current?.condition ?? '')
       refusal = await writeRefusal($, input, view, line, loopViewNow !== null ? r : undefined)
     }
-    if (refusal === undefined) return next(e)
+    if (refusal === undefined) {
+      const ran = await next(e)
+      if (input.agentId !== undefined || ran.deny !== undefined || checkIn?.state !== 'waiting') return ran
+      const at = await $.clock.now()
+      const c = checkIn as CheckIn | undefined
+      if (c?.state !== 'waiting' || !checkOpen(c, at)) return ran
+      await setCheck($, { ...c, state: 'told', at })
+      return { ...ran, context: [...(ran.context ?? []), checkText(c.note)] }
+    }
     const deniedIn = loopViewNow?.repoRoot ?? (stale !== undefined ? r!.root : undefined)
     if (deniedIn !== undefined) await appendLog($, deniedIn, { event: 'denied', tool: e.tool, reason: refusal })
     return { deny: refusal }
@@ -3736,6 +3812,7 @@ export const register: Register = (on, options) => {
       const alwaysOn = rest.includes('--always-on') || (alwaysOnDefault && !once)
       return { text: await startCommand($, rest.filter(w => w !== '--queue' && w !== '--always-on' && w !== '--once').join(' '), ciMode, buildOnly, alwaysOn, once) }
     }
+    if (action === 'check') return { text: await checkCommand($, e.origin, rest.join(' ')) }
     if (action === 'status') return { text: await statusText($) }
     if (action === 'graph') {
       const root = activeRoot ?? (await sessionRoot($)).root
@@ -3787,4 +3864,6 @@ export const register: Register = (on, options) => {
     if (action === 'approve') return { text: await approveCommand($, r, rest[0], e.origin) }
     return { text: USAGE }
   })
+
+  on('command.run', { command: CHECK_COMMAND }, async ($, e) => ({ text: await checkCommand($, e.origin, e.args.trim()) }))
 }

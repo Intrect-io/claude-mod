@@ -287,6 +287,7 @@ export function reviewText(why: string, merged: readonly string[], defaultRef: s
 
 export const POLICY = [
   'auto-claude is running this repository unattended (CLAUDE.md §6.5 rules for an unanswered question apply at once: nobody will answer).',
+  '- The one exception is a check-in: when auto-claude tells you "[auto-claude] Check-in: ...", the person is here, and you may ask them with AskUserQuestion until that turn ends.',
   '- Decide every choice yourself: the recommended option, or the safest when it is plainly wrong; write it with its reason under ## Decisions in .claude/auto-plan.md.',
   '- Starting milestones, pushing, PRs, merging and deploying are auto-claude\'s: never run gh pr merge, a release or a deploy yourself, and never ask the person to run /auto-claude, /goal or merge anything, except for a PR the "waiting on the person" section names. Commit your milestone on its goal/* branch.',
   '- When the person, in their own message, asks you to merge a PR (any open PR of this repository, one the run did not build included), call mcp__auto-claude__merge_pr with its number: auto-claude merges it once its required checks are green. Never answer that you cannot merge during a run. Never call it when nobody asked.',
