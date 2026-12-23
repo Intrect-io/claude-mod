@@ -14,6 +14,7 @@
 //   ~/.cache/evaluator-eval/subset-<time>.json instead of evaluator-runs.json.
 //   EVAL_SET=held-out (1.52.0) judges the held-out cases instead of the 31 tuning cases (no "set"),
 //   and the row records which set it judged.
+//   EVAL_ARMS=new judges only with the current prompt, to compare two models; the row's `old` is null.
 // Held-out labels (1.52.0), written before any held-out case was judged. Pool: the rebuilt
 //   candidates whose goal is not among the tuning cases' goals, one verdict per goal. Each is read
 //   with its logged reason, final message and transcript tail, and gets one label:
@@ -43,6 +44,7 @@ const BASE_REF = process.env.EVALUATOR_BASE_REF ?? 'b6ddb80'
 type Case = { id: string; kind: 'false-unmet' | 'real-catch'; expect: 'met' | 'unmet'; set?: 'held-out'; goal: string; goalNew: string; check: string | null; lastMessage: string; tail: string }
 const only = process.env.EVAL_IDS?.split(',').filter(Boolean)
 const set = process.env.EVAL_SET ?? 'tuning'
+const arms = (['new', 'old'] as const).filter(a => (process.env.EVAL_ARMS ?? 'new,old').split(',').includes(a))
 const cases = (JSON.parse(readFileSync(join(import.meta.dir, 'evaluator-cases.json'), 'utf8')) as Case[])
   .filter(c => (c.set ?? 'tuning') === set)
   .filter(c => only === undefined || only.includes(c.id))
@@ -73,7 +75,7 @@ async function judge(system: string, parse: typeof parseVerdict, goal: string, c
 
 type Job = { arm: 'new' | 'old'; c: Case }
 const jobs: Job[] = []
-for (const c of cases) for (let i = 0; i < n; i++) for (const arm of ['new', 'old'] as const) jobs.push({ arm, c })
+for (const c of cases) for (let i = 0; i < n; i++) for (const arm of arms) jobs.push({ arm, c })
 const results: { arm: string; id: string; kind: string; verdict: string; reason: string }[] = []
 let next = 0
 async function worker() {
@@ -100,7 +102,7 @@ const row = {
   n,
   cases: { falseUnmet: cases.filter(c => c.kind === 'false-unmet').length, realCatch: cases.filter(c => c.kind === 'real-catch').length },
   new: { falseUnmetJudgedMet: rate('new', 'false-unmet', 'met'), realCatchJudgedUnmet: rate('new', 'real-catch', 'unmet'), unparsable: results.filter(x => x.arm === 'new' && x.verdict === 'unparsable').length, perCase: perCase('new') },
-  old: { falseUnmetJudgedMet: rate('old', 'false-unmet', 'met'), realCatchJudgedUnmet: rate('old', 'real-catch', 'unmet'), unparsable: results.filter(x => x.arm === 'old' && x.verdict === 'unparsable').length, perCase: perCase('old') },
+  old: !arms.includes('old') ? null : { falseUnmetJudgedMet: rate('old', 'false-unmet', 'met'), realCatchJudgedUnmet: rate('old', 'real-catch', 'unmet'), unparsable: results.filter(x => x.arm === 'old' && x.verdict === 'unparsable').length, perCase: perCase('old') },
 }
 const reasons = Object.fromEntries(cases.map(c => [c.id, results.filter(x => x.id === c.id).map(x => `${x.arm} ${x.verdict}: ${x.reason}`)]))
 if (only !== undefined) {
@@ -112,4 +114,4 @@ if (only !== undefined) {
   const prev = existsSync(out) ? (JSON.parse(readFileSync(out, 'utf8')) as unknown[]) : []
   writeFileSync(out, `${JSON.stringify([...prev, { ...row, reasons }], null, 2)}\n`)
 }
-console.log(JSON.stringify({ new: { falseUnmetJudgedMet: row.new.falseUnmetJudgedMet, realCatchJudgedUnmet: row.new.realCatchJudgedUnmet }, old: { falseUnmetJudgedMet: row.old.falseUnmetJudgedMet, realCatchJudgedUnmet: row.old.realCatchJudgedUnmet } }))
+console.log(JSON.stringify({ new: { falseUnmetJudgedMet: row.new.falseUnmetJudgedMet, realCatchJudgedUnmet: row.new.realCatchJudgedUnmet }, old: row.old && { falseUnmetJudgedMet: row.old.falseUnmetJudgedMet, realCatchJudgedUnmet: row.old.realCatchJudgedUnmet } }))
