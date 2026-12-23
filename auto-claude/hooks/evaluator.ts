@@ -7,8 +7,12 @@ import type { EngineInterface, ModelForkResult } from 'claude-code'
 import type { Goal } from '../types'
 import type { Classified, DiffVerdict } from './verify'
 
-export const EVALUATOR_MODEL = 'claude-sonnet-5-5'
-const EVALUATOR_TIMEOUT_MS = 60_000
+export const EVALUATOR_MODEL = 'claude-sonnet-5-6'
+const EVALUATOR_TIMEOUT_MS = 90_000
+// Thinking counts against this. On 12 held-out cases sonnet 5.6 wrote 475 to 3,715
+// tokens, 8 of them past the 1,500 this was (5.5: 1 of 12); a reply cut there is
+// empty or unparsable, never a verdict.
+export const EVALUATOR_MAX_TOKENS = 8000
 const TRANSCRIPT_TAIL_CHARS = 40_000
 
 export const EVALUATOR_SYSTEM = `You are a strict, skeptical judge of whether an AI coding agent has met a goal. You receive the goal, the agent's final message, and the tail of its transcript (tool calls and their real outputs).
@@ -82,7 +86,7 @@ export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, ev
             model: EVALUATOR_MODEL,
             system: EVALUATOR_SYSTEM,
             prompt: evaluatorPrompt(ask, tail),
-            maxTokens: 1500,
+            maxTokens: EVALUATOR_MAX_TOKENS,
             timeoutMs: EVALUATOR_TIMEOUT_MS,
           })
   } catch (error) {
