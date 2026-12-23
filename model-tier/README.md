@@ -2,19 +2,22 @@
 
 A Claude Code mod that routes each main-loop turn to **opus**, **sonnet** or **haiku**
 by task complexity, and lets the model correct the choice itself. **fable** is reached
-only by `/tier fable` unless `maxAutoTier` allows it.
+only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier mythos`.
 
 ## How it works
 
 - **Classifier (on prompt submit).** `$.model.classify` labels the prompt
   `trivial` / `standard` / `complex` / `exceptionally-hard` on a cheap model
   (haiku by default), mapped to haiku / sonnet / opus / fable (`claude-fable-5-2`).
-  - Fable is the top tier, for novel research, deep design across many systems, or work where opus already failed.
+  - Fable is the top tier a label maps to, for novel research, deep design across many systems, or work where opus already failed.
   - Its label is named as a rare case on purpose, because fable is the scarcest and most rate-limited model.
   - `maxAutoTier` (default `opus`) caps what the classifier, subagent routing and `set_tier` pick.
     Fable has its own, tighter rate limit on Claude Teams, so by default an `exceptionally-hard`
     verdict runs on opus. Only `/tier fable` reaches it: a session started on fable with `/model`
     steps down at the first classifier verdict.
+  - Mythos (`claude-mythos-5-2`, 0.14.0) ranks above fable and has no label, so the classifier never
+    picks it. `/tier mythos` pins it; `set_tier` may pick it only with `maxAutoTier: mythos`. A session
+    started on mythos with `/model` steps down at classifier verdicts, as one on fable does.
   - A refused fable request falls back to the session's model, as any tier does.
 - **Newest models.** A request built here carries a full model id, and an alias is not resolved on this path,
   so a new release (say `claude-sonnet-5-6`) would not be sent by itself. The plugin learns it instead:
@@ -104,7 +107,7 @@ showing the session's configured model: this mod rewrites requests, not the sett
 ## Commands
 
 - `/tier`: show the current tier
-- `/tier fable|opus|sonnet|haiku`: pin a tier. The classifier and `set_tier` leave it alone.
+- `/tier mythos|fable|opus|sonnet|haiku`: pin a tier. The classifier and `set_tier` leave it alone.
 - `/tier auto`: return to automatic routing
 - `/tier effort low|medium|high|xhigh|max`: pin the effort. `/tier effort auto` releases it.
 - `/tier models`: the model id each tier is sent as, and whether it is built in, learned or set by option
@@ -126,7 +129,7 @@ showing the session's configured model: this mod rewrites requests, not the sett
 | `routeEffort` | `true` | also classify and send a reasoning effort per turn |
 | `followUpChars` | `40` | a prompt this short or shorter may raise the pick, never lower it |
 | `routableAgents` | `general-purpose,claude,Explore` | subagent types routed by the classifier when spawned without a model |
-| `maxAutoTier` | `opus` | highest tier the classifier, subagent routing and `set_tier` may pick; `fable` lifts the cap |
+| `maxAutoTier` | `opus` | highest tier the classifier, subagent routing and `set_tier` may pick; `fable` lets the classifier reach fable, `mythos` also lets `set_tier` pick mythos |
 
 ## Development
 

@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Effort, Tier } from '../types'
 import { EFFORT_LABELS, LABELS, labelPrompt } from './label'
 
-const TIERS: readonly string[] = ['haiku', 'sonnet', 'opus', 'fable']
+const TIERS: readonly string[] = ['haiku', 'sonnet', 'opus', 'fable', 'mythos']
 const EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh']
 export const DEFAULT_EVAL_PATH = 'model-tier/eval/prompts.jsonl'
 // Generous so a slow answer is still scored; latency is recorded separately.

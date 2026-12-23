@@ -1,4 +1,4 @@
-export type Tier = 'fable' | 'opus' | 'sonnet' | 'haiku'
+export type Tier = 'mythos' | 'fable' | 'opus' | 'sonnet' | 'haiku'
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
