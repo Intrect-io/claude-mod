@@ -3758,10 +3758,19 @@ export const register: Register = (on, options) => {
     const reason = typeof reasonRaw === 'string' ? reasonRaw.trim() : ''
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
     if (r === undefined || !r.on) return { result: `No auto-claude run is on; /${COMMAND} start first.` }
-    // Only a run still being planned: one under way finishes through its final check.
-    if (r.phase !== 'plan' || r.round !== 1) return { result: `Only a run being planned can end this way (phase ${r.phase}, round ${r.round}).` }
+    // A run still being planned ends this way, in any round. A replan's round 2 and
+    // later follow a final check that failed, so it ends as stopped, not done: the run
+    // is not finished, and saying so would be a false green. Without this a replan
+    // with nothing honest left to write stalled on "no plan was accepted after 3
+    // reminders" (VocoNet 2026-12-23, ArtifactNet 2026-12-26). 1.76.3
+    if (r.phase !== 'plan') return { result: `Only a run being planned can end this way (phase ${r.phase}).` }
     if (reason === '') return { result: 'reason is required: what is left and why it needs the person.' }
-    await stopRun($, r, `nothing worth a run is left without the person: ${reason}`, 'done')
+    const why = `nothing worth a run is left without the person: ${reason}`
+    if (r.round > 1) {
+      await stopRun($, r, why, 'stopped')
+      return { result: 'The run stopped: its final check still fails and nothing is left to build without the person. Tell the person in two or three lines what is left for them and why, then end the turn.' }
+    }
+    await stopRun($, r, why, 'done')
     return { result: 'The run ended as done. Tell the person in two or three lines what is left for them and why, then end the turn.' }
   })
 

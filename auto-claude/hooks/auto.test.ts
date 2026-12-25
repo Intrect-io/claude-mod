@@ -3956,8 +3956,31 @@ describe('runs that go on by themselves', () => {
     const w = world(on)
     await planned($, w, PLAN, 'start')
     const result = String((await $.tool.call({ tool: 'mcp__auto-claude__auto_run_done', reason: 'x' } as never)).result)
-    expect(result).toContain('Only a run being planned can end this way (phase run, round 1)')
+    expect(result).toContain('Only a run being planned can end this way (phase run)')
     expect((await cmd($, 'status')).text).toContain('auto-claude on · phase run')
+  })
+
+  test('a replan round with nothing honest left to write ends the run as stopped, not done (1.76.3)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    // The final check fails, so round 2 plans; every line that would pass needs the person.
+    await meet($, w, () => {
+      w.checkExit = 1
+      w.freshExit = 0
+      w.runList = '0'
+    })
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.prompts.some(p => p.includes('Round 2: the queue is done, but the final check still fails'))).toBe(true)
+    const done = (input: Record<string, string>) => $.tool.call({ tool: 'mcp__auto-claude__auto_run_done', ...input } as never)
+    expect(String((await done({})).result)).toContain('reason is required')
+    expect(String((await done({ reason: 'the sealed read is spent, so only the person can record the fail again' })).result)).toContain('The run stopped')
+    const status = (await cmd($, 'status')).text ?? ''
+    // Stopped, never done: its final check still fails.
+    expect(status).toContain('auto-claude off · phase stopped')
+    expect(status).toContain('nothing worth a run is left without the person: the sealed read is spent')
+    expect(w.files.get(LOG)).toContain('"event":"run-stopped"')
   })
 })
 
