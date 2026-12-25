@@ -99,7 +99,14 @@ const SHIPPING = /\b(merged|merge[sd]? (in)?to|pushed|push(ed)? to|pull request|
 // and pending milestones that each carry their own runnable check.
 // `deployFixed`: .claude/auto-deploy.json decides what is deployed, so the plan need not.
 // `review`: a plan review may find nothing left to build, so it needs no pending line.
-export function validatePlan(plan: string | undefined, queue: string | undefined, firstRound: boolean, deployFixed = false, review = false): PlanVerdict {
+// `own`: the conditions of the lines auto-claude wrote into goals.md itself (a
+// CI repair for a PR, a deploy repair). They name the branch they build on, so
+// they carry `:: base:` and, for a deploy, no check: the rules below hold the
+// planning model's lines, not these. A plan review, which must leave them word
+// for word, could never be accepted while one was pending (measured on
+// vega-router, 2026-12-26: "milestones take no :: base:" on auto-claude's own fix
+// line, then three reminders and a stopped run).
+export function validatePlan(plan: string | undefined, queue: string | undefined, firstRound: boolean, deployFixed = false, review = false, own: readonly string[] = []): PlanVerdict {
   const errors: string[] = []
   if (plan === undefined) errors.push('.claude/auto-plan.md is missing.')
   const finalCheck = plan === undefined ? undefined : finalCheckOf(plan)
@@ -112,6 +119,9 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   const need = review ? 0 : firstRound ? MIN_MILESTONES : 1
   if (queue !== undefined && pending.length < need) errors.push(`goals.md needs at least ${need} pending milestone line(s) "- [ ] <end state> :: check: <command>"; it has ${pending.length}.`)
   for (const item of pending) {
+    // A line auto-claude wrote itself names its branch and, for a deploy, has no
+    // check: the planning model did not write it and cannot change it.
+    if (own.includes(item.condition)) continue
     if (SHIPPING.test(item.condition)) errors.push(`a milestone says what is true on its own branch; merging, pushing, PRs and deploying happen after it is met: "${item.condition.slice(0, 80)}"`)
     if (item.check === undefined) errors.push(`milestone without a check: "${item.condition.slice(0, 80)}"`)
     // A line put back to wait (wait_until) keeps the branch it was built on.
@@ -126,7 +136,7 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   }
   const seen = new Set<string>()
   for (const item of items) {
-    if (seen.has(item.condition)) errors.push(`duplicate milestone: "${item.condition.slice(0, 80)}"`)
+    if (seen.has(item.condition) && !own.includes(item.condition)) errors.push(`duplicate milestone: "${item.condition.slice(0, 80)}"`)
     seen.add(item.condition)
   }
   if (errors.length > 0 || finalCheck === undefined) return { ok: false, errors }
