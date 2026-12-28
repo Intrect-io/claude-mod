@@ -72,7 +72,7 @@ What each version added is in [auto-claude/README.md](auto-claude/README.md#hist
 
 ### 🎚️ model-tier
 
-A cheap classifier labels each prompt and routes the turn to **haiku**, **sonnet** or **opus**, with a reasoning effort to match. **fable** is reached by `/tier fable`, or by the classifier when `maxAutoTier` allows it; **mythos** by `/tier mythos`. The model can correct the pick itself with the `set_tier` tool.
+A cheap classifier labels each prompt and routes the turn to **haiku**, **sonnet** or **opus**, with a reasoning effort to match. **fable** is reached by `/tier fable`, or by the classifier when `maxAutoTier` allows it; **mythos** by `/tier mythos`. While fable or mythos is out of quota, its requests go to the tier below. The model can correct the pick itself with the `set_tier` tool.
 
 ```
 /tier                          # the current tier

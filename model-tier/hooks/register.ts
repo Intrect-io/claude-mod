@@ -8,6 +8,7 @@ import type { PromptLabels } from './label'
 import { newerModel, validLearned } from './latest'
 import { appendLog } from './log'
 import type { ModelTotals } from './log'
+import { Quota, sendWithinQuota } from './quota'
 import { statsCommand } from './stats'
 import { segment } from './segment'
 
@@ -254,14 +255,24 @@ export function tierOf(model: string): Tier | undefined {
 }
 
 
+// Fable and mythos have quotas of their own. A reload forgets what was refused and
+// learns it again from one refused request.
+const quota = new Quota()
+
+/** The tier requests go to now: the picked one, or a lower one while its quota is empty. */
+async function runningTier($: EngineInterface, tier: Tier): Promise<Tier> {
+  return quota.any ? quota.running(tier, await $.clock.now()) : tier
+}
+
 const label = (s: TierState) => `${s.tier}${s.effort ? `·${s.effort}` : ''} (${s.source === s.effortSource || s.effort === undefined ? s.source : `${s.source}/${s.effortSource}`})`
 
 // The tier rides the person's status line; nothing about it needs a notice row.
-function show($: EngineInterface, s: TierState, enabled: boolean): Promise<void> {
+async function show($: EngineInterface, s: TierState, enabled: boolean): Promise<void> {
+  const running = await runningTier($, s.tier)
   const pinned = s.source === 'pinned' || s.effortSource === 'pinned'
   // A row an earlier version pinned outlives a reload: take it down.
   $.ui.status(undefined)
-  return segment($, enabled ? `${s.tier}${s.effort ? `·${s.effort}` : ''}${pinned ? ' (pin)' : ''}` : '')
+  return segment($, enabled ? `${s.tier}${running !== s.tier ? `→${running}` : ''}${s.effort ? `·${s.effort}` : ''}${pinned ? ' (pin)' : ''}` : '')
 }
 
 // The model that answered the session's last main-loop request: a request on
@@ -321,6 +332,7 @@ export const register: Register = (on, options) => {
   const routeEffort = options.routeEffort !== false
   const maxAuto = maxAutoTier(options.maxAutoTier)
   const routable = routableAgents(options.routableAgents)
+  const demoteOnQuota = options.demoteOnQuota !== false
   const followUpChars = Number(options.followUpChars ?? DEFAULT_FOLLOW_UP_CHARS)
   const autoTiers = TIERS.filter(t => RANK[t] <= RANK[maxAuto])
 
@@ -399,7 +411,11 @@ export const register: Register = (on, options) => {
     const arg = raw.toLowerCase()
     if (arg === '') {
       const s = await read($, state)
-      return { text: `tier: ${label(s)}` }
+      const running = await runningTier($, s.tier)
+      if (running === s.tier) return { text: `tier: ${label(s)}` }
+      const until = quota.until(s.tier, await $.clock.now())
+      const wait = until === undefined ? '' : ` and is tried again in ${Math.ceil((until - (await $.clock.now())) / 60_000)} min`
+      return { text: `tier: ${label(s)}\n${s.tier} is out of quota${wait}; requests go as ${running} until then. /tier ${s.tier} tries it now.` }
     }
     if (arg === 'models') {
       const how = (t: Tier) => (pinnedIds.has(t) ? 'tierModels option' : learned.has(t) ? 'learned from an answer' : 'built in')
@@ -423,6 +439,8 @@ export const register: Register = (on, options) => {
       return { text: `Auto routing on; tier stays ${s.tier} until the next prompt.` }
     }
     if (!isTierName(arg)) return { text: 'Usage: /tier [auto|mythos|fable|opus|sonnet|haiku] | /tier effort [auto|low|medium|high|xhigh|max] | /tier models | /tier stats [days] | /tier eval [path.jsonl]' }
+    // Naming the tier is asking for it: a quota seen empty is tried again now.
+    quota.clear(arg)
     const s = await update($, state, (v): TierState => ({ ...v, tier: arg, source: 'pinned', pendingDown: undefined, pendingCount: 0 }))
     void show($, s, enabled)
     return { text: `Pinned to ${arg}. /tier auto to release.` }
@@ -474,7 +492,8 @@ export const register: Register = (on, options) => {
     // when there is news: the first turn, a changed pick, or a pick that may
     // be wrong (a classifier timed out, or its verdict was held back: a
     // downgrade waiting for more turns, or the haiku context guard).
-    const pick = `${s.tier}·${s.effort ?? ''}`
+    const running = await runningTier($, s.tier)
+    const pick = `${running}·${s.effort ?? ''}`
     // A short follow-up held below the pick is the rule working, not doubt.
     const uncertain =
       labels.tierTimedOut ||
@@ -485,7 +504,7 @@ export const register: Register = (on, options) => {
     s = await update($, state, v => ({ ...v, notedPick: pick }))
     const effortPart = s.effort ? ` with ${s.effort} effort (${s.effortSource})` : ''
     const note =
-      `[model-tier] This turn runs on ${s.tier} (${s.source})${effortPart}. Review that pick against the work ahead: ` +
+      `[model-tier] This turn runs on ${running} (${running === s.tier ? s.source : `${s.tier} is out of quota`})${effortPart}. Review that pick against the work ahead: ` +
       `if it clearly needs a stronger model or more effort, or allows a cheaper model or less, call ${SET_TIER} with tier and/or effort.`
     return next({ ...e, context: [...(e.context ?? []), note] })
   }).catch(($, e, next) => next(e))
@@ -523,7 +542,10 @@ export const register: Register = (on, options) => {
     // on another provider the id in `providerTierModels` (openai → codex /
     // default), or the engine's own model where the map names none.
     const provider = s.lastProvider ?? providerOf(e.model)
-    const sendModel = provider === 'anthropic' ? models[s.tier] : (providers[provider]?.[s.tier] ?? e.model)
+    // A tier whose quota is empty goes as the one below, whoever picked it: a pin or a
+    // large context would only wait out the refusal.
+    const tier = provider === 'anthropic' ? await runningTier($, s.tier) : s.tier
+    const sendModel = provider === 'anthropic' ? models[tier] : (providers[provider]?.[s.tier] ?? e.model)
     const switching = sendModel !== e.model
     // A model that takes no effort reads `effort` absent: nothing to rewrite there.
     const reEffort = s.effort !== undefined && e.effort !== undefined && e.effort !== s.effort
@@ -546,27 +568,27 @@ export const register: Register = (on, options) => {
       if (sendModel === e.model || yielded) throw err
       $.ui.toast(`model-tier: ${sendModel} was refused, staying on ${e.model}`)
       // An id learned from an answer that the API now refuses goes back to the built-in one.
-      if (learned.has(s.tier) && sendModel === models[s.tier]) {
-        const back = DEFAULT_TIER_MODELS[s.tier]
+      if (learned.has(tier) && sendModel === models[tier]) {
+        const back = DEFAULT_TIER_MODELS[tier]
         refusedIds.add(sendModel)
-        models[s.tier] = back
-        learned.delete(s.tier)
+        models[tier] = back
+        learned.delete(tier)
         void saveLearned($, learned, models)
-        void appendLog($, { event: 'unlearn', tier: s.tier, from: sendModel, to: back })
+        void appendLog($, { event: 'unlearn', tier, from: sendModel, to: back })
       }
       result = yield* next(e)
     }
 
     const u = result.usage
     if (u) {
-      const newer = learnModels && !pinnedIds.has(s.tier) ? newerModel(models[s.tier], u.model) : undefined
-      if (newer !== undefined && !refusedIds.has(newer) && tierOf(newer) === s.tier) {
-        const from = models[s.tier]
-        models[s.tier] = newer
-        learned.add(s.tier)
+      const newer = learnModels && !pinnedIds.has(tier) ? newerModel(models[tier], u.model) : undefined
+      if (newer !== undefined && !refusedIds.has(newer) && tierOf(newer) === tier) {
+        const from = models[tier]
+        models[tier] = newer
+        learned.add(tier)
         void saveLearned($, learned, models)
-        void appendLog($, { event: 'learn', tier: s.tier, from, to: newer })
-        $.ui.toast(`model-tier: ${newer} answered, so ${s.tier} goes as ${newer} now (was ${from})`)
+        void appendLog($, { event: 'learn', tier, from, to: newer })
+        $.ui.toast(`model-tier: ${newer} answered, so ${tier} goes as ${newer} now (was ${from})`)
       }
       const tokens = u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
       const provider = providerOf(u.model)
@@ -591,6 +613,26 @@ export const register: Register = (on, options) => {
     }
     return result
   })
+
+  // The engine waits out a 429 by itself, for as long as Retry-After says (measured
+  // 2026-12-28: "retrying in 1h · attempt 1/300"), and turn.step sees neither an error
+  // nor a chunk meanwhile. So the refusal is read here, on the request itself, and the
+  // same request goes out again for the tier below. It covers subagents on a refused
+  // tier too. Later main-loop requests are built for the lower tier in turn.step.
+  on('http.fetch', async ($, e, next) => {
+    if (!enabled || !demoteOnQuota || next.origin.plugin !== 'engine') return next(e)
+    return sendWithinQuota(e, next, {
+      quota,
+      now: () => $.clock.now(),
+      tierOf,
+      models,
+      onDemote: d => {
+        $.ui.toast(`model-tier: ${d.from} is out of quota, so its requests go as ${d.to}; tried again in ${d.minutes} min`)
+        void appendLog($, { event: 'demote', ...d })
+        void read($, state).then(s => show($, s, enabled))
+      },
+    })
+  }).catch(($, e, next) => next(e))
 
   // One line per finished main-loop turn: what each model answered in it.
   on('turn.complete', async ($, e, next) => {
