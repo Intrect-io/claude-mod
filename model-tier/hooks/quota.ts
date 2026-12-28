@@ -52,6 +52,9 @@ export class Quota {
     if (until === undefined) return undefined
     if (now < until) return until
     this.blocked.delete(tier)
+    // The next request is the try: a 60 s refusal of it blocks again at once, while a
+    // router's 1 s seat rotations still pass.
+    this.streaks.set(tier, { count: 0, waited: MAX_WAIT_SECONDS / 2, freshUntil: Infinity })
     return undefined
   }
 

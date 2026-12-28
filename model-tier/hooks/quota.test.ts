@@ -45,6 +45,15 @@ describe('Quota', () => {
     expect(bare).toEqual([false, false, false, false, true])
   })
 
+  test('after a block one more 60 s refusal blocks again; seat rotations do not', () => {
+    const q = new Quota()
+    q.refused('mythos', 61, 0)
+    expect(q.running('mythos', 5 * MIN)).toBe('mythos')
+    expect(q.refused('mythos', 60, 5 * MIN)).toBe(true)
+    expect(q.running('mythos', 10 * MIN)).toBe('mythos')
+    for (const at of [0, 1, 2, 3]) expect(q.refused('mythos', 1, 10 * MIN + at * 1000)).toBe(false)
+  })
+
   test('refusals far apart are not in a row', () => {
     const q = new Quota()
     expect(q.refused('mythos', 60, 0)).toBe(false)
