@@ -53,6 +53,8 @@ export type LogEntry =
   | { event: 'learn'; tier: Tier; from: string; to: string }
   /** A model id learned this way was refused, so the tier went back to `to`. */
   | { event: 'unlearn'; tier: Tier; from: string; to: string }
+  /** A tier's quota was refused (429), so its requests go to a lower tier for `minutes`. */
+  | { event: 'demote'; from: Tier; to: Tier; retryAfter: number; minutes: number }
   /** One finished main-loop turn: requests and tokens per model that answered. */
   | { event: 'turn'; models: Record<string, ModelTotals> }
 

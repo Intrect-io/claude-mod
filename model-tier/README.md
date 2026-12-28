@@ -100,8 +100,24 @@ only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier m
   Loaded into a running session, the mod reads the live context size first.
 - **Fallback.** If the API refuses the chosen tier before anything streams, the
   request is retried on the session's own model and a toast says so.
+- **Empty quota (0.15.0).** Fable and mythos have rate limits of their own. While one is out of quota,
+  its requests go to the tier below (mythos → fable → opus), and return to it when the quota does.
+  - The engine waits out a 429 itself, for as long as `Retry-After` says. Measured 2026-12-28: fable sessions
+    sat at "retrying in 1h · attempt 1/300" and mythos ones retried every 60 s, while opus answered.
+    `turn.step` sees no error during that wait, so an `http.fetch` hook reads the 429 on the engine's own request
+    and sends that request again for the lower tier. Later requests are built for the lower tier from the start.
+  - A 429 counts as an empty quota when the refusals in a row asked for more than 60 s in all, or at the fifth in a row.
+    Shorter waits are left to the engine: a router moving a session to another seat answers 429 with 1 s.
+  - The tier is tried again after the stated wait, held between 5 minutes and 1 hour. If it is still empty, that try costs
+    one refused request.
+  - It holds for a pinned tier, for any context size and for subagents on a refused tier: the alternative is not
+    the better model but no answer. The pick itself is kept, and `/tier fable` tries fable again at once.
+  - Opus and lower are never demoted. Where those are refused too, the plan itself is out and the engine waits.
+  - Each session learns it from its own requests, since a router may hold sessions on different accounts.
+  - `demoteOnQuota: false` turns it off.
 
-The status line shows the effective tier and effort, e.g. `tier: opus·high (auto)`. `/model` keeps
+The status line shows the effective tier and effort, e.g. `tier: opus·high (auto)`,
+and `fable→opus·high` while fable is out of quota. `/model` keeps
 showing the session's configured model: this mod rewrites requests, not the setting.
 
 ## Commands
@@ -127,6 +143,7 @@ showing the session's configured model: this mod rewrites requests, not the sett
 | `learnModels` | `true` | adopt a newer version of a tier's model once it has answered |
 | `classifierTimeoutMs` | `3000` | keep the current tier and effort when classifying takes longer |
 | `routeEffort` | `true` | also classify and send a reasoning effort per turn |
+| `demoteOnQuota` | `true` | send a fable or mythos request to the tier below while its quota is empty |
 | `followUpChars` | `40` | a prompt this short or shorter may raise the pick, never lower it |
 | `routableAgents` | `general-purpose,claude,Explore` | subagent types routed by the classifier when spawned without a model |
 | `maxAutoTier` | `opus` | highest tier the classifier, subagent routing and `set_tier` may pick; `fable` lets the classifier reach fable, `mythos` also lets `set_tier` pick mythos |
@@ -137,7 +154,10 @@ showing the session's configured model: this mod rewrites requests, not the sett
 claude plugin validate model-tier
 claude plugin test model-tier
 claude --plugin-dir ./model-tier
+scripts/e2e-demote.sh   # a real `claude -p` against a fake API that refuses fable and mythos
 ```
+
+`claude plugin test` cannot raise the engine's own `http.fetch`, so run `scripts/e2e-demote.sh` after a change to the empty-quota path.
 
 ## Log and `/tier stats`
 
@@ -149,6 +169,7 @@ claude --plugin-dir ./model-tier
 | `prompt` | a main-loop prompt was classified (`prompt.submit`) | `tier`, `effort` (the pick after it), `from: {tier, effort}` (before), `verdict: {tier, effort}` (what came in time; `null` otherwise), `wantTier` (false: tier classification skipped), `followUp` (a short follow-up: it could only raise the pick), `waited`, `timedOut`, `ms` (classifier latency when in time, else `null`), `tokens` (the last request's prompt tokens) |
 | `spawn` | a subagent spawn was routed (`agent.spawn`) | `agent` (its type), `tier` (`null`: it kept the parent's model), `timedOut`, `ms` |
 | `switch` | a main-loop request was answered by another model than the one before, so its prefix was written again | `from`, `to` (model ids), `tokens` (that request's prompt tokens) |
+| `demote` | a tier was refused for quota and its requests moved down (`http.fetch`) | `from`, `to` (tiers), `retryAfter` (seconds the last refusal asked for), `minutes` (until it is tried again) |
 | `turn` | a main-loop turn finished (`turn.complete`) | `models: {<model id>: {requests, promptTokens, cacheWriteTokens, outputTokens}}` |
 | `classifier-timeout` | a prompt waited for a label and the bound passed | `classifier` (`tier`, `effort` or `subagent`), `ranMs`, `kept: {tier, effort}` |
 | `classifier-late` | a label arrived after its prompt went on | `ms` (real latency), `applied`, `waited`, `wantTier` |

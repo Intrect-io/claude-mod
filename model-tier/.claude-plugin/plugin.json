@@ -1,6 +1,6 @@
 {
   "name": "model-tier",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Routes each main-loop turn to fable, opus, sonnet or haiku and a reasoning effort by task complexity (mythos by /tier), with a set_tier tool the model calls to correct either",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -57,6 +57,12 @@
       "title": "Highest automatic tier",
       "description": "The highest tier the classifier, subagent routing and the model's set_tier may pick (mythos|fable|opus|sonnet|haiku). Fable has its own rate limit on Claude Teams, so it is reserved for /tier fable by default",
       "default": "opus"
+    },
+    "demoteOnQuota": {
+      "type": "boolean",
+      "title": "Demote on an empty quota",
+      "description": "While fable or mythos is refused for quota (429), send its requests to the tier below (mythos to fable, fable to opus) instead of waiting, and go back once the quota does. Holds for a pinned tier too",
+      "default": true
     },
     "followUpChars": {
       "type": "number",
