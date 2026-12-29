@@ -95,6 +95,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // `gh api repos/o/r/rules/branches/main` (the default branch's rulesets); protection answers 404.
     rules: '[]',
     prState: 'OPEN',
+    // `gh pr view --json labels`: the labels the PR carries.
+    prLabels: [] as string[],
     // `gh run list` for a PR's branch.
     runList: '[]',
     // Worktree directories removed from under the run, and whether their branches went too.
@@ -349,6 +351,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
       w.ciLooks++
       return ok(w.checks)
     }
+    if (a.startsWith('gh pr view') && a.includes('--json labels')) return ok(JSON.stringify({ labels: w.prLabels.map(name => ({ name })) }))
     if (a.startsWith('gh pr view') && a.includes('headRefName')) return ok(JSON.stringify({ state: w.extState, headRefName: 'feat/x', headRefOid: 'abc', isCrossRepository: false, title: 'Feat X' }))
     if (a.startsWith('gh pr view') && a.includes('statusCheckRollup') && w.rollupFails) return ok('', 1, 'GraphQL: API rate limit exceeded')
     if (a.startsWith('gh pr view')) return ok(JSON.stringify({ state: w.prState, mergeable: 'MERGEABLE', ...(a.includes('statusCheckRollup') ? { mergeStateStatus: w.mergeRefused ? 'BLOCKED' : 'CLEAN', statusCheckRollup: w.rollup } : {}) }))
@@ -6264,5 +6267,83 @@ describe('a pane in a session that does not drive the run (1.46.0)', () => {
     expect(pane[1]).toMatch(/^!stalled: orphaned 2[0-2]m$/)
     expect(pane.some(t => t.startsWith('drawn '))).toBe(false)
     expect(w.notifies.filter(n => n.includes('went quiet'))).toHaveLength(1)
+  })
+})
+
+describe('version labels on PRs (HER-2111)', () => {
+  async function startedWith($: Engine, w: W, queue: string) {
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, queue)
+    await ready($)
+    await w.clock.advance(1_200)
+  }
+
+  test('a goal line with the token `label version:skip` opens its PR with --label version:skip, making the label first (HER-2111)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await startedWith($, w, '- [ ] add() returns a+b label version:skip :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n')
+    await meet($, w)
+    const created = w.runs.findIndex(a => a.startsWith('gh pr create'))
+    expect(created).toBeGreaterThanOrEqual(0)
+    expect(w.runs[created]).toContain('--label version:skip')
+    const label = w.runs.findIndex(a => a.startsWith('gh label create version:skip'))
+    expect(label).toBeGreaterThanOrEqual(0)
+    expect(w.runs[label]).toContain('--force')
+    expect(label).toBeLessThan(created)
+    expect(w.merged).toHaveLength(1)
+  })
+
+  test('a goal line without the token opens its PR with no --label and makes no version label (HER-2111)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await startedWith($, w, QUEUE)
+    await meet($, w)
+    const created = w.runs.find(a => a.startsWith('gh pr create'))
+    expect(created).toBeDefined()
+    expect(created).not.toContain('--label')
+    expect(w.runs.some(a => a.startsWith('gh label create version:'))).toBe(false)
+    expect(w.merged).toHaveLength(1)
+  })
+
+  test('a PR with no version:* label whose one failed required check is version-label waits for a person, with no fix goal (HER-2111)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.required = '[{"bucket":"fail","name":"version-label"},{"bucket":"pass","name":"test"}]'
+    w.prLabels = []
+    await startedWith($, w, QUEUE)
+    await meet($, w)
+    expect(w.runs.some(a => a.startsWith('gh pr view 7') && a.includes('--json labels'))).toBe(true)
+    expect(w.runs.some(a => a.startsWith('gh label create auto-claude:needs-human') && a.includes('--force'))).toBe(true)
+    expect(w.runs.some(a => a.startsWith('gh pr edit 7') && a.includes('--add-label auto-claude:needs-human'))).toBe(true)
+    expect(w.runs.some(a => a.startsWith('gh pr comment 7') && a.includes('This PR has no version:* label'))).toBe(true)
+    expect(w.notifies.some(n => n.includes('has no version:* label'))).toBe(true)
+    // No fix goal is written, and nothing merges.
+    expect(parseQueue(w.files.get(GOALS) ?? '').some(i => i.base !== undefined)).toBe(false)
+    expect(w.merged).toHaveLength(0)
+  })
+
+  test('when another required check failed too, a fix goal is written as before (HER-2111)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.required = '[{"bucket":"fail","name":"version-label"},{"bucket":"fail","name":"test"}]'
+    w.prLabels = []
+    await startedWith($, w, QUEUE)
+    await meet($, w)
+    expect(parseQueue(w.files.get(GOALS) ?? '').find(i => i.base !== undefined)?.condition).toContain('CI failed')
+    expect(w.runs.some(a => a.startsWith('gh pr edit 7') && a.includes('needs-human'))).toBe(false)
+    expect(w.merged).toHaveLength(0)
+  })
+
+  test('a PR that already carries a version:* label is not held for a person on a version-label failure (HER-2111)', async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.required = '[{"bucket":"fail","name":"version-label"},{"bucket":"pass","name":"test"}]'
+    w.prLabels = ['version:patch']
+    await startedWith($, w, QUEUE)
+    await meet($, w)
+    expect(parseQueue(w.files.get(GOALS) ?? '').find(i => i.base !== undefined)?.condition).toContain('CI failed')
+    expect(w.runs.some(a => a.startsWith('gh pr edit 7') && a.includes('needs-human'))).toBe(false)
   })
 })
