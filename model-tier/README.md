@@ -122,6 +122,10 @@ only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier m
     beside them, whose model is rewritten in `http.fetch`. The tier and effort classifiers are not called.
   - A refused request is not sent to a Claude model: the error stands.
   - The classifier, `set_tier` and `maxAutoTier` never pick it. `/tier auto` goes back to the tier of the session's `/model`.
+  - **Background work reports by itself (0.22.0).** DeepSeek often held its turn with sleeps and loops in Bash until a workflow it had started was done.
+    A request with tools for a `claude-og/deepseek/` model now ends its system prompt with a few constant lines: what runs in the background opens a new turn when it ends,
+    so say what is running and end the turn. The text is the same on every request, so the prompt cache holds.
+    Measured 2026-12-31 on workflows of ten agents: 3 of 8 sessions waited in Bash before, none of 16 with it. Background commands and single agents were never waited for either way (8 of 8).
   - **Room to think (0.17.0).** A Messages request for any `claude-og/deepseek/` model, pinned or not, goes out with `max_tokens` of at least 16000
     (`hooks/deepseek.ts`). DeepSeek counts its thinking in that budget and OpenGateway ignores every setting that would shorten it, so a small one
     came back as an empty reply. Measured 2026-12-30 on auto-claude's evaluator and diff judge over 78 labelled cases: 14 got no verdict without the floor
