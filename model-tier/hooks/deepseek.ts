@@ -15,11 +15,37 @@ const LIVENESS_PROBE_TOKENS = 1
 
 type Request = { url: string; init?: HttpInit }
 
-type Body = { max_tokens?: unknown }
+type Block = { type: string; text?: string; is_error?: boolean; content?: string | Block[] }
+type Message = { role: string; content: string | Block[] }
+type Body = { max_tokens?: unknown; messages?: Message[] }
 
 function withRoomToThink(body: Body): Body {
   const max = body.max_tokens
   return typeof max === 'number' && max > LIVENESS_PROBE_TOKENS && max < MIN_MAX_TOKENS ? { ...body, max_tokens: MIN_MAX_TOKENS } : body
+}
+
+// OpenGateway drops a tool_result's `is_error`: measured 2026-12-30, DeepSeek called 4 of 4 failed calls a success.
+export const FAILED = '[This tool call failed.]'
+const SAYS_FAILED = /^\s*(?:<tool_use_error>|error:|\[This tool call failed\.\])/i
+
+function sayingItFailed(result: Block): Block {
+  const content = result.content ?? ''
+  if (typeof content === 'string') return SAYS_FAILED.test(content) ? result : { ...result, content: content.trim() === '' ? FAILED : `${FAILED}\n${content}` }
+  const first = content.find(block => block.type === 'text')?.text ?? ''
+  return SAYS_FAILED.test(first) ? result : { ...result, content: [{ type: 'text', text: FAILED }, ...content] }
+}
+
+const isFailure = (block: Block): boolean => block.type === 'tool_result' && block.is_error === true
+
+function withFailuresSaid(body: Body): Body {
+  if (!Array.isArray(body.messages)) return body
+  let changed = false
+  const messages = body.messages.map(message => {
+    if (!Array.isArray(message.content) || !message.content.some(isFailure)) return message
+    changed = true
+    return { ...message, content: message.content.map(block => (isFailure(block) ? sayingItFailed(block) : block)) }
+  })
+  return changed ? { ...body, messages } : body
 }
 
 function parsed(text: string): Body | undefined {
@@ -35,6 +61,6 @@ export function fitDeepseek<E extends Request>(e: E): E {
   if (typeof text !== 'string' || !isMessagesUrl(e.url) || !bodyModel(text)?.startsWith(OPENGATEWAY_DEEPSEEK)) return e
   const body = parsed(text)
   if (body === undefined) return e
-  const fitted = withRoomToThink(body)
+  const fitted = withFailuresSaid(withRoomToThink(body))
   return fitted === body ? e : { ...e, init: { ...e.init, body: JSON.stringify(fitted) } }
 }
