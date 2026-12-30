@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Effort, Tier, TierState } from '../types'
+import { fitDeepseek } from './deepseek'
 import { evalCommand } from './eval'
 import { capTier, labelPrompt, RANK } from './label'
 import type { PromptLabels } from './label'
@@ -640,9 +641,10 @@ export const register: Register = (on, options) => {
   // so does the catch: a hook that failed must not let the original out.
   on('http.fetch', async ($, e, next) => {
     if (!enabled || next.origin.plugin !== 'engine') return next(e)
-    if (onlyDeepseek(await read($, state))) return next(forModel(e, models.deepseek))
-    if (!demoteOnQuota) return next(e)
-    return sendWithinQuota(e, next, {
+    if (onlyDeepseek(await read($, state))) return next(fitDeepseek(forModel(e, models.deepseek)))
+    const fitted = fitDeepseek(e)
+    if (!demoteOnQuota) return next(fitted)
+    return sendWithinQuota(fitted, next, {
       quota,
       now: () => $.clock.now(),
       tierOf,
@@ -653,7 +655,7 @@ export const register: Register = (on, options) => {
         void read($, state).then(s => show($, s, enabled))
       },
     })
-  }).catch(async ($, e, next) => next(onlyDeepseek(await read($, state)) ? forModel(e, models.deepseek) : e))
+  }).catch(async ($, e, next) => next(fitDeepseek(onlyDeepseek(await read($, state)) ? forModel(e, models.deepseek) : e)))
 
   // One line per finished main-loop turn: what each model answered in it.
   on('turn.complete', async ($, e, next) => {

@@ -122,6 +122,10 @@ only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier m
     beside them, whose model is rewritten in `http.fetch`. The tier and effort classifiers are not called.
   - A refused request is not sent to a Claude model: the error stands.
   - The classifier, `set_tier` and `maxAutoTier` never pick it. The pin is the session's own. `/tier auto` goes back to the tier of the session's `/model`.
+  - **Room to think (0.17.0).** A Messages request for any `claude-og/deepseek/` model, pinned or not, goes out with `max_tokens` of at least 16000
+    (`hooks/deepseek.ts`). DeepSeek counts its thinking in that budget and OpenGateway ignores every setting that would shorten it, so a small one
+    came back as an empty reply. Measured 2026-12-30 on auto-claude's evaluator and diff judge over 78 labelled cases: 14 got no verdict without the floor
+    and 1 with it. A request for one token (a check that the model answers) and any request for a Claude model are left as they are.
   - Only Messages requests are rewritten. A separate `claude` process, such as one started from Bash, is another session.
 
 The status line shows the effective tier and effort, e.g. `tier: opus·high (auto)`,
