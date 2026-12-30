@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Tier } from '../types'
-import { bodyModel, isMessagesUrl, MAX_REFUSALS, Quota, retryAfterSeconds, sendWithinQuota, withBodyModel } from './quota'
+import { bodyModel, forModel, isMessagesUrl, MAX_REFUSALS, Quota, retryAfterSeconds, sendWithinQuota, withBodyModel } from './quota'
 import { DEFAULT_TIER_MODELS, tierOf } from './register'
 
 const MIN = 60_000
@@ -83,6 +83,14 @@ describe('the request', () => {
     expect(bodyModel(body)).toBe(FABLE)
     expect(JSON.parse(withBodyModel(body, OPUS))).toEqual({ ...JSON.parse(body), model: OPUS })
     expect(bodyModel(JSON.stringify({ messages: [], model: FABLE }))).toBeUndefined()
+  })
+
+  test('forModel renames a Messages request and leaves any other as it is', () => {
+    const e = { url: MESSAGES, init: { method: 'POST', body: JSON.stringify({ model: OPUS, messages: [] }) } }
+    expect(bodyModel(String(forModel(e, FABLE).init.body))).toBe(FABLE)
+    expect(forModel(e, OPUS)).toBe(e)
+    const other = { ...e, url: 'https://example.com/hook' }
+    expect(forModel(other, FABLE)).toBe(other)
   })
 
   test('only the Messages endpoint is read', () => {
