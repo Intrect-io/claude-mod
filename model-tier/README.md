@@ -3,6 +3,7 @@
 A Claude Code mod that routes each main-loop turn to **opus**, **sonnet** or **haiku**
 by task complexity, and lets the model correct the choice itself. **fable** is reached
 only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier mythos`.
+`/tier deepseek` takes the session off Claude altogether.
 
 ## How it works
 
@@ -115,6 +116,13 @@ only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier m
   - Opus and lower are never demoted. Where those are refused too, the plan itself is out and the engine waits.
   - Each session learns it from its own requests, since a router may hold sessions on different accounts.
   - `demoteOnQuota: false` turns it off.
+- **Deepseek (0.16.0).** `/tier deepseek` sends every request of the session to `claude-og/deepseek/deepseek-v4.1-flash-ultrafast`,
+  an OpenGateway model behind CC-Router. It needs a router that knows that id; `tierModels` (`deepseek=<id>`) names another.
+  - It covers the main loop, all subagents and forks (also those spawned with a model of their own), and the requests the engine makes
+    beside them, whose model is rewritten in `http.fetch`. The tier and effort classifiers are not called.
+  - A refused request is not sent to a Claude model: the error stands.
+  - The classifier, `set_tier` and `maxAutoTier` never pick it. The pin is the session's own. `/tier auto` goes back to the tier of the session's `/model`.
+  - Only Messages requests are rewritten. A separate `claude` process, such as one started from Bash, is another session.
 
 The status line shows the effective tier and effort, e.g. `tier: opus·high (auto)`,
 and `fable→opus·high` while fable is out of quota. `/model` keeps
@@ -124,6 +132,7 @@ showing the session's configured model: this mod rewrites requests, not the sett
 
 - `/tier`: show the current tier
 - `/tier mythos|fable|opus|sonnet|haiku`: pin a tier. The classifier and `set_tier` leave it alone.
+- `/tier deepseek`: send every request of the session to deepseek, and nothing to Claude, until another `/tier`
 - `/tier auto`: return to automatic routing
 - `/tier effort low|medium|high|xhigh|max`: pin the effort. `/tier effort auto` releases it.
 - `/tier models`: the model id each tier is sent as, and whether it is built in, learned or set by option

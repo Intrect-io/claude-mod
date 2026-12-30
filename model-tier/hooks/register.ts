@@ -8,7 +8,7 @@ import type { PromptLabels } from './label'
 import { newerModel, validLearned } from './latest'
 import { appendLog } from './log'
 import type { ModelTotals } from './log'
-import { Quota, sendWithinQuota } from './quota'
+import { forModel, Quota, sendWithinQuota } from './quota'
 import { statsCommand } from './stats'
 import { segment } from './segment'
 
@@ -16,7 +16,7 @@ export { capTier }
 
 const PLUGIN = 'model-tier'
 const SET_TIER = `mcp__${PLUGIN}__set_tier`
-const TIERS: readonly Tier[] = ['haiku', 'sonnet', 'opus', 'fable', 'mythos']
+const TIERS: readonly Tier[] = ['deepseek', 'haiku', 'sonnet', 'opus', 'fable', 'mythos']
 const isTierName = (v: unknown): v is Tier => typeof v === 'string' && (TIERS as readonly string[]).includes(v)
 // The highest tier anything but the person picks: the classifier, subagent
 // routing and the model's own set_tier. Fable has its own, tighter rate limit
@@ -24,7 +24,14 @@ const isTierName = (v: unknown): v is Tier => typeof v === 'string' && (TIERS as
 // maps to mythos: under any cap only /tier mythos, or set_tier when the cap is
 // mythos, picks it.
 export const DEFAULT_MAX_AUTO_TIER: Tier = 'opus'
-export const maxAutoTier = (v: unknown): Tier => (isTierName(v) ? v : DEFAULT_MAX_AUTO_TIER)
+export const maxAutoTier = (v: unknown): Tier => (isTierName(v) && v !== 'deepseek' ? v : DEFAULT_MAX_AUTO_TIER)
+
+/**
+ * Whether the person pinned deepseek. Then every request of the session goes to it:
+ * the main loop, subagents and forks (turn.step), and what the engine asks beside
+ * them, such as a compaction (http.fetch). Nothing falls back to a Claude model.
+ */
+const onlyDeepseek = (s: TierState): boolean => s.source === 'pinned' && s.tier === 'deepseek'
 // How much thinking the prompt needs, as the classifier names it. `max` is never
 // proposed: only the model (set_tier) or the person (/tier effort) asks for it.
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -75,6 +82,8 @@ export const DEFAULT_TIER_MODELS: Record<Tier, string> = {
   opus: 'claude-opus-5-6',
   sonnet: 'claude-sonnet-5-6',
   haiku: 'claude-haiku-5-5',
+  // The id CC-Router lists for this OpenGateway model.
+  deepseek: 'claude-og/deepseek/deepseek-v4.1-flash-ultrafast',
 }
 
 /** `opus=claude-opus-5-6,haiku=…` over the defaults; bad entries are ignored. */
@@ -378,14 +387,14 @@ export const register: Register = (on, options) => {
     })
     await $.command.register({
       name: 'tier',
-      description: 'Pin the model tier (mythos|fable|opus|sonnet|haiku) or effort, return to auto routing, summarize the log (stats), or eval the classifier on a prompt set',
+      description: 'Pin the model tier (mythos|fable|opus|sonnet|haiku, or deepseek for a session that asks nothing else) or effort, return to auto routing, summarize the log (stats), or eval the classifier on a prompt set',
     })
 
     // A fresh session starts on whatever /model is set to.
     const s = await read($, state)
     if (s === INITIAL || (s.lastInputTokens === 0 && s.source === 'auto')) {
       const tier = tierOf(await $.session.model())
-      if (tier) await update($, state, v => ({ ...v, tier }))
+      if (tier && tier !== 'deepseek') await update($, state, v => ({ ...v, tier }))
     }
     // Loaded into a running session: its context is already large and cached.
     const { context } = await $.session.usage()
@@ -434,15 +443,19 @@ export const register: Register = (on, options) => {
       return { text: `Effort pinned to ${level}. /tier effort auto to release.` }
     }
     if (arg === 'auto') {
-      const s = await update($, state, (v): TierState => ({ ...v, source: 'auto', pendingDown: undefined, pendingCount: 0 }))
+      // Deepseek is off the ladder the classifier moves on: go back to the session's own tier.
+      const own = tierOf(await $.session.model())
+      const back = own === undefined || own === 'deepseek' ? INITIAL.tier : own
+      const s = await update($, state, (v): TierState => ({ ...v, tier: v.tier === 'deepseek' ? back : v.tier, source: 'auto', pendingDown: undefined, pendingCount: 0 }))
       void show($, s, enabled)
       return { text: `Auto routing on; tier stays ${s.tier} until the next prompt.` }
     }
-    if (!isTierName(arg)) return { text: 'Usage: /tier [auto|mythos|fable|opus|sonnet|haiku] | /tier effort [auto|low|medium|high|xhigh|max] | /tier models | /tier stats [days] | /tier eval [path.jsonl]' }
+    if (!isTierName(arg)) return { text: 'Usage: /tier [auto|mythos|fable|opus|sonnet|haiku|deepseek] | /tier effort [auto|low|medium|high|xhigh|max] | /tier models | /tier stats [days] | /tier eval [path.jsonl]' }
     // Naming the tier is asking for it: a quota seen empty is tried again now.
     quota.clear(arg)
     const s = await update($, state, (v): TierState => ({ ...v, tier: arg, source: 'pinned', pendingDown: undefined, pendingCount: 0 }))
     void show($, s, enabled)
+    if (arg === 'deepseek') return { text: `Pinned to deepseek: every request of this session, subagents included, goes to ${models.deepseek}, and a refused one is not sent to Claude. /tier auto to release.` }
     return { text: `Pinned to ${arg}. /tier auto to release.` }
   })
 
@@ -451,7 +464,8 @@ export const register: Register = (on, options) => {
     const current = await read($, state)
     let s = current
     const wantTier = canTierChange(current, decideOptions, maxAuto)
-    const wantEffort = routeEffort && current.effortSource !== 'pinned'
+    // The classifier is a Claude model, which a session on deepseek does not ask.
+    const wantEffort = routeEffort && !onlyDeepseek(current) && current.effortSource !== 'pinned'
     const seq = ++promptSeq
     const followUp = isFollowUp(e.text, followUpChars)
     // While the classifier is slower than the bound (measured: whole sessions
@@ -511,7 +525,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'mcp__model-tier__set_tier' }, async ($, e) => {
     const input = e as unknown as { tier?: unknown; effort?: unknown; reason?: unknown }
-    if (input.tier !== undefined && !isTierName(input.tier)) return { deny: `tier must be one of ${autoTiers.join(', ')}` }
+    if (input.tier !== undefined && (!isTierName(input.tier) || input.tier === 'deepseek')) return { deny: `tier must be one of ${autoTiers.join(', ')}` }
     if (input.effort !== undefined && !isEffort(input.effort)) return { deny: 'effort must be one of low, medium, high, xhigh, max' }
     if (input.tier === undefined && input.effort === undefined) return { deny: 'give tier, effort or both' }
     // Above the cap only the person may go (/tier): keep the tier, still apply the effort.
@@ -533,8 +547,10 @@ export const register: Register = (on, options) => {
   }).catch(() => ({ deny: 'model-tier: set_tier failed; the tier is unchanged.' }))
 
   on('turn.step', async function* ($, e, next) {
-    if (!enabled || e.agentId !== undefined) return yield* next(e)
+    if (!enabled) return yield* next(e)
     const s = await read($, state)
+    const only = onlyDeepseek(s)
+    if (e.agentId !== undefined) return yield* next(only ? { ...e, model: models.deepseek } : e)
     // switched when the tier's model differs from the engine's.
     // The provider that answered most recently leads: cc-router's codex or
     // ollama fallback leaves `e.model` naming the engine's Claude, so e.model
@@ -544,8 +560,8 @@ export const register: Register = (on, options) => {
     const provider = s.lastProvider ?? providerOf(e.model)
     // A tier whose quota is empty goes as the one below, whoever picked it: a pin or a
     // large context would only wait out the refusal.
-    const tier = provider === 'anthropic' ? await runningTier($, s.tier) : s.tier
-    const sendModel = provider === 'anthropic' ? models[tier] : (providers[provider]?.[s.tier] ?? e.model)
+    const tier = provider === 'anthropic' && !only ? await runningTier($, s.tier) : s.tier
+    const sendModel = only || provider === 'anthropic' ? models[tier] : (providers[provider]?.[s.tier] ?? e.model)
     const switching = sendModel !== e.model
     // A model that takes no effort reads `effort` absent: nothing to rewrite there.
     const reEffort = s.effort !== undefined && e.effort !== undefined && e.effort !== s.effort
@@ -565,7 +581,8 @@ export const register: Register = (on, options) => {
       }
     } catch (err) {
       // Refused before anything streamed: retry on the session's own model.
-      if (sendModel === e.model || yielded) throw err
+      // A session on deepseek asks nothing else, so its refusal stands.
+      if (only || sendModel === e.model || yielded) throw err
       $.ui.toast(`model-tier: ${sendModel} was refused, staying on ${e.model}`)
       // An id learned from an answer that the API now refuses goes back to the built-in one.
       if (learned.has(tier) && sendModel === models[tier]) {
@@ -619,8 +636,12 @@ export const register: Register = (on, options) => {
   // nor a chunk meanwhile. So the refusal is read here, on the request itself, and the
   // same request goes out again for the tier below. It covers subagents on a refused
   // tier too. Later main-loop requests are built for the lower tier in turn.step.
+  // On deepseek it instead renames every request that still asks for a Claude model, and
+  // so does the catch: a hook that failed must not let the original out.
   on('http.fetch', async ($, e, next) => {
-    if (!enabled || !demoteOnQuota || next.origin.plugin !== 'engine') return next(e)
+    if (!enabled || next.origin.plugin !== 'engine') return next(e)
+    if (onlyDeepseek(await read($, state))) return next(forModel(e, models.deepseek))
+    if (!demoteOnQuota) return next(e)
     return sendWithinQuota(e, next, {
       quota,
       now: () => $.clock.now(),
@@ -632,7 +653,7 @@ export const register: Register = (on, options) => {
         void read($, state).then(s => show($, s, enabled))
       },
     })
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => next(onlyDeepseek(await read($, state)) ? forModel(e, models.deepseek) : e))
 
   // One line per finished main-loop turn: what each model answered in it.
   on('turn.complete', async ($, e, next) => {
@@ -647,6 +668,8 @@ export const register: Register = (on, options) => {
 
   on('agent.spawn', async ($, e, next) => {
     if (!enabled || e.fork || e.model !== undefined || !routable.has(e.subagentType)) return next(e)
+    // Its steps go to deepseek whatever model it is spawned on: nothing to classify.
+    if (onlyDeepseek(await read($, state))) return next(e)
     const { tier, tierTimedOut, settled } = await labelPrompt($, e.prompt, { model: classifierModel, timeoutMs: classifierTimeoutMs, maxAuto, wantTier: true, wantEffort: false })
     if (tierTimedOut) {
       const s = await read($, state)

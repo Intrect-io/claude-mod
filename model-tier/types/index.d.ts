@@ -1,4 +1,5 @@
-export type Tier = 'mythos' | 'fable' | 'opus' | 'sonnet' | 'haiku'
+/** `deepseek` is no Claude tier: only /tier deepseek picks it, and while it is pinned the session asks no other model. */
+export type Tier = 'mythos' | 'fable' | 'opus' | 'sonnet' | 'haiku' | 'deepseek'
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 

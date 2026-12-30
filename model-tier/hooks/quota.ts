@@ -112,6 +112,14 @@ export function withBodyModel(body: string, model: string): string {
   return body.replace(MODEL_FIRST, head => head.replace(/"[^"]*"$/, () => JSON.stringify(model)))
 }
 
+/** The request with its Messages body naming `model`; any other request, or one that names it already, as it is. */
+export function forModel<E extends Request>(e: E, model: string): E {
+  const body = e.init?.body
+  if (typeof body !== 'string' || !isMessagesUrl(e.url)) return e
+  const asked = bodyModel(body)
+  return asked === undefined || asked === model ? e : { ...e, init: { ...e.init, body: withBodyModel(body, model) } }
+}
+
 /** What the resend loop reads of an answer to `http.fetch`. */
 type Answer = { value?: { status: number; ok: boolean; headers: Record<string, string> } }
 type Request = { url: string; init?: HttpInit }

@@ -881,4 +881,76 @@ describe('the plugin', () => {
     slow = true
     expect(await noted('and the year')).toBe(true) // the classifier timed out
   })
+
+  describe('/tier deepseek', () => {
+    const DEEPSEEK = 'claude-og/deepseek/deepseek-v4.1-flash-ultrafast'
+    const tier = ($: Parameters<Parameters<typeof test>[1]>[0], args: string) => $.command.run({ command: 'tier', args } as Parameters<typeof $.command.run>[0])
+
+    function world(on: Parameters<Parameters<typeof test>[1]>[1]) {
+      const w = { sent: [] as string[], classified: 0, spawned: [] as (string | undefined)[], refuse: false }
+      mock.clock(on, { now: 1_000 })
+      mock.env(on, { HOME: '/h' })
+      on('fs.read', () => ({ deny: 'ENOENT' }))
+      on('fs.write', () => ({ value: undefined }))
+      on('ui.status', () => ({ value: undefined }))
+      on('ui.toast', () => ({ value: undefined }))
+      on('session.model', () => ({ value: 'claude-sonnet-5-6' }))
+      on('model.classify', (_, e) => {
+        w.classified++
+        return { value: e.labels.includes('trivial') ? 'complex' : 'routine-reasoning' }
+      })
+      on('prompt.submit', (_, e) => ({ text: e.text }))
+      on('agent.spawn', (_, e) => {
+        w.spawned.push(e.model)
+        return { model: e.model ?? e.parentModel }
+      })
+      on('turn.step', async function* (_, e) {
+        w.sent.push(e.model)
+        if (w.refuse) throw new Error('refused')
+        return answered(e)
+      })
+      return w
+    }
+
+    test('the main loop and every subagent go to deepseek, and nothing is classified', async ($, on) => {
+      const w = world(on)
+      expect((await tier($, 'deepseek')).text).toContain(DEEPSEEK)
+      await $.prompt.submit({ text: 'Redesign the cache layer across these services', wait: false, origin: { kind: 'composer' } })
+      await $.agent.spawn(SPAWN)
+      await drain($.turn.step(STEP))
+      await drain($.turn.step({ ...STEP, agentId: 'a1', model: 'claude-haiku-5-5' }))
+      expect(w.sent).toEqual([DEEPSEEK, DEEPSEEK])
+      expect(w.spawned).toEqual([undefined])
+      expect(w.classified).toBe(0)
+    })
+
+    test('a refusal is not retried on a Claude model', async ($, on) => {
+      const w = world(on)
+      await tier($, 'deepseek')
+      w.refuse = true
+      let failed = false
+      await drain($.turn.step(STEP)).catch(() => (failed = true))
+      expect(failed).toBe(true)
+      expect(w.sent).toEqual([DEEPSEEK])
+    })
+
+    test('set_tier can neither leave it nor pick it', async ($, on) => {
+      const w = world(on)
+      expect((await $.tool.call({ tool: 'mcp__model-tier__set_tier', tier: 'deepseek' })).deny).toContain('tier must be one of')
+      await tier($, 'deepseek')
+      await $.tool.call({ tool: 'mcp__model-tier__set_tier', tier: 'opus' })
+      await drain($.turn.step(STEP))
+      expect(w.sent).toEqual([DEEPSEEK])
+      expect(maxAutoTier('deepseek')).toBe('opus')
+    })
+
+    test('/tier auto goes back to the tier of the session model, subagents to their own', async ($, on) => {
+      const w = world(on)
+      await tier($, 'deepseek')
+      await tier($, 'auto')
+      await drain($.turn.step(STEP))
+      await drain($.turn.step({ ...STEP, agentId: 'a1', model: 'claude-haiku-5-5' }))
+      expect(w.sent).toEqual(['claude-sonnet-5-6', 'claude-haiku-5-5'])
+    })
+  })
 })
