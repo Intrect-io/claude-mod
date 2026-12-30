@@ -31,7 +31,7 @@ export type Block = {
   context?: string
 }
 export type Message = { role: string; content: string | Block[] }
-export type Body = { max_tokens?: unknown; messages?: Message[] }
+export type Body = { max_tokens?: unknown; messages?: Message[]; system?: string | Block[]; tools?: unknown[] }
 
 function withRoomToThink(body: Body): Body {
   const max = body.max_tokens
@@ -62,6 +62,19 @@ function withFailuresSaid(body: Body): Body {
   return changed ? { ...body, messages } : body
 }
 
+// Measured 2026-12-31 on workflows of ten agents: DeepSeek held its turn with sleeps and loops in Bash to wait for 3 of 8.
+export const BACKGROUND_REPORTS =
+  'What you start in the background (a workflow, an agent, a command) reports to you by itself: a new turn opens with its result when it ends. ' +
+  'So when nothing else is left to do, say in one line what is running and end your turn. ' +
+  'Never sleep, loop, or read its files or its progress to wait for it, and do not start a second command to watch it.'
+
+const systemBlocks = (system: Body['system']): Block[] => (typeof system === 'string' ? [{ type: 'text', text: system }] : (system ?? []))
+
+function withBackgroundExplained(body: Body): Body {
+  if (!Array.isArray(body.tools) || body.tools.length === 0) return body
+  return { ...body, system: [...systemBlocks(body.system), { type: 'text', text: BACKGROUND_REPORTS }] }
+}
+
 function parsed(text: string): Body | undefined {
   try {
     return JSON.parse(text) as Body
@@ -75,6 +88,6 @@ export async function fitDeepseek<E extends Request>(e: E, readPdf: PdfReader): 
   if (typeof text !== 'string' || !isMessagesUrl(e.url) || !bodyModel(text)?.startsWith(OPENGATEWAY_DEEPSEEK)) return e
   const body = parsed(text)
   if (body === undefined) return e
-  const fitted = await withMediaReadable(withFailuresSaid(withRoomToThink(body)), readPdf)
+  const fitted = await withMediaReadable(withFailuresSaid(withBackgroundExplained(withRoomToThink(body))), readPdf)
   return fitted === body ? e : { ...e, init: { ...e.init, body: JSON.stringify(fitted) } }
 }

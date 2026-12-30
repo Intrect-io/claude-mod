@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { FAILED, fitDeepseek, MIN_MAX_TOKENS } from './deepseek'
+import { BACKGROUND_REPORTS, FAILED, fitDeepseek, MIN_MAX_TOKENS } from './deepseek'
 import { DEFAULT_TIER_MODELS } from './register'
 
 const MESSAGES = 'http://localhost:3456/v1/messages?beta=true'
@@ -76,5 +76,31 @@ describe('a failed tool call', () => {
   test('a request for a Claude model is not touched', async () => {
     const e = request({ ...body(result('record 5', true)), model: 'claude-opus-5-6' })
     expect(await fit(e)).toBe(e)
+  })
+})
+
+describe('background work', () => {
+  const text = (line: string) => ({ type: 'text', text: line })
+  const tools = [{ name: 'Bash', input_schema: { type: 'object' } }]
+  const prompt = { role: 'user', content: 'start it' }
+  const history = [prompt, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'running in the background' }] }]
+  const body = (messages: object[], more: object = {}) => ({ model: DEEPSEEK, max_tokens: 64_000, system: [text('You are an agent.')], tools, thinking: { type: 'adaptive' }, output_config: { effort: 'high' }, messages, ...more })
+
+  test('a request with tools ends its system prompt with the same text at every step, and nothing else changes', async () => {
+    for (const messages of [[prompt], history, [...history, { role: 'assistant', content: 'It is running.' }, prompt]]) {
+      expect(await sent(request(body(messages)))).toEqual(body(messages, { system: [text('You are an agent.'), text(BACKGROUND_REPORTS)] }))
+    }
+  })
+
+  test('it follows a system prompt that is a string, and stands alone where there is none', async () => {
+    expect((await sent(request(body([prompt], { system: 'You are an agent.' })))).system).toEqual([text('You are an agent.'), text(BACKGROUND_REPORTS)])
+    expect((await sent(request(body([prompt], { system: undefined })))).system).toEqual([text(BACKGROUND_REPORTS)])
+  })
+
+  test('a request without tools and one for a Claude model are not touched', async () => {
+    for (const more of [{ tools: undefined }, { tools: [] }, { model: 'claude-opus-5-6' }]) {
+      const e = request(body(history, more))
+      expect(await fit(e)).toBe(e)
+    }
   })
 })
