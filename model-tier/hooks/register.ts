@@ -137,6 +137,15 @@ const state = atom({ plugin: 'model-tier', key: 'tier' } as const, INITIAL, {
   shape: 'tier-2',
 })
 
+const keptPin = atom({ plugin: 'model-tier', key: 'deepseekPin' } as const, false, { shape: 'deepseek-pin-1' })
+
+async function keepPin($: EngineInterface): Promise<void> {
+  const pinned = onlyDeepseek(await read($, state))
+  if ((await read($, keptPin)) !== pinned) await update($, keptPin, () => pinned, { lasts: 'transcript' })
+}
+
+const pinTo = (tier: Tier) => (s: TierState): TierState => ({ ...s, tier, source: 'pinned', pendingDown: undefined, pendingCount: 0 })
+
 export type DecideOptions = {
   downgradeAfterTurns: number
   maxTokensForHaiku: number
@@ -405,8 +414,26 @@ export const register: Register = (on, options) => {
     return started
   })
 
+  on('state.set', { plugin: 'model-tier', key: 'deepseekPin' }, async ($, e, next) => {
+    const set = await next(e)
+    if ((await read($, keptPin)) && !onlyDeepseek(await read($, state))) void show($, await update($, state, pinTo('deepseek')), enabled)
+    return set
+  })
+
+  // On /clear Claude Code raises session.end, empties the plugin's state, then raises classic.SessionStart, and no session.start.
+  let pinnedAtClear = false
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'clear' && pinnedAtClear) {
+      pinnedAtClear = false
+      void show($, await update($, state, pinTo('deepseek')), enabled)
+      await keepPin($)
+    }
+    return next(e)
+  })
+
   // A piece never outlives its session: cleared at its end, by the ending id.
   on('session.end', async ($, e, next) => {
+    pinnedAtClear = e.reason === 'clear' && onlyDeepseek(await read($, state))
     await segment($, '', e.sessionId)
     return next(e)
   })
@@ -448,13 +475,15 @@ export const register: Register = (on, options) => {
       const own = tierOf(await $.session.model())
       const back = own === undefined || own === 'deepseek' ? INITIAL.tier : own
       const s = await update($, state, (v): TierState => ({ ...v, tier: v.tier === 'deepseek' ? back : v.tier, source: 'auto', pendingDown: undefined, pendingCount: 0 }))
+      await keepPin($)
       void show($, s, enabled)
       return { text: `Auto routing on; tier stays ${s.tier} until the next prompt.` }
     }
     if (!isTierName(arg)) return { text: 'Usage: /tier [auto|mythos|fable|opus|sonnet|haiku|deepseek] | /tier effort [auto|low|medium|high|xhigh|max] | /tier models | /tier stats [days] | /tier eval [path.jsonl]' }
     // Naming the tier is asking for it: a quota seen empty is tried again now.
     quota.clear(arg)
-    const s = await update($, state, (v): TierState => ({ ...v, tier: arg, source: 'pinned', pendingDown: undefined, pendingCount: 0 }))
+    const s = await update($, state, pinTo(arg))
+    await keepPin($)
     void show($, s, enabled)
     if (arg === 'deepseek') return { text: `Pinned to deepseek: every request of this session, subagents included, goes to ${models.deepseek}, and a refused one is not sent to Claude. /tier auto to release.` }
     return { text: `Pinned to ${arg}. /tier auto to release.` }
@@ -661,6 +690,7 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
+      await keepPin($)
       const models = turnUsage.get(e.turnId)
       turnUsage.delete(e.turnId)
       if (models !== undefined) void appendLog($, { event: 'turn', models })
