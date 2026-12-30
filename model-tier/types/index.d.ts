@@ -28,6 +28,6 @@ export type TierState = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'model-tier': { tier: Shaped<TierState> }
+    'model-tier': { tier: Shaped<TierState>; deepseekPin: Shaped<boolean> }
   }
 }
