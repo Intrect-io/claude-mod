@@ -954,12 +954,30 @@ describe('the plugin', () => {
     })
 
     type On = Parameters<Parameters<typeof test>[1]>[1]
+    // Claude Code 2.1.311, which CI pins, drops the `lasts` of a state write before any hook sees it; 2.1.358 hands it on.
+    // This plugin writes with it whatever model-tier does, so what it shows is what the engine running the tests can show.
+    const KEEPER = {
+      name: 'keeper',
+      register(on: On) {
+        on('command.run', { command: 'keeper' }, async $ => {
+          await $.state.set({ plugin: 'keeper', key: 'probe' } as never, true as never, { lasts: 'transcript' })
+          return { text: '' }
+        })
+      },
+    }
+    const lastsHere = async ($: Parameters<Parameters<typeof test>[1]>[0], state: ReturnType<typeof engineState>) => {
+      await $.command.run({ command: 'keeper', args: '' } as Parameters<typeof $.command.run>[0])
+      expect(state.probes.length).toBe(1)
+      return state.probes[0]
+    }
+
     // The engine's store of a plugin's state, held here so that a test can empty it as /clear and a new process do.
     function engineState(on: On) {
       const values = new Map<string, unknown>()
-      const s = { writes: [] as { value: unknown; lasts?: string }[], empty: () => values.clear(), forget: (key: string) => void values.delete(key), onKept: () => {} }
+      const s = { writes: [] as { value: unknown; lasts?: string }[], probes: [] as (string | undefined)[], empty: () => values.clear(), forget: (key: string) => void values.delete(key), onKept: () => {} }
       on('state.get', (_, e) => ({ value: { value: values.get(e.key), version: 1 } }) as never)
       on('state.set', (_, e) => {
+        if ((e.plugin as string) === 'keeper') s.probes.push(e.lasts)
         if (e.key === 'deepseekPin') {
           s.writes.push({ value: (e.value as { value: unknown }).value, lasts: e.lasts })
           s.onKept()
@@ -970,19 +988,20 @@ describe('the plugin', () => {
       return s
     }
 
-    test('the pin is kept with the transcript, its release too, and no other tier is', async ($, on) => {
+    test('the pin is kept with the transcript, its release too, and no other tier is', { plugins: [KEEPER] }, async ($, on) => {
       world(on)
       const state = engineState(on)
       on('turn.complete', () => ({ text: '' }) as never)
+      const lasts = await lastsHere($, state)
       await tier($, 'opus')
       await tier($, 'auto')
       expect(state.writes).toEqual([])
       await tier($, 'deepseek')
       await tier($, 'deepseek')
       await $.turn.complete({ turnId: 't1', answer: 'ok' } as Parameters<typeof $.turn.complete>[0])
-      expect(state.writes).toEqual([{ value: true, lasts: 'transcript' }])
+      expect(state.writes).toEqual([{ value: true, lasts }])
       await tier($, 'auto')
-      expect(state.writes).toEqual([{ value: true, lasts: 'transcript' }, { value: false, lasts: 'transcript' }])
+      expect(state.writes).toEqual([{ value: true, lasts }, { value: false, lasts }])
     })
 
     test('a kept pin that lands in a session with no tier state puts it on deepseek', async ($, on) => {
@@ -995,17 +1014,18 @@ describe('the plugin', () => {
       expect(w.sent).toEqual([DEEPSEEK, DEEPSEEK])
     })
 
-    test('a pin whose kept value is gone (an older version set it, a rewind took it) is kept again as the turn ends', async ($, on) => {
+    test('a pin whose kept value is gone (an older version set it, a rewind took it) is kept again as the turn ends', { plugins: [KEEPER] }, async ($, on) => {
       world(on)
       const state = engineState(on)
       on('turn.complete', () => ({ text: '' }) as never)
+      const lasts = await lastsHere($, state)
       await tier($, 'deepseek')
       state.forget('deepseekPin')
       await $.turn.complete({ turnId: 't1', answer: 'ok' } as Parameters<typeof $.turn.complete>[0])
-      expect(state.writes).toEqual([{ value: true, lasts: 'transcript' }, { value: true, lasts: 'transcript' }])
+      expect(state.writes).toEqual([{ value: true, lasts }, { value: true, lasts }])
     })
 
-    test('/clear hands the pin to the new conversation, and only a pin that stands', async ($, on) => {
+    test('/clear hands the pin to the new conversation, and only a pin that stands', { plugins: [KEEPER] }, async ($, on) => {
       const w = world(on)
       const state = engineState(on)
       on('session.end', (_, e) => ({ sessionId: e.sessionId }))
@@ -1017,9 +1037,10 @@ describe('the plugin', () => {
         await drain($.turn.step(STEP))
         return w.sent.at(-1)
       }
+      const lasts = await lastsHere($, state)
       await tier($, 'deepseek')
       expect(await clear()).toBe(DEEPSEEK)
-      expect(state.writes).toEqual([{ value: true, lasts: 'transcript' }, { value: true, lasts: 'transcript' }])
+      expect(state.writes).toEqual([{ value: true, lasts }, { value: true, lasts }])
       expect(await clear()).toBe(DEEPSEEK)
       await tier($, 'sonnet')
       expect(await clear()).toBe('claude-opus-5-6')

@@ -129,6 +129,7 @@ only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier m
   - **The pin lasts (0.18.0).** It stays through a compaction, a plugin reload and `/clear`, and comes back with `--resume`, `--continue` and a fork,
     until another `/tier`. It is kept in the session's own transcript, so another session is not pinned and nothing is left to clean up.
     A new process used to start unpinned and send the conversation to Claude without a word.
+    It needs a Claude Code that keeps a mod's state with the transcript: 2.1.358 does; on 2.1.311 a resumed session starts unpinned, and a compaction asked Claude.
   - Only Messages requests are rewritten. A separate `claude` process, such as one started from Bash, is another session.
 
 The status line shows the effective tier and effort, e.g. `tier: opus·high (auto)`,
