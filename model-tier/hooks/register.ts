@@ -9,6 +9,7 @@ import type { PromptLabels } from './label'
 import { newerModel, validLearned } from './latest'
 import { appendLog } from './log'
 import type { ModelTotals } from './log'
+import { pdfBlocks } from './pdf'
 import { forModel, Quota, sendWithinQuota } from './quota'
 import { statsCommand } from './stats'
 import { segment } from './segment'
@@ -53,7 +54,7 @@ export function providerOf(model: string): string {
 }
 
 // The model that answers when cc-router moves a session to OpenAI.
-export const OPENAI_MODEL: Record<Tier, string> = { mythos: 'codex', fable: 'codex', opus: 'codex', sonnet: 'default', haiku: 'default' }
+export const OPENAI_MODEL: Record<Exclude<Tier, 'deepseek'>, string> = { mythos: 'codex', fable: 'codex', opus: 'codex', sonnet: 'default', haiku: 'default' }
 export const OLLAMA_MODEL = 'ollama'
 
 export const DEFAULT_PROVIDER_TIER_MODELS: Record<string, Partial<Record<Tier, string>>> = {
@@ -670,8 +671,8 @@ export const register: Register = (on, options) => {
   // so does the catch: a hook that failed must not let the original out.
   on('http.fetch', async ($, e, next) => {
     if (!enabled || next.origin.plugin !== 'engine') return next(e)
-    if (onlyDeepseek(await read($, state))) return next(fitDeepseek(forModel(e, models.deepseek)))
-    const fitted = fitDeepseek(e)
+    if (onlyDeepseek(await read($, state))) return next(await fitDeepseek(forModel(e, models.deepseek), pdf => pdfBlocks($, pdf)))
+    const fitted = await fitDeepseek(e, pdf => pdfBlocks($, pdf))
     if (!demoteOnQuota) return next(fitted)
     return sendWithinQuota(fitted, next, {
       quota,
@@ -684,7 +685,7 @@ export const register: Register = (on, options) => {
         void read($, state).then(s => show($, s, enabled))
       },
     })
-  }).catch(async ($, e, next) => next(fitDeepseek(onlyDeepseek(await read($, state)) ? forModel(e, models.deepseek) : e)))
+  }).catch(async ($, e, next) => next(await fitDeepseek(onlyDeepseek(await read($, state)) ? forModel(e, models.deepseek) : e, pdf => pdfBlocks($, pdf))))
 
   // One line per finished main-loop turn: what each model answered in it.
   on('turn.complete', async ($, e, next) => {

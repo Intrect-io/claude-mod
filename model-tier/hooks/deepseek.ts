@@ -1,5 +1,6 @@
 import type { HttpInit } from 'claude-code'
 
+import { type PdfReader, withMediaReadable } from './media'
 import { bodyModel, isMessagesUrl } from './quota'
 
 const OPENGATEWAY_DEEPSEEK = 'claude-og/deepseek/'
@@ -15,9 +16,22 @@ const LIVENESS_PROBE_TOKENS = 1
 
 type Request = { url: string; init?: HttpInit }
 
-type Block = { type: string; text?: string; is_error?: boolean; content?: string | Block[] }
-type Message = { role: string; content: string | Block[] }
-type Body = { max_tokens?: unknown; messages?: Message[] }
+export type Source = { type: string; media_type?: string; data?: string; content?: string | Block[] }
+export type Block = {
+  type: string
+  text?: string
+  is_error?: boolean
+  content?: string | Block[]
+  tool_use_id?: string
+  id?: string
+  name?: string
+  input?: unknown
+  source?: Source | string
+  title?: string
+  context?: string
+}
+export type Message = { role: string; content: string | Block[] }
+export type Body = { max_tokens?: unknown; messages?: Message[] }
 
 function withRoomToThink(body: Body): Body {
   const max = body.max_tokens
@@ -56,11 +70,11 @@ function parsed(text: string): Body | undefined {
   }
 }
 
-export function fitDeepseek<E extends Request>(e: E): E {
+export async function fitDeepseek<E extends Request>(e: E, readPdf: PdfReader): Promise<E> {
   const text = e.init?.body
   if (typeof text !== 'string' || !isMessagesUrl(e.url) || !bodyModel(text)?.startsWith(OPENGATEWAY_DEEPSEEK)) return e
   const body = parsed(text)
   if (body === undefined) return e
-  const fitted = withFailuresSaid(withRoomToThink(body))
+  const fitted = await withMediaReadable(withFailuresSaid(withRoomToThink(body)), readPdf)
   return fitted === body ? e : { ...e, init: { ...e.init, body: JSON.stringify(fitted) } }
 }
