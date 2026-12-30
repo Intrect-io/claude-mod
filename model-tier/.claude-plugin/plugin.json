@@ -1,6 +1,6 @@
 {
   "name": "model-tier",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Routes each main-loop turn to fable, opus, sonnet or haiku and a reasoning effort by task complexity (mythos by /tier, or deepseek alone), with a set_tier tool the model calls to correct either",
   "types": "./types/index.d.ts",
   "userConfig": {

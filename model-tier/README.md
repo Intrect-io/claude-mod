@@ -126,6 +126,14 @@ only by `/tier fable` unless `maxAutoTier` allows it, and **mythos** by `/tier m
     (`hooks/deepseek.ts`). DeepSeek counts its thinking in that budget and OpenGateway ignores every setting that would shorten it, so a small one
     came back as an empty reply. Measured 2026-12-30 on auto-claude's evaluator and diff judge over 78 labelled cases: 14 got no verdict without the floor
     and 1 with it. A request for one token (a check that the model answers) and any request for a Claude model are left as they are.
+  - **Pictures and documents arrive (0.20.0).** OpenGateway drops, without an error, a picture inside a tool result and a document or search result anywhere,
+    so DeepSeek saw nothing of an image, notebook or PDF it read. In a request for a `claude-og/deepseek/` model (`hooks/media.ts`):
+    - a picture in a tool result moves behind the message's tool results, numbered in both places and named by the call it came from;
+    - a text document and a search result become text;
+    - a PDF becomes each page's text and picture (`hooks/pdf.ts`), with `pdftotext` and `pdftoppm` from poppler, which must be installed;
+    - what cannot be converted (no poppler, a broken or locked PDF, a document given by URL) leaves a line that says so.
+
+    The same history converts the same way on every request, so the prompt cache holds. The transcript is not changed.
   - **A failed tool reads as failed (0.19.0).** OpenGateway drops a tool result's `is_error`, and DeepSeek then took a failed call for a success
     unless the text said otherwise. In a request for a `claude-og/deepseek/` model such a result starts with `[This tool call failed.]`,
     except where it already starts with `<tool_use_error>` or `Error:`. The transcript itself is not changed.
