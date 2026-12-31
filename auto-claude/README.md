@@ -564,7 +564,7 @@ The WAVE run of 2026-11-29 sat `idle-quiet` for hours after the two processes ab
 
 ## A refused API is not an idle session (1.77.0)
 
-On 2026-12-31 a prepaid balance ran out at 02:13 KST and every turn ended in a 402. The watchdog read those turns as idleness: ArtifactNet-TT had nine milestones blocked in a row, and intrect-platform's planning stopped after three reminders. Both stood still for 6.2 h, until a person typed `continue`.
+On 2026-12-31 a prepaid balance ran out at 02:13 KST and every turn ended in a 402. The watchdog read those turns as idleness: ArtifactNet-TT had nine milestones blocked in a row, and intrect-platform's planning stopped after three reminders. Both stood still for 6.2 h, until a person started them again.
 
 - **An API error uses up nothing.** A turn that ends in one (`classic.StopFailure`, or `turn.complete` with reason `error`) costs no wake, no reminder and no block. The same milestone, or the plan, is tried again after 1 and 5 min, then every 15 min, and goes on once a turn is answered (`hooks/outage.ts`). The log gets an `api-error` event, and `stats` counts the time as `api-down`.
 - **The person hears once.** At the first failure when only a person can end it (a balance, a login, a model setting), else once it has lasted three tries. It goes to Slack at every `slackLevel` but `off`. A gateway's 402 reaches Claude Code as `unknown`, so its text is read too (`scripts/e2e-outage.sh` checks this on the real engine).
