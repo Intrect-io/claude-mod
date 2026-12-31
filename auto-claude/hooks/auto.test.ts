@@ -5711,6 +5711,8 @@ describe('the comment pass (1.26.0)', () => {
     w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}')
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     expect(w.evaluations).toBe(1)
+    // Room for the evaluator's thinking and its verdict (1.76.0).
+    expect(w.completes[0]).toBe(8000)
     expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b .*0 failed checks/)
   })
 

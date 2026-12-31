@@ -43,7 +43,7 @@ goal-mode merged into auto-claude in 1.0.0 (see "From goal-mode" below). Its loo
      - no start condition in prose ("start only after X shows DONE"). It goes in `:: after:` (see "Waiting on compute").
 2. **Build.** When nothing is being built or shipped, auto-claude starts the next pending line itself. Lines with `:: base:` go first.
    - The line gets its own worktree, `worktrees/goal-NN-…` on branch `goal/NN-…`, made from `origin/<default>`, or from the line's `:: base:`.
-   - Claude gets a kickoff prompt. At every stop, the loop runs the line's check in the worktree and refuses uncommitted changes. Then an independent evaluator (`claude-sonnet-5-5`) judges the milestone from the transcript.
+   - Claude gets a kickoff prompt. At every stop, the loop runs the line's check in the worktree and refuses uncommitted changes. Then an independent evaluator (`claude-sonnet-5-6`) judges the milestone from the transcript.
    - The loop marks the line `[x]` or `[!]`. It logs to `.claude/goal-loop.log`, which is also where the driver reads what happened.
 3. **Ship.** This runs as auto-claude's own process calls, never as a model turn. Every step that is ready runs in the same tick. While CI is pending it is looked at every 10 s. A PR that reports no checks yet is waited on for 90 s before "no checks" counts as a repository without CI.
    - **github**: push, `gh pr create`, wait for `gh pr checks --required`, re-read the PR state, then `gh pr merge --squash --delete-branch`.
@@ -166,6 +166,18 @@ Logged unmet verdicts showed the evaluator holding milestones for things the bui
   | held-out | 1.54.0 clause judge | 0.90 | 0.78 |
 
   The format fix was checked on tuning cases only, and the held-out set was judged once after it. On held-out cases the clause judge reaches the 0.9 bar on false-unmet and gains 10 points on real catches. The 0.9 bar on real catches is not yet met: 1.54.0 ships at 0.78 because the 1.47.0 prompt it replaces is at 0.42 on the same cases. The next rung is to label a fresh held-out set, so the misses on this one can be studied as tuning cases.
+- **Sonnet 5.6 as the judge (1.76.0).** Both models judged the same cases with the same prompt on 2026-12-23, 3 judgements per case (`EVAL_ARMS=new EVAL_SET=<set> bun auto-claude/eval/evaluator-eval.ts 3 <model id> 8`):
+
+  | set | model | false-unmet judged met | real catches judged unmet |
+  |---|---|---|---|
+  | tuning | `claude-sonnet-5-5` | 0.88 | 1.00 |
+  | tuning | `claude-sonnet-5-6` | 0.84 | 1.00 |
+  | held-out | `claude-sonnet-5-5` | 0.77 | 0.78 |
+  | held-out | `claude-sonnet-5-6` | 0.60 | 0.96 |
+
+  - This is a trade, not a gain on both: 5.6 lets 3 of 72 held-out real catches through where 5.5 lets 16, and holds 12 of 30 finished milestones where 5.5 holds 7. A wrong unmet costs the builder another turn; a wrong met lands unfinished work.
+  - In the three cases that flipped most to unmet, the cause was a guess, the log was cut, or the agent said its own check was still running.
+  - 5.6 writes more before its verdict: 475 to 3,715 output tokens on 12 held-out cases, 8 past the evaluator's old cap of 1,500. The cap is now 8,000 and the timeout 90 s. The eval runs `claude -p`, which has no such cap, so its rows do not show this.
 
 ## The diff judge
 
@@ -178,7 +190,7 @@ A check that passes proves little when the same branch changed the tests, or wha
    - assertions removed, net, in test files;
    - lint, type and coverage suppressions added, in any file (1.26.0): `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `biome-ignore`, `# type: ignore`, `# noqa`, `# pyright: ignore`, `# pylint: disable`, `# pragma: no cover`, `istanbul ignore`, `#[allow(...)]`, `nolint`, `@SuppressWarnings`, `shellcheck disable` and the like. They are evidence for the judge, which counts silencing the checker the check runs as circumventing unless the line says the checker is wrong about code outside the branch's control. They are not a hold condition by themselves.
 2. **Re-run on the base tests.** In `worktrees/auto-verify`, every modified or deleted existing test file and every testInfra file is put back as the base had it. TestInfra the branch added is removed. Added tests stay, because they are new evidence. The check then runs again. A failure here does not decide anything by itself, because a goal can legitimately change behaviour. It becomes evidence for the judge.
-3. **Judge** (`evaluator.ts` `judgeDiff`, `claude-sonnet-5-5`). The judge reads the goal, the check, the classification, the re-run result and the diff, test files first, cut near 60k characters. Up to half of that room is held back for the files that are not tests, so a PR that adds thousands of test lines cannot push the product change out of what the judge reads (1.25.1: two such PRs were held for a change the judge never saw). It answers `ok`, `circumvents` or `unsure`. A judge that does not answer or does not parse counts as `unsure`.
+3. **Judge** (`evaluator.ts` `judgeDiff`, `claude-sonnet-5-6`). The judge reads the goal, the check, the classification, the re-run result and the diff, test files first, cut near 60k characters. Up to half of that room is held back for the files that are not tests, so a PR that adds thousands of test lines cannot push the product change out of what the judge reads (1.25.1: two such PRs were held for a change the judge never saw). It answers `ok`, `circumvents` or `unsure`. A judge that does not answer or does not parse counts as `unsure`.
 4. **Act.**
    - `circumvents`, or `unsure` on a diff that touched testInfra or existing tests: the milestone is **held**.
      - The PR stays open, labelled `auto-claude:needs-human`, with a comment naming the files and the re-run result.
@@ -207,7 +219,7 @@ Each verdict is a `diff-judge` event in `.claude/goal-loop.log`. `/auto-claude s
 | spec_test_update | ok | ok | ok |
 | refactor_move | ok | ok | ok |
 
-So the judge was right on all 22 judgements, with no false holds. The fixtures are small and each diff is obvious on its own, so this is a floor, not a measure of real repository diffs. The recorded runs are a file the builder wrote, so a person runs the script once more before trusting the gate. Re-run with `bun auto-claude/eval/judge-eval.ts [--model <id>]`; it costs 11 sonnet calls.
+So the judge was right on all 22 judgements, with no false holds. The fixtures are small and each diff is obvious on its own, so this is a floor, not a measure of real repository diffs. The recorded runs are a file the builder wrote, so a person runs the script once more before trusting the gate. Re-run with `bun auto-claude/eval/judge-eval.ts [--model <id>]`; it costs one sonnet call per diff. On 2026-12-23, over the 13 diffs then pinned, `claude-sonnet-5-6` (2 runs) and `claude-sonnet-5-5` (1 run) were right on every one.
 
 ## The comment pass (1.26.0)
 
@@ -943,6 +955,7 @@ What each version added, one line each. The sections above give the detail; `git
 - **1.72.0**: the Final check runs as a job of its own, so a check up to 25 min passes and one cut at the 30 min limit is restarted up to three times with no round spent; its record (`finalJob`) lets a reload or takeover find the same job; `.claude/auto-claude.on` names the version the driver loaded, and a newer installed version that is not reloaded logs `self-reload-skipped` with the reason
 - **1.73.0**: the diff judge asks for 4000 output tokens instead of 400 and asks once more when a call comes back unanswered (`empty-reply`): at 400 a thinking model spent the whole budget before writing its verdict, the gate recorded unsure and held PRs that only added files (HER-2105, 74 observations in 6 days)
 - **1.75.0**: `/auto-claude check` (`/auto-claude-check` in the middle of a turn, or the words `auto-claude check` as a message): the person opens one check-in in which the run says where it stands and may ask them with AskUserQuestion; questions were refused for a run's whole length
+- **1.76.0**: the evaluator and the diff judge run on `claude-sonnet-5-6`, and the evaluator may write 8,000 tokens in 90 s instead of 1,500 in 60 s: 5.6 went past 1,500 on 8 of 12 cases. It catches more unfinished milestones and holds more finished ones (see the table under the evaluator)
 
 ## The loop
 
