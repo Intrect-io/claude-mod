@@ -2428,6 +2428,35 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect(w.prompts.filter(p => p.includes('the session sat idle'))).toHaveLength(0)
   })
 
+  // 2026-12-31T09:12Z: a decision was typed into a milestone's turn, and its edit of the plan was refused 26 s later.
+  test('what the person types into a milestone reaches the plan with Edit, pending lines and Decisions only, and only in that turn', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const PLANF = '/repo/.claude/auto-plan.md'
+    const edit = async (file_path: string, old_string: string, new_string: string, agentId?: string) => ((await $.tool.call({ tool: 'Edit', file_path, old_string, new_string, ...(agentId !== undefined ? { agentId } : {}) } as never)) as { deny?: string }).deny
+    const decide = () => edit(PLANF, '## Decisions\n', '## Decisions\n- the person: floats too\n')
+    await turnStart($)
+    expect(await decide()).toContain('they said nothing in this turn')
+    await $.prompt.submit({ text: 'handle floats too, stop asking', origin: { kind: 'composer', name: 'x' } } as never)
+    expect(await decide()).toBeUndefined()
+    expect(await edit(PLANF, 'add and sub work', 'add works')).toContain('only ## Decisions may change')
+    expect(await edit(GOALS, 'sub() returns a-b ::', 'sub() returns a-b for floats too ::')).toBeUndefined()
+    expect(await edit(GOALS, 'add() returns a+b', 'add() exists')).toContain('the line being built')
+    expect(await edit(GOALS, '- [ ] sub()', '- [x] sub()')).toContain('not marked done')
+    expect(await edit('/repo/src/a.py', 'a', 'b')).toContain("goal's worktree")
+    expect(await edit(PLANF, '## Decisions\n', '## Decisions\nx\n', 'sub1')).toContain("goal's worktree")
+    expect(((await $.tool.call({ tool: 'Bash', command: `echo x >> ${GOALS}` } as never)) as { deny?: string }).deny).toContain('with the Edit tool')
+    await turnEnd($)
+    await turnStart($)
+    expect(await decide()).toContain('they said nothing in this turn')
+    await turnEnd($)
+    // A message that opens the turn itself counts for that turn.
+    await $.prompt.submit({ text: 'drop floats', origin: { kind: 'composer', name: 'x' } } as never)
+    await $.turn.start({ text: 'drop floats', turnId: 't' } as never)
+    expect(await decide()).toBeUndefined()
+    expect(w.files.get(LOG)).toContain('"event":"person-edit"')
+  })
+
   // The check-in (1.75.0).
   const ask = async ($: Engine, agentId?: string) => (await $.tool.call({ tool: 'AskUserQuestion', questions: [], ...(agentId !== undefined ? { agentId } : {}) } as never)) as { deny?: string; context?: readonly string[] }
   const bash = async ($: Engine, agentId?: string) => (await $.tool.call({ tool: 'Bash', command: 'git status', ...(agentId !== undefined ? { agentId } : {}) } as never)) as { deny?: string; context?: readonly string[] }

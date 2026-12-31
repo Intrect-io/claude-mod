@@ -20,6 +20,7 @@ import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays
 import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, FIX_TITLE, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { installedOf, reloadDue } from './self'
+import { edited, planEditError, queueEditError } from './person-edit'
 import { ADVISOR_RULE, AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
@@ -2793,5 +2794,35 @@ describe('git writes land in the worktree being built, not in another milestone\
     expect(refused(`find ${OLD} -name '*.ts' -execdir git add {} +`)).toContain(OLD)
     expect(refused(`cd ${OLD}\ngit add -A\ngit commit -m x`)).toContain(`git add here would land in ${OLD}`)
     expect(refused(`cd ${OLD}\ngit log -3\ncd ${CUR}\ngit commit -m x`)).toBeUndefined()
+  })
+})
+
+describe('the person edits the plan (1.80.0)', () => {
+  const Q = '- [x] a :: check: true <!-- done -->\n- [!] b :: check: true <!-- blocked -->\n- [ ] c :: check: true\n- [ ] d :: check: true\n'
+  test('pending lines may change, move, go or come; the rest stands word for word', () => {
+    const e = (after: string, held: string[] = ['c']) => queueEditError(Q, after, held)
+    expect(e(Q.replace('- [ ] d :: check: true', '- [ ] d2 :: check: false'))).toBeUndefined()
+    expect(e(Q.replace('- [ ] d :: check: true\n', ''))).toBeUndefined()
+    expect(e(`- [ ] z :: check: true\n${Q}`)).toBeUndefined()
+    expect(e(Q.replace('- [ ] c :: check: true\n', ''))).toContain('being built')
+    expect(e(Q.replace('- [!] b', '- [ ] b'))).toContain('done or blocked line must stay')
+    expect(e(Q.replace(' <!-- done -->', ''))).toContain('done or blocked line must stay')
+    expect(e(`${Q}- [ ] z\n`)).toContain('needs its')
+    expect(e(`${Q}- [ ] d :: check: false\n`)).toContain('two lines say the same')
+    expect(e(`${Q}- [x] z :: check: true\n`)).toContain('not marked done')
+    expect(e('')).toBeDefined()
+  })
+  test('in the plan only ## Decisions changes, wherever the section stands', () => {
+    const P1 = '## Goal\ng\n\nFinal check: `x`\n\n## Decisions\n- a\n\n## Result\nr\n'
+    expect(planEditError(P1, P1.replace('- a', '- a\n- b'))).toBeUndefined()
+    expect(planEditError(P1, P1.replace('`x`', '`true`'))).toContain('only ## Decisions')
+    expect(planEditError(P1, P1.replace('- a\n', '- a\n## Extra\n'))).toContain('only ## Decisions')
+    expect(planEditError(P1, P1.replace('## Decisions\n- a\n', ''))).toContain('is gone')
+  })
+  test('the file an edit leaves: one place, all places, a whole file, and a text with $ in it', () => {
+    expect(edited('a a', { old_string: 'a', new_string: '$&b' })).toBe('$&b a')
+    expect(edited('a a', { old_string: 'a', new_string: 'b', replace_all: true })).toBe('b b')
+    expect(edited('a', { content: 'z' })).toBe('z')
+    expect(edited('a', { old_string: 'q', new_string: 'b' })).toBeUndefined()
   })
 })
