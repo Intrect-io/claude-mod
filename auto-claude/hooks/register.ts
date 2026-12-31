@@ -3401,7 +3401,7 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
   if (!(EDIT_TOOLS.has(tool) && pathOf !== undefined) && !(tool === 'Bash' && typeof e.command === 'string')) return undefined
   const ci = await caseInsensitiveAt($, view.repoRoot)
   const pctx = { repoRoot: view.repoRoot, worktree: view.worktree, globs: await protectedGlobs($, r), line, caseInsensitive: ci }
-  if (tool === 'Bash') return bashWriteRefusal(e.command as string, pctx, shellCwd ?? (await $.session.cwd().catch(() => '')))
+  if (tool === 'Bash') return bashWriteRefusal(e.command as string, pctx, shellCwd ?? (await $.session.cwd().catch(() => '')), (await $.env.get('HOME').catch(() => undefined))?.replace(/\/$/, ''))
   const lexical = checkPath(pathOf!, { ...view, caseInsensitive: ci })
   if (lexical !== undefined) return lexical
   // A symbolic link inside the worktree can lead into the main checkout.

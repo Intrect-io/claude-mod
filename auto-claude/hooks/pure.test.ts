@@ -1379,6 +1379,41 @@ describe('write-time guards (1.22.0)', () => {
     expect(bashWriteRefusal('git commit -m "x > /repo/notes.txt"', P, '/repo')).toBeUndefined()
   })
 
+  // The shapes behind the 206 writes refused from 2026-12-26 to 31; most wrote to scratch or to the worktree itself.
+  test('a write is judged where the command stands: cd, a subshell, ~, its own variables and loops, another machine', () => {
+    const no = (cmd: string, cwd = '/repo') => bashWriteRefusal(cmd, P, cwd, '/home/me')
+    expect(no(`cd ${WT} && cp /tmp/a.py src/a.py && sed -i s/a/b/ src/a.py`)).toBeUndefined()
+    expect(no('cd /tmp/x && curl -s u > a.json')).toBeUndefined()
+    expect(no('echo x > ~/.cache/run.sh; echo y > "$HOME/notes"')).toBeUndefined()
+    expect(no(`D=/data/out; W=${WT}; echo x > $D/find.log; cp a "\${W}/src/a.py"`)).toBeUndefined()
+    expect(no(`cd ${WT}; for f in a.py b.py; do sed -i s/a/b/ src/$f; done`)).toBeUndefined()
+    expect(no('T=$(mktemp -d); echo x > $T/x')).toBeUndefined()
+    expect(no('D=$(ls -d /tmp/run.*); echo x > $D/x')).toBeUndefined()
+    expect(no('rsync -a out/ mac:Downloads/out')).toBeUndefined()
+    expect(no(`git -C ${WT} mv a.py b.py`)).toBeUndefined()
+    expect(no(`cd ${WT} && python3 - <<'E'\nopen("src/a.py","w").write(x.replace(").replace(", ""))\nE`)).toBeUndefined()
+  })
+
+  test('following the shell hides no write into the main checkout', () => {
+    const no = (cmd: string, cwd = WT) => bashWriteRefusal(cmd, P, cwd, '/home/me')
+    expect(no('cd /repo && echo x > notes.txt')).toContain('which is /repo/notes.txt')
+    expect(no('R=/repo; echo x > $R/notes.txt')).toContain('worktree')
+    expect(no('cd ../..; echo x > notes.txt')).toContain('worktree')
+    expect(no(`(cd ${WT}; true); echo x > notes.txt`, '/repo')).toContain('worktree')
+    expect(no('for f in /tmp/a /repo/b; do echo x > $f; done')).toContain('worktree')
+    expect(no(`cd /repo\npython3 - <<'E'\nopen("notes.txt","w").write("x")\nE`)).toContain('worktree')
+    expect(no('git -C /repo mv a.py b.py')).toContain('worktree')
+    expect(no('bash -c "echo x > /repo/notes.txt"')).toContain('worktree')
+    // Where it cannot be read, naming the main checkout is enough.
+    expect(no('D=$(ls -d /repo/data*); echo x > $D/x')).toContain('names the main checkout')
+    expect(no('cd $(git rev-parse --show-toplevel); echo x > /repo/worktrees/goal-other/x')).toContain('worktree')
+    // A home inside which the repository lies.
+    expect(bashWriteRefusal('echo x > ~/repo/notes.txt', { ...P, repoRoot: '/home/me/repo', worktree: '/home/me/repo/worktrees/g' }, '/tmp', '/home/me')).toContain('worktree')
+    // Protected paths stay protected wherever the command stands.
+    expect(no(`cd ${WT} && echo x > .github/workflows/ci.yml`, '/tmp')).toContain('protected')
+    expect(no(`W=${WT}; sed -i s/a/b/ $W/.github/workflows/ci.yml`, '/tmp')).toContain('protected')
+  })
+
   test('protected write: case is folded on a case-insensitive disk', () => {
     expect(protectedWrite(['.GitHub/Workflows/ci.yml'], { ...P, caseInsensitive: true })).toContain('protected')
   })

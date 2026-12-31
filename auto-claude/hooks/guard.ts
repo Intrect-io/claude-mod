@@ -4,7 +4,8 @@
 // are the first.
 
 import { globToRegExp, protectedHits } from './verify'
-import { commandOf, segmentsOf, shellWrites } from './shell'
+import { commandOf, heredocs, lex, segmentsOf, shellWrites, stripPrefix } from './shell'
+import type { Tok } from './shell'
 
 export type GuardContext = {
   repoRoot: string
@@ -229,20 +230,139 @@ export function protectedBashWrite(command: string, ctx: ProtectedContext): stri
   return protectedWrite(shellWrites(command), ctx)
 }
 
-// Both write-time rules for a Bash command. A relative path is taken from the
-// shell's folder (`shellCwd`: the folder CwdChanged last reported, else the
-// session's) and, for the protected rule, also from the worktree. A `cd` inside
-// the same command is not followed (a stated limit).
-export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCwd: string): string | undefined {
-  const writes = shellWrites(command)
+// A write a command makes, with where it lands: `path` absolute, or undefined when the text does
+// not say (a name the shell computes).
+export type Landed = { raw: string; path: string | undefined }
+
+const NAME = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g
+const COMPUTED = /[$`]/
+// host:path of rsync and scp is another machine's.
+const REMOTE = /^(?:[\w.-]+@)?[\w.-]+:/
+const INTERPRETER = /^(?:python[\d.]*|node|bun|deno|ruby|perl)$/
+// A quoted literal of a program that is no path: a piece of code, an operator.
+const NO_PATH = /[()[\]\\'"<>|;=]/
+const MAX_READINGS = 64
+
+const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
+
+// What a command writes, read in order, as the shell would: `cd`, a subshell's own folder,
+// `~`, and variables the command itself sets to a literal, a list (`for f in a b`) or mktemp.
+// Before 1.79.0 none of these were followed, and of 206 writes refused in five days (2026-12-26 to
+// 31) most went to the scratch folder or the very worktree the refusal asked for.
+export function landedWrites(command: string, cwd: string, home: string | undefined): Landed[] {
+  const out: Landed[] = []
+  const vars = new Map<string, readonly string[]>(home === undefined ? [] : [['HOME', [home]]])
+  let dir: string | undefined = cwd
+  const scopes: (string | undefined)[] = []
+  const docs = heredocs(command)
+  const code = [...docs.code]
+
+  const tilde = (w: string) => (home !== undefined && /^~(?=\/|$)/.test(w) ? home + w.slice(1) : w)
+  const expand = (text: string): string[] => {
+    let readings = [text]
+    for (const name of new Set([...text.matchAll(NAME)].map(m => (m[1] ?? m[2])!))) {
+      const values = vars.get(name)
+      if (values === undefined) continue
+      const one = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'g')
+      readings = readings.flatMap(r => values.map(v => r.replace(one, () => v))).slice(0, MAX_READINGS)
+    }
+    return readings
+  }
+  const land = (raw: string, at: string | undefined): Landed => {
+    const p = tilde(raw)
+    if (COMPUTED.test(p) || (!p.startsWith('/') && at === undefined)) return { raw, path: undefined }
+    return { raw, path: lexicalPath(p, at ?? '/') }
+  }
+  const take = (text: string, prog: string, at: string | undefined) => {
+    for (const w of shellWrites(text)) {
+      if ((prog === 'rsync' || prog === 'scp') && REMOTE.test(w)) continue
+      if (INTERPRETER.test(prog) && NO_PATH.test(w)) continue
+      out.push(land(w, at))
+    }
+  }
+
+  const run = (toks: Tok[]) => {
+    const words = toks.flatMap(t => (t.word === undefined ? [] : [t.word]))
+    if (words.length === 0 && toks.length === 0) return
+    const { assigns, rest } = stripPrefix(words)
+    if (words[0] === 'for' && words[2] === 'in') {
+      const list = words.slice(3).flatMap(expand)
+      if (list.length > 0 && !list.some(v => COMPUTED.test(v))) vars.set(words[1]!, list.map(tilde).slice(0, MAX_READINGS))
+      else vars.delete(words[1]!)
+      return
+    }
+    const { prog, args } = commandOf(words)
+    if (rest.length === 0) {
+      for (const [name, value] of assigns) {
+        const got = /^\$\(\s*mktemp\b[^)]*\)$/.test(value) ? ['/tmp/mktemp'] : expand(value).map(tilde)
+        if (got.some(v => COMPUTED.test(v))) vars.delete(name)
+        else vars.set(name, got)
+      }
+    }
+    if (prog === 'cd' || prog === 'pushd') {
+      const to = args.find(a => !a.startsWith('-') || a === '-')
+      const got = to === undefined ? (home === undefined ? [] : [home]) : to === '-' ? [] : expand(to)
+      dir = got.length === 1 ? land(got[0]!, dir).path : undefined
+      return
+    }
+    if (prog === 'popd') {
+      dir = undefined
+      return
+    }
+    let at = dir
+    if (prog === 'git') {
+      const c = rest.indexOf('-C')
+      if (c > 0 && rest[c + 1] !== undefined) {
+        const got = expand(rest[c + 1]!)
+        at = got.length === 1 ? land(got[0]!, dir).path : undefined
+      }
+    }
+    for (const text of expand(toks.map(t => (t.word === undefined ? t.op : quote(t.word))).join(' '))) take(text, prog, at)
+    if (INTERPRETER.test(prog) && code.length > 0 && (args.length === 0 || args.includes('-') || args.every(a => a.startsWith('-')))) take(`${prog} - <<'CODE_END'\n${code.shift()}\nCODE_END`, prog, at)
+  }
+
+  let toks: Tok[] = []
+  const flush = () => {
+    run(toks)
+    toks = []
+  }
+  for (const t of lex(docs.text)) {
+    if (t.op === '(' || t.op === ')') {
+      flush()
+      if (t.op === '(') scopes.push(dir)
+      else if (scopes.length > 0) dir = scopes.pop()
+    } else if (t.op !== undefined && /^(?:\n|;|&&?|\|\|?)$/.test(t.op)) flush()
+    else toks.push(t)
+  }
+  flush()
+  for (const body of code) take(`python3 - <<'CODE_END'\n${body}\nCODE_END`, 'python3', dir)
+  return out
+}
+
+// Whether the text names a place in the main checkout, outside the milestone's worktree.
+function namesMain(command: string, ctx: ProtectedContext, home: string | undefined): boolean {
+  const ci = ctx.caseInsensitive === true
+  const text = home === undefined ? command : command.replace(/(^|[\s'"=:(])(?:~|\$HOME|\$\{HOME\})(?=\/)/g, (_, lead: string) => lead + home)
+  return [...text.matchAll(/\/[^\s'"`;|&()<>=:,]+/g)].some(m => {
+    const p = lexicalPath(m[0], '/')
+    return isInside(p, ctx.repoRoot, ci) && !isInside(p, ctx.worktree, ci)
+  })
+}
+
+// Both write-time rules for a Bash command. Relative paths are taken from where the command
+// stands when it writes, starting in the shell's folder (`shellCwd`: the folder CwdChanged last
+// reported, else the session's). A write whose place the text does not give is refused only when
+// the command names the main checkout. The protected rule reads the paths as written, too.
+export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCwd: string, home?: string): string | undefined {
   const g: GuardContext = { repoRoot: ctx.repoRoot, worktree: ctx.worktree, extraDeny: [], caseInsensitive: ctx.caseInsensitive }
   const base = shellCwd.startsWith('/') ? shellCwd : ctx.worktree
-  const landed = writes.map(p => lexicalPath(p, base))
-  for (let i = 0; i < writes.length; i++) {
-    const why = checkPath(landed[i]!, g)
-    if (why !== undefined) return `${why} (the command writes ${writes[i]})`
+  const landed = landedWrites(command, base, home)
+  for (const w of landed) {
+    const why = w.path !== undefined ? checkPath(w.path, g) : namesMain(command, ctx, home) ? checkPath(ctx.repoRoot, g) : undefined
+    if (why !== undefined) return `${why} (the command writes ${w.raw}${w.path === undefined ? ', whose place it computes, and names the main checkout' : w.path === w.raw ? '' : `, which is ${w.path}`})`
   }
-  return protectedWrite(landed, ctx) ?? protectedWrite(writes, ctx)
+  const writes = shellWrites(command)
+  return protectedWrite(landed.flatMap(w => (w.path === undefined ? [] : [w.path])), ctx) ?? protectedWrite(writes.map(p => lexicalPath(p, base)), ctx) ?? protectedWrite(writes, ctx)
 }
 
 // Programs that only read their arguments; a pattern in them is text, not a command run.
