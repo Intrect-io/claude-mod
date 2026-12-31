@@ -3103,6 +3103,28 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect((await cmd($, 'status')).text).toContain('auto-claude on')
   })
 
+  // ArtifactNet, 2026-12-31T12:57Z: three healthy lines of a chain were offered as late 2 h in, while the line before them rendered.
+  test('a line waiting for an earlier line to land is not late while that line can still bring it; once nothing can, it is asked about', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const LANDS = 'git cat-file -e origin/main:docs/set.json'
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    w.cmdExit.set(LANDS, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `- [ ] render the set :: check: true :: after: ${AFTER} :: alive: ${ALIVE} :: within: 12h\n- [ ] train on the set :: check: true :: after: ${LANDS}\n`)
+    await ready($)
+    for (let i = 0; i < 40; i++) await w.clock.advance(10 * MIN)
+    expect(w.prompts.some(p => p.includes('A wait looks late'))).toBe(false)
+    // The first line is given up on: nothing can land the file now, and 2 h later the model is asked.
+    w.files.set(GOALS, w.files.get(GOALS)!.replace('- [ ] render', '- [!] render'))
+    for (let i = 0; i < 14; i++) await w.clock.advance(10 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks late'))
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('train on the set')
+  })
+
   test('a job that died: alive failing twice asks the model once, with the poll output; once it runs again it may be asked again', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
@@ -5623,35 +5645,32 @@ describe('progress while a line waits (1.23.0)', () => {
 describe('Slack decisions on a wait (1.24.0)', () => {
   const AFTER = 'test -f /data/m31/done'
   const ALIVE = 'tmux has-session -t m31'
-  const PROG = 'tail -1 /data/m31/metrics.log'
   const HOOK = 'https://hooks.slack.com/services/T0/B0/s3cret'
-  const QUEUE_PROG = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] train M31 :: check: true :: after: ${AFTER} :: alive: ${ALIVE} :: progress: ${PROG} :: every: 10m\n`
+  const QUEUE_LATE = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] train M31 :: check: true :: after: ${AFTER} :: alive: ${ALIVE} :: within: 90m\n`
   const U = 10 * MIN
-  const asked = (w: W) => w.prompts.filter(p => p.includes('A wait looks anomalous'))
+  const asked = (w: W) => w.prompts.filter(p => p.includes('A wait looks late'))
   const offers = (w: W) => w.slackBodies.filter(b => (b.blocks ?? []).some(x => x.type === 'actions'))
   const valueOf = (w: W) => String(offers(w).at(-1)!.blocks!.find(x => x.type === 'actions').elements[0].value)
   const tokenOf = (w: W) => valueOf(w).split('.')[0]!
   const decided = (w: W) => (w.files.get(LOG) ?? '').split('\n').filter(l => l.trim() !== '').map(l => JSON.parse(l) as Record<string, unknown>).filter(e => e.event === 'wait-decided')
 
-  // A run whose training waits, with Slack and the Worker set up, and a progress that exits 2 (asks at once).
+  // A run whose training waits, with Slack and the Worker set up, past its within.
   async function offered($: Engine, w: W, slackOn = true) {
     w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
     w.files.set('/home/.claude/linear-agent.json', JSON.stringify({ url: 'https://agent.test', token: 'tok-x' }))
     w.agent.slack = slackOn
     w.cmdExit.set(AFTER, 1)
     w.cmdExit.set(ALIVE, 0)
-    w.cmdExit.set(PROG, 0)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start')
     w.files.set('/repo/.claude/auto-plan.md', PLAN)
-    w.files.set(GOALS, QUEUE_PROG)
+    w.files.set(GOALS, QUEUE_LATE)
     expect(String((await ready($)).result)).toContain('Plan accepted')
     await w.clock.advance(1_200)
     await meet($, w)
     await w.clock.advance(TICK)
-    w.cmdOut.set(PROG, 'ep 7 loss nan')
-    w.cmdExit.set(PROG, 2)
-    await w.clock.advance(U + MIN)
+    await w.clock.advance(85 * MIN)
+    await w.clock.advance(U)
   }
 
   test('an ask goes to Slack as three buttons, not to the model; one Slack message, the token in each button, status says so', { timeoutMs: 120_000 }, async ($, on) => {
@@ -5669,10 +5688,10 @@ describe('Slack decisions on a wait (1.24.0)', () => {
     const posted = Number(valueOf(w).split('.')[1]) * 1000 - 27 * MIN
     expect(posted).toBeLessThanOrEqual(w.clock.now())
     expect(posted).toBeGreaterThan(w.clock.now() - U - 2 * MIN)
-    expect(offers(w)[0]!.text).toContain('ep 7 loss nan')
+    expect(offers(w)[0]!.text).toContain('past its within')
     expect(offers(w)[0]!.text).toContain('Decide below within 27 min')
     // Slack got the offer once, not also the plain "the model was asked" notice.
-    expect(w.slack.filter(t => t.includes('reported something to look at'))).toHaveLength(1)
+    expect(w.slack.filter(t => t.includes('a wait is late'))).toHaveLength(1)
     expect(w.notifies.some(n => n.includes('asked on Slack'))).toBe(true)
     expect((await cmd($, 'status')).text).toContain('asked on Slack')
     await w.clock.advance(2 * U)
@@ -5680,19 +5699,14 @@ describe('Slack decisions on a wait (1.24.0)', () => {
     expect([...w.slack, ...w.notifies, w.files.get(LOG) ?? ''].join('\n')).not.toContain('tok-x')
   })
 
-  test('keep waiting: no model turn, logged with who decided, and the same output is not offered again', { timeoutMs: 120_000 }, async ($, on) => {
+  test('keep waiting: no model turn, logged with who decided, and it is not offered again', { timeoutMs: 120_000 }, async ($, on) => {
     const w = world(on)
     await offered($, w)
     w.agent.decisions[tokenOf(w)] = { choice: 'keep', user: 'U1', at: 1 }
     await w.clock.advance(4 * MIN)
     expect(w.notifies.some(n => n.includes('keeps waiting on Slack by U1'))).toBe(true)
-    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'keep', by: 'U1', why: 'anomalous' })])
-    // The job moves on (exit 0, a new line each report): nothing more to decide.
-    w.cmdExit.set(PROG, 0)
-    for (let h = 8; h <= 11; h++) {
-      w.cmdOut.set(PROG, `ep ${h}`)
-      await w.clock.advance(U)
-    }
+    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'keep', by: 'U1', why: 'late' })])
+    for (let h = 8; h <= 11; h++) await w.clock.advance(U)
     expect(asked(w)).toHaveLength(0)
     expect(offers(w)).toHaveLength(1)
   })
@@ -5703,7 +5717,6 @@ describe('Slack decisions on a wait (1.24.0)', () => {
     w.agent.decisions[tokenOf(w)] = { choice: 'model', user: 'U1', at: 1 }
     await w.clock.advance(4 * MIN)
     expect(asked(w)).toHaveLength(1)
-    expect(asked(w)[0]).toContain('ep 7 loss nan')
     expect(decided(w)).toEqual([expect.objectContaining({ choice: 'model', by: 'U1' })])
     await w.clock.advance(2 * U)
     expect(asked(w)).toHaveLength(1)
@@ -5714,7 +5727,7 @@ describe('Slack decisions on a wait (1.24.0)', () => {
     await offered($, w)
     w.agent.decisions[tokenOf(w)] = { choice: 'hold', user: 'U1', at: 1 }
     await w.clock.advance(4 * MIN)
-    expect(w.notifies.some(n => n.includes('blocked: train M31 blocked on Slack by U1 (anomalous)'))).toBe(true)
+    expect(w.notifies.some(n => n.includes('blocked: train M31 blocked on Slack by U1 (late)'))).toBe(true)
     expect(decided(w)).toEqual([expect.objectContaining({ choice: 'hold', by: 'U1' })])
     const polls = w.runs.filter(r => r === `bash -lc ${AFTER}`).length
     await w.clock.advance(2 * U)
@@ -5765,17 +5778,26 @@ describe('Slack decisions on a wait (1.24.0)', () => {
     expect(asked(w)).toHaveLength(0)
   })
 
-  test('unanswered, and what was asked about is over (the progress moves again): withdrawn, not put to the model', { timeoutMs: 120_000 }, async ($, on) => {
+  test('a job that died goes to the model on the poll that sees it, not after 30 min of buttons; Slack hears it as news', { timeoutMs: 120_000 }, async ($, on) => {
     const w = world(on)
-    await offered($, w)
-    w.cmdExit.set(PROG, 0)
-    for (let h = 8; h <= 11; h++) {
-      w.cmdOut.set(PROG, `ep ${h}`)
-      await w.clock.advance(U)
-    }
-    expect(asked(w)).toHaveLength(0)
-    expect(decided(w)).toEqual([expect.objectContaining({ choice: 'withdrawn', by: 'timeout' })])
-    expect(w.notifies.some(n => n.includes('no longer anomalous, so not asked'))).toBe(true)
+    w.env.AUTO_CLAUDE_SLACK_WEBHOOK = HOOK
+    w.files.set('/home/.claude/linear-agent.json', JSON.stringify({ url: 'https://agent.test', token: 'tok-x' }))
+    w.agent.slack = true
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE_LATE)
+    expect(String((await ready($)).result)).toContain('Plan accepted')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await w.clock.advance(4 * MIN)
+    w.cmdExit.set(ALIVE, 1)
+    await w.clock.advance(7 * MIN)
+    expect(w.prompts.filter(p => p.includes('A wait looks dead'))).toHaveLength(1)
+    expect(offers(w)).toHaveLength(0)
+    expect(w.slack.filter(t => t.includes('a waited-on job looks dead'))).toHaveLength(1)
   })
 
   test('a short within leaves no time to decide before the line is held: the model is asked at once', { timeoutMs: 120_000 }, async ($, on) => {
@@ -5873,13 +5895,13 @@ describe('the event feed and slackLevel (1.24.0)', () => {
     return w.prompts.filter(p => p.includes('A wait looks anomalous'))
   }
 
-  test('the decision buttons still go out by default, as the only Slack post, and the feed says they are out', { timeoutMs: 120_000 }, async ($, on) => {
+  test('where Slack buttons are set up, a job that went wrong is posted by default as news, and the model is asked at once', { timeoutMs: 120_000 }, async ($, on) => {
     const w = world(on)
     const asked = await anomaly($, w)
-    expect(offers(w)).toHaveLength(1)
-    expect(w.slack).toHaveLength(1)
-    expect(asked).toHaveLength(0)
-    expect(events(w).some(x => x.level === 'decision' && x.text.includes('Decide below within 27 min'))).toBe(true)
+    expect(offers(w)).toHaveLength(0)
+    expect(w.slack.filter(t => t.includes('the model was asked to look'))).toHaveLength(1)
+    expect(asked).toHaveLength(1)
+    expect(events(w).some(x => x.level === 'attention' && x.text.includes('the model was asked to look'))).toBe(true)
   })
 
   test('off posts nothing, not even buttons, and the model is asked at once', { timeoutMs: 120_000 }, async ($, on) => {

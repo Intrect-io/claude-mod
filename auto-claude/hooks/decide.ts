@@ -1,11 +1,10 @@
-// Slack decisions (1.24.0): a wait that would ask the model (its job looks
-// dead, stalled, anomalous or late) is first offered to the person as a Slack
+// Slack decisions (1.24.0): a wait that is late is first offered to the person as a Slack
 // message with three buttons: keep waiting, hand it to the model, hold the
 // line. A click goes to the linear-agent Worker (POST /slack/interact, signed
 // by Slack, allowlisted users only), and the driver reads it back with the
 // session token (GET /v1/decisions) on its next wait poll. Unanswered for
-// DECIDE_MS, the model is asked as before, so an unattended run never sits on
-// a dead job waiting for a tap.
+// DECIDE_MS, the model is asked. A job that looks dead, stalled or anomalous goes to
+// the model at once (1.78.0).
 //
 // Buttons are posted only when all of these hold: a Slack webhook is set and
 // slackLevel is not `off`, the Worker is configured (~/.claude/linear-agent.json),

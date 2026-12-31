@@ -1,4 +1,5 @@
 import type { AutoRecord, ShipItem, ShipState } from '../types'
+import type { QueueItem } from './queue'
 
 // The loop's JSONL log as events, from after the last line already read.
 // The loop keeps only its last 2000 lines (loop.ts LOG_MAX_LINES), so once the
@@ -347,6 +348,18 @@ export function planWorking(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: n
   if (w.background) return true
   const over = planTurnOverAt(r, now, w)
   return over !== undefined && now < over
+}
+
+// A wait for what a line of the run lands (a file on a ref, a line of the queue), not for a job.
+const LANDING = /\bgit\b[^\n]*\b(?:cat-file|show|ls-tree|merge-base|log|grep)\b|\.claude\/(?:goals|auto-plan)\.md/
+
+export const waitsOnLanding = (item: Pick<QueueItem, 'after' | 'alive'>): boolean => item.alive === undefined && item.after !== undefined && LANDING.test(item.after)
+
+// The run still has a line that can bring what a landing wait waits for: one being built or
+// shipped, one ready to start, or one that waits on a job of its own. While it does, the wait
+// is not late; with only landing waits left nothing will bring it, and lateness counts.
+export function bringsLanding(items: readonly QueueItem[], building: string | undefined, shipping: boolean): boolean {
+  return shipping || building !== undefined || items.some(i => i.mark === ' ' && !waitsOnLanding(i))
 }
 
 // Whether a reminder is due (planTick counts it, and stops the run past the limit).

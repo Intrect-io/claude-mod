@@ -25,7 +25,7 @@ import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markP
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, lostAsks } from './loop'
-import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
+import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
@@ -1889,9 +1889,11 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   if (r.phase !== 'run') return r
   const now = await $.clock.now()
   const building = (await readLoop($, r.root))?.current?.condition
-  const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '').filter(i => i.mark === ' ' && i.after !== undefined && i.condition !== building)
+  const queueText = (await readText($, FILES(r.root).queue)) ?? ''
+  const items = parseQueue(queueText).filter(i => i.mark === ' ' && i.after !== undefined && i.condition !== building)
   const old = r.waits ?? {}
   const waits: Record<string, WaitState> = {}
+  const landing = bringsLanding(parseQueue(queueText), building, unfinished(r.ships).length > 0)
   let blocked = 0
   let fetched = false
   // Decisions tapped on Slack for the offers whose line is polled now (one Worker call).
@@ -1933,7 +1935,10 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
           }
           w = settled
         }
-        const waited = now - w.since
+        // Late is measured from when nothing of the run could bring it any more (ArtifactNet, 2026-12-30 and 31:
+        // eleven healthy lines were asked about as late, each waiting for the line before it to merge).
+        if (waitsOnLanding(item) && landing) w = { ...w, clockAt: now }
+        const waited = now - (w.clockAt ?? w.since)
         if (item.withinMs !== undefined && waited > 2 * item.withinMs) {
           await holdWait($, r, item, `waited ${hours(waited)}, twice its within; ${w.out ?? ''}`, now)
           blocked++
@@ -1951,8 +1956,10 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         // the whole decision window fits before the line is blocked at twice its within.
         const ask = async (why: WaitWhy, asked: Partial<WaitState>): Promise<WaitState> => {
           if (building !== undefined) return w
-          const fits = item.withinMs === undefined || now + DECIDE_MS + WAIT_POLL_MS < w.since + 2 * item.withinMs
-          if (fits && (await offerWait($, r, item, w, why, now))) return { ...w, ...asked, pending: { token: offerToken(r.root, item.condition, why, now), why, at: now } }
+          const fits = item.withinMs === undefined || now + DECIDE_MS + WAIT_POLL_MS < (w.clockAt ?? w.since) + 2 * item.withinMs
+          // Only lateness is the person's to weigh. A job that died, hung or went wrong is looked at now:
+          // all 20 offers logged from 2026-12-26 to 31 ran out unanswered, 30 min each.
+          if (why === 'late' && fits && (await offerWait($, r, item, w, why, now))) return { ...w, ...asked, pending: { token: offerToken(r.root, item.condition, why, now), why, at: now } }
           return (await askWait($, r, item, w, why)) ? { ...w, ...asked } : w
         }
         if (gone.length > 0) {
@@ -2073,7 +2080,10 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
     `Find out from here whether the job is still running (its log, tmux, the GPU). Relaunch it if it died, then call ${WAIT_TOOL_ID} in this turn with the relaunched job's until, alive and progress: that re-points this line, which keeps waiting on its own branch. If the commands test the wrong thing, fix the line's \`:: after:\` / \`:: alive:\` / \`:: progress:\` in .claude/goals.md instead. Do not wait inside the turn and do not defer it: end the turn, and auto-claude keeps polling. Note what you found under ## Decisions in .claude/auto-plan.md.`,
   ].join('\n')
   const told = { dead: 'a waited-on job looks dead', broken: 'a wait reads a removed worktree', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }[why]
-  await tell($, r, `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`, 'attention')
+  const line = `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`
+  // Where these went out as Slack buttons before 1.78.0 they still reach Slack, as news.
+  if ((why === 'dead' || why === 'stalled' || why === 'anomalous') && (await slackActionsOn($, r.root))) await tellUrgent($, r, line)
+  else await tell($, r, line, 'attention')
   $.prompt.submit({ text }).catch(() => {})
   return true
 }
@@ -2108,14 +2118,6 @@ async function offerWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: 
   return true
 }
 
-// Whether the reason an offer was made still holds ('late' only grows).
-function stillHolds(w: WaitState, why: WaitWhy): boolean {
-  if (why === 'dead') return (w.aliveFails ?? 0) >= ALIVE_FAILS
-  if (why === 'stalled') return (w.progressSame ?? 0) >= PROGRESS_STALL_REPORTS
-  if (why === 'anomalous') return w.progressExit === PROGRESS_ANOMALY_EXIT
-  return true
-}
-
 // Applies a Slack decision on an offered ask, or asks the model once the offer
 // went unanswered for DECIDE_MS. 'blocked' when the line was blocked.
 async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, d: Decision | undefined, now: number): Promise<WaitState | 'blocked'> {
@@ -2131,14 +2133,6 @@ async function settleOffer($: EngineInterface, r: AutoRecord, item: QueueItem, w
     await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'keep', by: d.user })
     await tellHere($, r, `keeps waiting ${by}: ${item.condition.slice(0, 80)}`)
     await feed($, r, 'info', `keeps waiting ${by}: ${item.condition.slice(0, 80)}`)
-    return { ...w, pending: undefined }
-  }
-  // Unanswered, and what was asked about is over (the job runs again, its progress moves): withdrawn,
-  // not put to the model. It is offered again if it comes back (the reset flags allow it).
-  if (d === undefined && !stillHolds(w, p.why)) {
-    await appendLog($, r.root, { event: 'wait-decided', run: r.startedAt, goal: item.condition, why: p.why, choice: 'withdrawn', by: 'timeout' })
-    await tellHere($, r, `no longer ${p.why}, so not asked: ${item.condition.slice(0, 80)}`)
-    await feed($, r, 'info', `no longer ${p.why}, so not asked: ${item.condition.slice(0, 80)}`)
     return { ...w, pending: undefined }
   }
   // Handed to the model, or unanswered: asked as without Slack; while a milestone builds, at a later poll.

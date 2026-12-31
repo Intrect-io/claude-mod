@@ -266,6 +266,8 @@ export type WaitState = {
   out?: string
   // `alive` failures in a row.
   aliveFails?: number
+  // Until when the wait was only for an earlier line of the run to land: lateness counts from here.
+  clockAt?: number
   // The model was asked to look (the job looks dead, or `within` passed), once each.
   askedDead?: boolean
   askedLate?: boolean
