@@ -962,7 +962,7 @@ describe('stats', () => {
       'not json',
     ]
     const [r] = summarizeStats(log, T0 + 90 * MIN)
-    expect(r.ms).toEqual({ building: 40 * MIN, 'waiting-ci': 10 * MIN, 'waiting-after': 10 * MIN, standby: 0, 'idle-quiet': 10 * MIN })
+    expect(r.ms).toEqual({ building: 40 * MIN, 'waiting-ci': 10 * MIN, 'waiting-after': 10 * MIN, 'api-down': 0, standby: 0, 'idle-quiet': 10 * MIN })
     expect([r.merges, r.holds, r.deferrals, r.open]).toEqual([1, 2, 1, false])
     expect([r.judged, r.judgeHolds]).toEqual([0, 0])
     expect(Math.abs(idleShare(r) - 10 / 70) < 1e-9).toBe(true)

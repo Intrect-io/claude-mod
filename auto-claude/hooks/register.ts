@@ -14,16 +14,17 @@ import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
 import { bootstrapRepo } from './bootstrap'
-import { CHECK_MS, claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
+import { CHECK_MS, claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, tellUrgent, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
 import { CHECK_HEAD, checkOpen, checkText, isCheckMessage, parseCheck } from './check'
 import type { CheckIn } from './check'
 import type { Run } from './io'
+import { failed, isOutage, outageText, retryDue, tellDue } from './outage'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
-import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead } from './loop'
+import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, lostAsks } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
@@ -644,7 +645,7 @@ async function takeOver($: EngineInterface, r: AutoRecord, why: string, gapMs?: 
     phase,
     sessionId: await $.session.id(),
     beatAt: now,
-    ...(gapMs === undefined ? { startedAt: now, holdStreak: 0, deployFails: 0 } : { startedAt: r.startedAt + gapMs }),
+    ...(gapMs === undefined ? { startedAt: now, holdStreak: 0, deployFails: 0, idleBlocks: 0 } : { startedAt: r.startedAt + gapMs }),
     ...(phase === 'plan' ? { phaseAt: now, nudges: 0 } : {}),
     ...(r.review !== undefined ? { review: undefined, kickoff: undefined } : {}),
     ...(r.planAt !== undefined && gapMs !== undefined ? { planAt: r.planAt + gapMs } : {}),
@@ -803,7 +804,13 @@ async function awaitHuman($: EngineInterface, r: AutoRecord, item: ShipItem, hit
 // diff. Returns why to hold, or a note to tell, or nothing.
 export const NEEDS_HUMAN_LABEL = 'auto-claude:needs-human'
 
-async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: string): Promise<{ hold?: string; note?: string }> {
+// The judge is asked again this often, this many times (4 h), before its silence holds the PR.
+const JUDGE_AGAIN_MS = 15 * 60_000
+const JUDGE_MISSES = 16
+// Its CI clock starts over: this wait is the judge's, and CI is already green.
+const judgeLater = (item: ShipItem, now: number): ShipItem => ({ ...item, judgeMisses: (item.judgeMisses ?? 0) + 1, judgeAgainAt: now + JUDGE_AGAIN_MS, since: now, note: undefined })
+
+async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: string): Promise<{ hold?: string; note?: string; later?: string }> {
   if (!diffJudgeOn) return {}
   const base = (await run($, ['git', '-C', r.root, 'merge-base', refOf(r), ref], r.root)).stdout.trim()
   if (!/^[0-9a-f]{7,40}$/.test(base)) {
@@ -829,10 +836,13 @@ async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: 
     }
   }
   const verdict = await judgeDiff($, { goal: item.goal, check: item.check, classified, baseRerun, diff: judgeDiffText(patch, classified) })
-  const action = diffAction(verdict, classified)
+  const asked = diffAction(verdict, classified)
+  // No answer is no judgement: asked again later, and held only once it stays silent.
+  const action = asked === 'hold' && verdict.unanswered === true && (item.judgeMisses ?? 0) < JUDGE_MISSES ? 'later' : asked
   await appendLog($, r.root, { event: 'diff-judge', run: r.startedAt, goal: item.goal, ...(item.pr !== undefined ? { pr: item.pr } : {}), verdict: verdict.verdict, action, reason: verdict.reason, testInfra: classified.testInfra, testsModified: classified.testsModified, assertsRemoved: classified.assertsRemoved, ...(baseRerun !== undefined ? { baseRerun: baseRerun.slice(0, 200) } : {}) })
   const why = `diff judge: ${verdict.verdict}: ${verdict.reason}`
   if (action === 'go') return {}
+  if (action === 'later') return { later: why }
   if (action === 'note') return { note: why }
   if (item.pr !== undefined && r.remote !== LOCAL) {
     const slug = repoSlug((await run($, ['git', '-C', r.root, 'remote', 'get-url', r.remote], r.root, 15_000)).stdout)
@@ -1106,6 +1116,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     return { r, item: update({ state: 'ci', pr, since: now, note: undefined, rerunAt: undefined, ciActiveAt: undefined, ciBlindAt: undefined }) }
   }
 
+  if (item.judgeAgainAt !== undefined && (await $.clock.now()) < item.judgeAgainAt) return { r, item }
   let failure: string | undefined
   if (noChange) {
     // Nothing to verify or push: the milestone's check passed on this very tree, which is the default branch's.
@@ -1123,6 +1134,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       failure = await verifyFresh($, r, item, head === '' ? item.branch : head)
       if (failure === undefined) {
         const gate = await diffGate($, r, item, head === '' ? item.branch : head)
+        if (gate.later !== undefined) return { r, item: judgeLater(item, await $.clock.now()) }
         if (gate.hold !== undefined) return hold($, r, item, gate.hold)
         if (gate.note !== undefined) await tell($, r, gate.note)
       }
@@ -1230,6 +1242,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
           // A PR the person asked to merge is theirs to judge, as a merge by hand would be.
           if (rejudge && failure === undefined && item.adopted !== 'person') {
             const gate = await diffGate($, r, item, `${r.remote}/${item.headRef}`)
+            if (gate.later !== undefined) return { r, item: judgeLater(item, await $.clock.now()) }
             if (gate.hold !== undefined) return item.adopted !== undefined ? dropAdopted($, r, item, gate.hold, repo) : hold($, r, item, gate.hold)
             if (gate.note !== undefined) await tell($, r, gate.note)
           }
@@ -1529,7 +1542,13 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
 function quietFor(now: number, since: number): number | undefined {
   // A background commit the last Stop waited on (commitBusy) opens the next turn itself.
   if (watch.turnActive || watch.judging || now < watch.retryUntil || backgroundBusy(now) || commitBusy(now)) return undefined
-  return now - Math.max(watch.lastTurnEndAt ?? watch.loadedAt, since)
+  // A tool call since the last turn end the driver saw means a turn is at work that it did not
+  // see open: ArtifactNet, 2026-12-29T15:53:31Z, was woken as idle 6 s after a tool call, and
+  // four milestones in a row were blocked under a session that was building them.
+  const ended = watch.lastTurnEndAt ?? watch.loadedAt
+  const tool = watch.lastToolAt ?? 0
+  if (tool > ended && now - tool < PLAN_NUDGE_MS) return undefined
+  return now - Math.max(ended, tool, since)
 }
 
 // The run's first plan needs MIN_MILESTONES lines; a replan or a review fewer.
@@ -1564,6 +1583,16 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
     await writeRecord($, { ...r, kickoff: undefined, phaseAt: now, nudges: 0 })
     await ensureUltracode($, r)
     $.prompt.submit({ text }).catch(() => {})
+    return
+  }
+  // The planner's turns fail at the API: no reminder is spent on it (outage.ts).
+  if (watch.outage !== undefined) {
+    if (!watch.turnActive && retryDue(watch.outage, now)) {
+      watch.outage = { ...watch.outage, at: now }
+      const verdict = validatePlan(await readText($, FILES(r.root).plan), await readText($, FILES(r.root).queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined)
+      $.prompt.submit({ text: planNudgeText(Math.max(1, r.nudges ?? 0), MAX_NUDGES, verdict.ok ? [] : verdict.errors) }).catch(() => {})
+    }
+    await writeRecord($, { ...r, phaseAt: now })
     return
   }
   if (planNudgeDue(r, now, planWatch(now))) {
@@ -1874,6 +1903,7 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
     const key = waitKey(item)
     const prior = old[item.condition]
     let w: WaitState = prior !== undefined && (prior.key === undefined || prior.key === key) ? { ...prior, key } : { since: now, key }
+    if (unread.delete(item.condition)) w = { ...w, askedDead: false, askedLate: false, askedStalled: false, askedBroken: false, anomalyOut: undefined }
     if (w.ok !== true && now - (w.checkedAt ?? 0) >= WAIT_POLL_MS) {
       // A wait on what reached the remote (`git cat-file -e origin/main:x`) sees it fetched.
       if (!fetched && r.remote !== LOCAL && after.includes(`${r.remote}/`)) {
@@ -2019,6 +2049,12 @@ const hours = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)}
 // milestone: asked at a later poll instead.
 async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: WaitState, why: AskWhy): Promise<boolean> {
   if ((await readLoop($, r.root))?.current !== undefined) return false
+  // While the API refuses, a question is its probe: one per retry.
+  if (watch.outage !== undefined) {
+    const at = await $.clock.now()
+    if (watch.turnActive || !retryDue(watch.outage, at)) return false
+    watch.outage = { ...watch.outage, at }
+  }
   const since = hours((await $.clock.now()) - w.since)
   const text = [
     `${waitAskHead(why, item.condition)} ${since} on \`${item.after ?? ''}\`.`,
@@ -2375,7 +2411,7 @@ let lastActivity: { root: string; run: number; state: Activity; at: number } | u
 
 async function logActivity($: EngineInterface, r: AutoRecord): Promise<void> {
   const now = await $.clock.now()
-  const state = activityOf({ on: r.on, phase: r.phase, busy: watch.turnActive || watch.judging || backgroundBusy(now), ships: r.ships, waitCount: r.waitCount, finalCiSince: r.finalCiSince })
+  const state = activityOf({ on: r.on, phase: r.phase, busy: watch.turnActive || watch.judging || backgroundBusy(now), ships: r.ships, waitCount: r.waitCount, finalCiSince: r.finalCiSince, apiDown: watch.outage !== undefined })
   const last = lastActivity?.root === r.root && lastActivity.run === r.startedAt ? lastActivity : undefined
   if (!activityDue(last, state, now)) return
   lastActivity = { root: r.root, run: r.startedAt, state, at: now }
@@ -2500,6 +2536,8 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
   // the log was replaced (cleared by hand), and all of it is new.
   if (read.held === true && (r.logHeld ?? 0) >= 1) read = readLog(logText, 0)
   r = { ...r, logOffset: read.offset, logLast: read.last, logHeld: read.held === true ? (r.logHeld ?? 0) + 1 : 0 }
+  // The session worked on a milestone since: a later idle one is the first again.
+  if ((r.idleBlocks ?? 0) > 0 && read.entries.some(e => e.event === 'met' || e.event === 'unmet' || e.event === 'waiting' || e.event === 'deferred')) r = { ...r, idleBlocks: 0 }
   for (const e of read.entries) {
     // An end for a branch already counted lost (settleLost) is acted on, but not counted again.
     const ends = e.branch !== undefined && (r.lost ?? []).includes(e.branch) ? 0 : 1
@@ -2621,6 +2659,44 @@ async function askModel($: EngineInterface, r: AutoRecord, item: ShipItem): Prom
   return true
 }
 
+// A session that opened no turn for LOOP_WAKES prompts is prompted this often after them.
+const UNTAKEN_AGAIN_MS = 60 * 60_000
+
+// A turn ended: in an API error, or not. The kind comes from StopFailure; turn.complete tells
+// only that there was one, before or after it, so one turn counts one failure.
+let turnFailed = false
+async function noteTurnFailure($: EngineInterface, kind: string, detail: string): Promise<void> {
+  if (activeRoot === undefined) return
+  const r = await readRecord($, activeRoot)
+  if (!owns(r) || r!.sessionId !== (await $.session.id())) return
+  if (!isOutage(kind)) {
+    if (!turnFailed || watch.outage?.kind === 'unknown') watch.outage = undefined
+    turnFailed = true
+    return
+  }
+  const now = await $.clock.now()
+  if (turnFailed) {
+    if (watch.outage !== undefined && kind !== 'unknown') watch.outage = { ...watch.outage, kind, detail }
+    return
+  }
+  turnFailed = true
+  watch.outage = failed(watch.outage, kind, detail, now)
+  // What the turn was asked about a waiting line was never read: asked again once the API answers.
+  const items = parseQueue((await readText($, FILES(r!.root).queue)) ?? '')
+  for (const c of lostAsks(items)) unread.add(c)
+  await appendLog($, r!.root, { event: 'api-error', run: r!.startedAt, kind, reason: watch.outage.detail, fails: watch.outage.fails })
+  if (tellDue(watch.outage)) await tellUrgent($, r!, outageText(watch.outage))
+}
+const unread = new Set<string>()
+
+async function noteTurnAnswered($: EngineInterface): Promise<void> {
+  const o = watch.outage
+  if (o === undefined) return
+  watch.outage = undefined
+  const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
+  if (r?.on === true) await tell($, r, `the API answers again after ${hours((await $.clock.now()) - o.since)}; the run goes on where it was`)
+}
+
 // The watchdog: a milestone whose session sits idle is prompted again (3, 6,
 // then 12 min of quiet), then blocked so the run goes on; a run where nothing
 // moves is told to the person with what is being done about it.
@@ -2631,12 +2707,34 @@ async function watchdog($: EngineInterface, r: AutoRecord): Promise<AutoRecord> 
   const current = loop?.current
   const quiet = current === undefined ? undefined : quietFor(now, current.startedAt)
   if (loop !== undefined && current !== undefined && quiet !== undefined) {
+    // Turns that fail at the API say nothing of the milestone: tried again, never counted (outage.ts).
+    if (watch.outage !== undefined) {
+      if (retryDue(watch.outage, now)) {
+        watch.outage = { ...watch.outage, at: now }
+        await resumeLoop($, r.root, 'the API refused the last turn; trying the same milestone again')
+      }
+      return { ...r, sig: progressSig(r), movedAt: now, idleNudges: 0, idleNudgedAt: undefined }
+    }
     const wakes = loop.wakes ?? 0
-    if (wakeDue(quiet, wakes)) {
-      if (wakes >= LOOP_WAKES) {
-        await blockCurrent($, r.root, `the session did not work on it after ${wakes} prompts`)
+    // A prompt no turn opened for was never read (a session a person interrupted holds its queue:
+    // ArtifactNet-TT, 2026-12-30T10:41Z, three milestones blocked in 38 min without one turn).
+    const taken = loop.wakeAt === undefined || watch.loadedAt >= loop.wakeAt || (watch.lastTurnStartAt ?? 0) >= loop.wakeAt
+    const untaken = taken ? 0 : (loop.untaken ?? 0) + 1
+    if (untaken > LOOP_WAKES ? now - loop.wakeAt! >= UNTAKEN_AGAIN_MS : wakeDue(quiet, wakes + (loop.untaken ?? 0))) {
+      if (untaken > 0) {
+        if (untaken === LOOP_WAKES) await tell($, r, `the session opens no turn for the run's prompts (${untaken} in a row; it was interrupted, or a dialog is open), so it waits: send any message there to go on. No milestone is blocked for it`, 'attention')
+        await writeLoop($, { ...loop, untaken, wakeAt: now })
+        await resumeLoop($, r.root, `the session sat idle ${Math.round(quiet / 60_000)} min with this milestone open; the last prompt opened no turn`)
+      } else if (wakes >= LOOP_WAKES) {
+        const why = `the session did not work on it after ${wakes} prompts`
+        if ((r.idleBlocks ?? 0) >= 1) {
+          await writeLoop($, { ...loop, wakes: 0, untaken: 0, wakeAt: undefined })
+          return stopRun($, r, `${why}, and the milestone before it ended the same way: every later one meets the same session. The milestone stays open; /auto-claude resume goes on with it`)
+        }
+        await blockCurrent($, r.root, why)
+        r = { ...r, idleBlocks: 1 }
       } else {
-        await writeLoop($, { ...loop, wakes: wakes + 1 })
+        await writeLoop($, { ...loop, wakes: wakes + 1, untaken: 0, wakeAt: now })
         await resumeLoop($, r.root, `the session sat idle ${Math.round(quiet / 60_000)} min with this milestone open; wake ${wakes + 1}/${LOOP_WAKES}`)
       }
     }
@@ -2825,6 +2923,7 @@ async function stallFacts($: EngineInterface, r: AutoRecord): Promise<StallFacts
     ...(quietMs === undefined ? {} : { quietMs }),
     ...(r.movedAt === undefined ? {} : { idleMs: now - r.movedAt }),
     ...(tickFails >= TICK_FAIL_TELL && tickError !== undefined ? { tickFails, tickError } : {}),
+    ...(watch.outage !== undefined ? { outage: { since: watch.outage.since, text: outageText(watch.outage) } } : {}),
   }
 }
 
@@ -3494,7 +3593,7 @@ export const register: Register = (on, options) => {
     // A fresh load knows nothing of the turns before it: quiet counts from now.
     planSeen = undefined
     checkIn = parseCheck(await $.store.get(CHECK(await $.session.id())).catch(() => undefined))
-    Object.assign(watch, { turnActive: false, turnSince: undefined, lastToolAt: undefined, lastTurnEndAt: undefined, judging: false, retryUntil: 0, backgroundSince: undefined, loadedAt: await $.clock.now() })
+    Object.assign(watch, { outage: undefined, lastTurnStartAt: undefined, turnActive: false, turnSince: undefined, lastToolAt: undefined, lastTurnEndAt: undefined, judging: false, retryUntil: 0, backgroundSince: undefined, loadedAt: await $.clock.now() })
     // A reload while a workflow runs: the session still waits on it.
     const bg = (await $.store.get(BG(await $.session.id())).catch(() => undefined)) as { since?: unknown; process?: unknown } | undefined
     if (typeof bg?.since === 'number' && bg.process === (await processToken($))) watch.backgroundSince = bg.since
@@ -3535,6 +3634,8 @@ export const register: Register = (on, options) => {
       await noteAdvisor($)
       watch.turnActive = true
       watch.turnSince = await $.clock.now()
+      watch.lastTurnStartAt = watch.turnSince
+      turnFailed = false
       if (checkIn?.state === 'queued' && e.text.includes(CHECK_HEAD)) await setCheck($, { ...checkIn, state: 'told', at: watch.turnSince })
     }
     return next(e)
@@ -3561,6 +3662,8 @@ export const register: Register = (on, options) => {
       watch.turnActive = false
       watch.turnSince = undefined
       watch.lastTurnEndAt = await $.clock.now()
+      if (e.reason === 'error') await noteTurnFailure($, 'unknown', '')
+      else if (e.reason === 'answer') await noteTurnAnswered($)
       // The turn ended before a tool result could carry the check-in; an interrupted turn has no Stop to close one.
       if (checkIn?.state === 'waiting' && checkOpen(checkIn, watch.lastTurnEndAt)) await submitCheck($, checkIn)
       else if (checkIn?.state === 'told') await setCheck($, undefined)
@@ -3629,6 +3732,13 @@ export const register: Register = (on, options) => {
       await $.store.set(SHELL_AT(await $.session.id()), { at: to, process: await processToken($) }).catch(() => undefined)
     }
     return next(e)
+  })
+
+  // The turn ended because the API refused it: no Stop follows, and no judgement (outage.ts).
+  on('classic.StopFailure', async ($, e, next) => {
+    const below = await next(e)
+    if (e.agent_id === undefined) await noteTurnFailure($, String(e.error), String(e.error_details || e.last_assistant_message || ''))
+    return below
   })
 
   // The Stop of a turn that builds a milestone: the loop judges it.

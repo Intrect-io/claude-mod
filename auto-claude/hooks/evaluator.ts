@@ -253,9 +253,9 @@ export async function judgeDiff($: EngineInterface, i: DiffJudgeInput): Promise<
     let reply = await $.model.complete(ask)
     // A call that comes back unanswered is asked once more before it is recorded.
     if (!reply.isAnswered) reply = await $.model.complete(ask)
-    if (!reply.isAnswered) return { verdict: 'unsure', reason: `the diff judge did not answer: ${reply.reason}` }
+    if (!reply.isAnswered) return { verdict: 'unsure', unanswered: true, reason: `the diff judge did not answer: ${reply.reason}` }
     return parseDiffVerdict(reply.text) ?? { verdict: 'unsure', reason: `the diff judge's reply did not parse: ${clip(reply.text, 160)}` }
   } catch (error) {
-    return { verdict: 'unsure', reason: `the diff judge failed: ${clip(String(error), 160)}` }
+    return { verdict: 'unsure', unanswered: true, reason: `the diff judge failed: ${clip(String(error), 160)}` }
   }
 }

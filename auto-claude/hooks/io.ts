@@ -123,6 +123,13 @@ export async function tell($: EngineInterface, r: Pick<AutoRecord, 'root'>, text
 
 const tellLine = (r: Pick<AutoRecord, 'root'>, text: string) => `auto-claude (${r.root.split('/').pop()}): ${text}`
 
+/** Tells what the run cannot get past without the person: to Slack at every slackLevel but `off`. */
+export async function tellUrgent($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<void> {
+  await tellHere($, r, text)
+  await feed($, r, 'attention', text)
+  if ((await slackLevel($)) !== 'off') await notifySlack($, r, tellLine(r, text))
+}
+
 /** Tells the person in this session and on the desktop only: for what Slack already got in another form (a message with buttons). */
 export async function tellHere($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<void> {
   const line = tellLine(r, text)

@@ -20,6 +20,7 @@ import { workedMs } from './ship'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, waitingItems } from './queue'
 import type { QueueItem } from './queue'
 import { CHECK_MS } from './io'
+import type { Outage } from './outage'
 
 export const DEFER_TOOL = 'defer_goal'
 export const DEFER_TOOL_ID = 'mcp__auto-claude__defer_goal'
@@ -205,6 +206,10 @@ export const watch = {
   // any loop (a subagent's too): the status line's working/quiet (live.ts).
   turnSince: undefined as number | undefined,
   lastToolAt: undefined as number | undefined,
+  // When a main turn last began: a prompt sent after it was never taken.
+  lastTurnStartAt: undefined as number | undefined,
+  // The API refuses this session's turns (outage.ts).
+  outage: undefined as Outage | undefined,
 }
 
 // Background work that wakes the session when it ends: a workflow (ultracode
@@ -322,6 +327,9 @@ export function forgetTurn(): void {
   turnAsks = []
 }
 
+// The lines a turn that failed had been asked about: the question was never read.
+export const lostAsks = (items: readonly QueueItem[]): string[] => askedLines(items).map(i => i.condition)
+
 function askedLines(waiting: readonly QueueItem[]): QueueItem[] {
   return waiting.filter(item => turnAsks.some(piece => WAIT_WHYS.some(why => piece.startsWith(waitAskHead(why, item.condition)))))
 }
@@ -428,7 +436,7 @@ export async function startNext($: EngineInterface, root: string, base: string, 
     const head = await run($, ['git', '-C', worktree, 'rev-parse', 'HEAD'], worktree, 15_000).catch(() => undefined)
     const baseSha = head?.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : undefined
     const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now(), ...(baseSha !== undefined ? { baseSha, defaultRef: base } : {}) }
-    rec = { ...rec, current, retries: 0, wakes: 0 }
+    rec = { ...rec, current, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined }
     await writeLoop($, rec)
     await setView($, root, current)
     await update($, goalAtom, () => newGoal(item.condition, item.check, current.startedAt))
@@ -470,7 +478,7 @@ export async function loopView($: EngineInterface): Promise<LoopView | null> {
 // `drop` forgets it, for a new run. Its worktree and branch stay either way.
 export async function stopLoop($: EngineInterface, root: string, drop = false): Promise<void> {
   const rec = await readLoop($, root)
-  if (rec !== undefined && drop) await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0 })
+  if (rec !== undefined && drop) await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined })
   await update($, goalAtom, () => null)
   await update($, viewAtom, () => null)
 }
@@ -652,7 +660,7 @@ async function finishGoal($: EngineInterface, rec: LoopRecord, { mark, note, eve
   $.ui.toast(`auto-claude: milestone ${mark === 'x' ? 'met' : event}: ${clip(current.condition, 80)}`)
   await update($, goalAtom, () => null)
   await update($, viewAtom, () => null)
-  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0 })
+  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined })
   onFinish?.()
 }
 
@@ -670,7 +678,7 @@ async function finishWait($: EngineInterface, rec: LoopRecord, wait: NonNullable
   $.ui.toast(`auto-claude: milestone waits on \`${clip(wait.after, 60)}\`: ${clip(current.condition, 60)}`)
   await update($, goalAtom, () => null)
   await update($, viewAtom, () => null)
-  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0 })
+  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined })
   onFinish?.()
 }
 

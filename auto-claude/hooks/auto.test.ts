@@ -199,6 +199,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
   on('session.cwd', () => ({ value: w.cwd }))
   on('prompt.compose', () => ({ sections: [] }))
   on('classic.Stop', () => ({}))
+  on('classic.StopFailure', () => ({}))
   on('classic.CwdChanged', () => ({}))
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', (_, e) => ({ text: e.answer }) as never)
@@ -434,6 +435,14 @@ const cmd = ($: Engine, args: string) => $.command.run({ command: 'auto-claude',
 const ready = ($: Engine) => $.tool.call({ tool: 'mcp__auto-claude__auto_plan_ready' } as never)
 const compose = ($: Engine) => $.prompt.compose({ sections: [], text: '', model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
 const turnStart = ($: Engine) => $.turn.start({ text: '', turnId: 't' } as never)
+// One poll of a session that takes every prompt sent to it and does nothing with it.
+async function idleTick($: Engine, w: W) {
+  const before = w.prompts.length
+  await w.clock.advance(TICK)
+  if (w.prompts.length === before) return
+  await turnStart($)
+  await turnEnd($)
+}
 const turnEnd = ($: Engine) => $.turn.complete({ answer: 'waiting', reason: 'answer', turnId: 't', durationMs: 1, isAborted: false } as never)
 
 // Starts a run, plans it and lets the first milestone start (its worktree and kickoff).
@@ -1590,7 +1599,8 @@ describe('the diff judge (1.12.0)', () => {
     expect(activity(w)).toContain('"verdict":"ok"')
   })
 
-  test('diff judge: two unanswered calls are still unsure and hold a diff that touched existing tests (1.73.0)', async ($, on) => {
+  // Three PRs were held in five days for a judge that said nothing (an API error, two empty replies).
+  test('diff judge: a judge that says nothing holds nothing: it is asked again 15 min later, and the PR lands on its answer', { timeoutMs: 60_000 }, async ($, on) => {
     const w = world(on)
     w.github = true
     await planned($, w)
@@ -1599,8 +1609,27 @@ describe('the diff judge (1.12.0)', () => {
     await $.classic.Stop(STOP)
     await w.clock.advance(1_200)
     expect(w.merged).toHaveLength(0)
-    expect(activity(w)).toContain('did not answer')
+    expect(activity(w)).toContain('"action":"later"')
+    // Between the asks nothing is judged or checked again.
+    const checks = w.runs.filter(r => r.includes('auto-verify')).length
+    for (let i = 0; i < 28; i++) await w.clock.advance(TICK)
     expect(w.completes.filter(n => n === 4000)).toHaveLength(2)
+    expect(w.runs.filter(r => r.includes('auto-verify')).length).toBe(checks)
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(1)
+    expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
+  })
+
+  test('diff judge: one that stays silent for 4 h still holds the PR for a person', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await planned($, w)
+    gate(w, '{"verdict": "ok", "reason": "implements f"}')
+    w.emptyReply = 1000
+    await $.classic.Stop(STOP)
+    for (let i = 0; i < 52; i++) await w.clock.advance(5 * MIN)
+    expect(w.merged).toHaveLength(0)
+    expect(w.notifies.some(n => n.includes('held:') && n.includes('did not answer'))).toBe(true)
   })
 })
 
@@ -1943,12 +1972,123 @@ describe('the watchdog (P2, P4, P5)', () => {
     await w.clock.advance(30 * MIN)
     expect(wakes()).toHaveLength(1)
     await turnEnd($)
-    for (let i = 0; i < 60; i++) await w.clock.advance(TICK)
+    for (let i = 0; i < 60 && !w.adds.at(-1)!.includes(WT2); i++) await idleTick($, w)
     expect(wakes()).toHaveLength(3)
     // Still nothing after the third: the milestone is blocked and the next one starts.
     expect(w.files.get(GOALS)).toMatch(/- \[!\] add\(\) returns a\+b .*did not work on it after 3 prompts/)
     expect(w.adds.at(-1)).toContain(WT2)
     expect(w.notifies.some(n => n.includes('blocked: add() returns a+b') && n.includes('going on'))).toBe(true)
+  })
+
+  // ArtifactNet-TT and intrect-platform, 2026-12-30T17:13Z: a prepaid balance ran out, every turn ended in a
+  // 402, nine milestones were blocked in a row and a planning run stopped, over 6.2 h.
+  const REFUSED = 'API Error: 402 OpenGateway: Your account has no available balance. The API key is suspended for billing'
+  const refuse = async ($: Engine, error = 'unknown', text = REFUSED) => {
+    await turnStart($)
+    await $.classic.StopFailure({ error, last_assistant_message: text } as never)
+    await $.turn.complete({ answer: '', reason: 'error', turnId: 't', durationMs: 1, isAborted: false } as never)
+  }
+
+  test('a refused API blocks nothing for 6 h: the same milestone is tried every 15 min, the person hears once, and it goes on when the API answers', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await refuse($)
+    let seen = w.prompts.length
+    for (let i = 0; i < 6 * 120; i++) {
+      await w.clock.advance(TICK)
+      if (w.prompts.length > seen) await refuse($)
+      seen = w.prompts.length
+    }
+    const tried = w.prompts.filter(p => p.includes('the API refused the last turn'))
+    // At 1 and 6 min, then every 15 min or so.
+    expect(tried.length).toBeGreaterThan(20)
+    expect(tried.length).toBeLessThan(28)
+    expect(tried.every(p => p.includes('Milestone #1'))).toBe(true)
+    expect(w.files.get(GOALS)).toBe(QUEUE)
+    expect(w.adds).toHaveLength(1)
+    expect(w.notifies.filter(n => n.includes('the API refuses every turn') && n.includes('This one needs you'))).toHaveLength(1)
+    expect(w.notifies.some(n => n.includes('blocked:'))).toBe(false)
+    expect((await cmd($, 'status')).text).toContain('the API refuses every turn')
+    expect(w.files.get('/repo/.claude/auto-activity.log')).toContain('"state":"api-down"')
+    // The balance is back: the next turn answers, and the milestone is judged as ever.
+    await turnStart($)
+    await turnEnd($)
+    expect(w.notifies.some(n => n.includes('the API answers again after 6'))).toBe(true)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    expect(w.files.get(GOALS)).toContain('- [x] add() returns a+b')
+  })
+
+  test('one failed turn counts once whether StopFailure or turn.complete comes first, and an answer cut at its length is no outage', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const errors = () => (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"event":"api-error"')).length
+    await refuse($, 'overloaded', 'API Error: 529 Overloaded')
+    expect(errors()).toBe(1)
+    // A passing error is not told at once.
+    expect(w.notifies.some(n => n.includes('the API refuses'))).toBe(false)
+    await turnStart($)
+    await $.turn.complete({ answer: '', reason: 'error', turnId: 't', durationMs: 1, isAborted: false } as never)
+    await $.classic.StopFailure({ error: 'overloaded', error_details: 'busy' } as never)
+    expect(errors()).toBe(2)
+    await turnStart($)
+    await $.classic.StopFailure({ error: 'max_output_tokens' } as never)
+    await $.turn.complete({ answer: 'x', reason: 'answer', turnId: 't', durationMs: 1, isAborted: false } as never)
+    expect(errors()).toBe(2)
+    expect((await cmd($, 'status')).text).not.toContain('the API refuses')
+  })
+
+  test('a planning run whose turns the API refuses is not stopped after three reminders', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await refuse($)
+    let seen = w.prompts.length
+    for (let i = 0; i < 240; i++) {
+      await w.clock.advance(TICK)
+      if (w.prompts.length > seen) await refuse($)
+      seen = w.prompts.length
+    }
+    expect((await cmd($, 'status')).text).not.toContain('no plan was accepted')
+    expect(w.prompts.filter(p => p.includes('Reminder')).length).toBeGreaterThan(5)
+  })
+
+  // ArtifactNet-TT, 2026-12-30T10:41Z: after an interrupt the session held its queue; no wake opened a turn,
+  // and three milestones were blocked in 38 min.
+  test('prompts no turn opens for block nothing: told once, then tried hourly, and wakes count again once a turn opens', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await turnEnd($)
+    for (let i = 0; i < 360; i++) await w.clock.advance(TICK)
+    expect(w.files.get(GOALS)).toBe(QUEUE)
+    expect(w.adds).toHaveLength(1)
+    expect(w.notifies.filter(n => n.includes("opens no turn for the run's prompts"))).toHaveLength(1)
+    expect(w.prompts.filter(p => p.includes('the session sat idle')).length).toBeLessThan(8)
+  })
+
+  // ArtifactNet, 2026-12-29T15:53Z: woken as idle 6 s after a tool call, four milestones blocked under work.
+  test('a session whose tools are called is at work though the driver saw no turn begin', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await turnEnd($)
+    for (let i = 0; i < 60; i++) {
+      await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
+      await w.clock.advance(TICK)
+    }
+    expect(w.prompts.filter(p => p.includes('the session sat idle'))).toHaveLength(0)
+    expect(w.files.get(GOALS)).toBe(QUEUE)
+  })
+
+  test('a second milestone in a row the session does nothing with stops the run and stays open', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    for (let i = 0; i < 160; i++) await idleTick($, w)
+    expect(w.files.get(GOALS)).toMatch(/- \[!\] add\(\) returns a\+b/)
+    expect(w.files.get(GOALS)).toContain('- [ ] sub() returns a-b')
+    expect((await cmd($, 'status')).text).toContain('the milestone before it ended the same way')
   })
 
   test('a stop being judged or a retry being armed is not quiet', async ($, on) => {
@@ -2232,10 +2372,11 @@ describe('the watchdog (P2, P4, P5)', () => {
   test('an idle session never rests long and is never asked to check status: woken, then its milestone blocked', { timeoutMs: 30_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
-    // The session does nothing with its milestone: woken at 1, 3 and 6 min, blocked at 12, the next one started.
-    for (let i = 0; i < 26; i++) await w.clock.advance(TICK)
+    // The session takes each prompt and does nothing with its milestone: three wakes, then blocked, the next one started.
+    for (let i = 0; i < 60 && !w.adds.at(-1)!.includes(WT2); i++) await idleTick($, w)
     expect(w.prompts.filter(p => p.includes('the session sat idle'))).toHaveLength(3)
     expect(w.adds.at(-1)).toContain(WT2)
+    await w.clock.advance(1_200)
     expect(w.prompts.at(-1)).toContain('Milestone #2')
     for (const n of w.notifies) expect(n).not.toContain('/auto-claude status')
   })

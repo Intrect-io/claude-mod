@@ -47,6 +47,9 @@ export type ShipItem = {
   askedAt?: number
   // The repair of a broken deploy: it ships ahead of every stacked milestone.
   repair?: boolean
+  // Times the diff judge gave no answer (an API error, an empty reply), and when it is asked again.
+  judgeMisses?: number
+  judgeAgainAt?: number
   // awaiting-human: the protected files its diff touches.
   protectedFiles?: string[]
   // A PR the run did not build, shipped as it is (1.25.0): 'plan' for a queue
@@ -173,6 +176,9 @@ export type AutoRecord = {
   // many in a row share it: two in a row stop the run (a cause the whole run shares).
   holdCause?: string
   holdStreak?: number
+  // Milestones blocked in a row because the session did nothing with them: a second one
+  // stops the run, since every later milestone meets the same session.
+  idleBlocks?: number
   note?: string
   // The phase a stopped run was in, so resume goes back to it (planning stays planning).
   pausedPhase?: AutoPhase
@@ -326,8 +332,11 @@ export type LoopRecord = {
   seq: number
   retries: number
   current?: LoopCurrent
-  // Continue prompts the watchdog sent for the current goal while the session sat idle.
+  // Continue prompts for the current goal that the session took (a turn opened) and did nothing with.
   wakes?: number
+  // When the last continue prompt was sent, and how many in a row no turn ever opened for.
+  wakeAt?: number
+  untaken?: number
 }
 
 export type NodeState = 'pending' | 'waiting' | 'building' | 'push' | 'ci' | 'fixing' | 'merged' | 'approved' | 'held' | 'awaiting-human' | 'blocked'

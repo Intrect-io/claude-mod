@@ -275,6 +275,8 @@ export type StallFacts = {
   // Ticks of the owner failed in a row, and the last error, once that is a streak.
   tickFails?: number
   tickError?: string
+  // The API refuses the session's turns: since when, and what it says.
+  outage?: { since: number; text: string }
 }
 
 // A run still planning is reminded PLAN_QUIET_MS after a turn of the model ended
@@ -364,7 +366,7 @@ const ago = (now: number, at: number) => `${Math.max(0, Math.round((now - at) / 
 
 // What keeps a run from moving, by kind, for the status line's short label
 // (live.ts) as well as the sentence in /auto-claude status and the idle tell.
-export type StallKind = 'orphaned' | 'tick-fails' | 'plan-overdue' | 'ship-stuck' | 'session-quiet' | 'ci-stuck' | 'idle'
+export type StallKind = 'orphaned' | 'tick-fails' | 'api-down' | 'plan-overdue' | 'ship-stuck' | 'session-quiet' | 'ci-stuck' | 'idle'
 export type Stall = { kind: StallKind; text: string; ms?: number; pr?: number }
 
 export function diagnose(r: AutoRecord, f: StallFacts): string | undefined {
@@ -378,6 +380,7 @@ export function stallOf(r: AutoRecord, f: StallFacts): Stall | undefined {
     return { kind: 'orphaned', ms: f.now - beat, text: `orphaned: the session running it (${r.sessionId.slice(0, 8)}) last ticked ${ago(f.now, beat)}, so nothing moves; /auto-claude resume here to go on` }
   }
   if (f.tickFails !== undefined) return { kind: 'tick-fails', text: `every tick fails (${f.tickFails} in a row), so nothing moves: ${(f.tickError ?? '').slice(0, 200)}` }
+  if (f.outage !== undefined) return { kind: 'api-down', ms: f.now - f.outage.since, text: f.outage.text }
   // phaseAt is when planning began or was last reminded: a reminder already
   // sent, or the first one's wait run out, means the plan is overdue.
   const since = r.phaseAt ?? r.startedAt
