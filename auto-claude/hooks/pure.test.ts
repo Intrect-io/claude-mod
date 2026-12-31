@@ -1394,6 +1394,33 @@ describe('write-time guards (1.22.0)', () => {
     expect(no(`cd ${WT} && python3 - <<'E'\nopen("src/a.py","w").write(x.replace(").replace(", ""))\nE`)).toBeUndefined()
   })
 
+  test('a program is held to what it writes: a path it reads, compares or takes modules from is none, and a base folder is followed', () => {
+    const py = (body: string) => bashWriteRefusal(`python3 - <<'E'\n${body}\nE`, P, WT, '/home/me')
+    expect(py(`t = open('/repo/goals.md', encoding='utf-8').read()\nopen('/tmp/x', 'w').write(t)`)).toBeUndefined()
+    expect(py(`p = '/repo/goals.md'\nl = [x for x in open(p) if 'src/a.py' in x]\nPath('/tmp/x').write_text(l[0])`)).toBeUndefined()
+    expect(py(`import sys; sys.path.insert(0, '/repo/lib')\nPath('/tmp/x').write_text('a'.replace('/repo/a', 'b'))`)).toBeUndefined()
+    expect(py(`M = Path.home() / '.cache/m'\np = M / 'x.md'\np.write_text(Path('/repo/goals.md').read_text())`)).toBeUndefined()
+    expect(py(`R = Path('/repo')\nopen('/tmp/x', 'w').write((R / 'goals.md').read_text())`)).toBeUndefined()
+    expect(py(`import shutil; shutil.copy('/repo/a', '/tmp/a')`)).toBeUndefined()
+    expect(py(`R = Path('/repo')\n(R / 'goals.md').write_text('x')`)).toContain('worktree')
+    expect(py(`p = '/repo/goals.md'\nt = open(p).read()\nopen(p, 'w').write(t)`)).toContain('worktree')
+    expect(py(`def ed(p, a, b): open(p, 'w').write(open(p).read().replace(a, b))\ned('/repo/goals.md', 'x', 'y')`)).toContain('worktree')
+    expect(py(`import os; os.replace('/tmp/a', '/repo/a')`)).toContain('worktree')
+    expect(py(`import shutil; shutil.copy('/tmp/a', '/repo/a')`)).toContain('worktree')
+  })
+
+  test('a script given to bash or eval is read where it runs, and touch writes', () => {
+    const no = (cmd: string) => bashWriteRefusal(cmd, P, WT, '/home/me')
+    expect(no(`bash -c 'cd /tmp && echo x > a'`)).toBeUndefined()
+    expect(no(`touch -d '1 day ago' -r /repo/ref /tmp/a`)).toBeUndefined()
+    expect(no(`bash -c 'cd /repo && bash -c "echo x > a"'`)).toContain('which is /repo/a')
+    expect(no(`D=/repo; bash -c "echo x > $D/a"`)).toContain('worktree')
+    expect(no(`eval 'cd /repo'; echo x > a`)).toContain('worktree')
+    expect(no('touch /repo/a')).toContain('worktree')
+    expect(no('D=$(cd /repo && echo x > a); true')).toContain('worktree')
+    expect(no('cd /tmp; echo x > $PWD/a; D=$(pwd); echo y > $D/b')).toBeUndefined()
+  })
+
   test('following the shell hides no write into the main checkout', () => {
     const no = (cmd: string, cwd = WT) => bashWriteRefusal(cmd, P, cwd, '/home/me')
     expect(no('cd /repo && echo x > notes.txt')).toContain('which is /repo/notes.txt')

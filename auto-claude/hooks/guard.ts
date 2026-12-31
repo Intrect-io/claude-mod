@@ -4,8 +4,8 @@
 // are the first.
 
 import { globToRegExp, protectedHits } from './verify'
-import { commandOf, heredocs, lex, segmentsOf, shellWrites, stripPrefix } from './shell'
-import type { Tok } from './shell'
+import { CODE_INTERPRETERS, commandOf, heredocs, pathsOf, segEffects, segKey, segmentsOf, SHELLS, shellWrites, stepsOf, stripPrefix } from './shell'
+import type { Seg } from './shell'
 
 export type GuardContext = {
   repoRoot: string
@@ -231,113 +231,222 @@ export function protectedBashWrite(command: string, ctx: ProtectedContext): stri
 }
 
 // A write a command makes, with where it lands: `path` absolute, or undefined when the text does
-// not say (a name the shell computes).
+// not say (a name the shell or the program computes).
 export type Landed = { raw: string; path: string | undefined }
 
 const NAME = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g
 const COMPUTED = /[$`]/
+const SUBSTITUTION = /\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`/g
 // host:path of rsync and scp is another machine's.
 const REMOTE = /^(?:[\w.-]+@)?[\w.-]+:/
-const INTERPRETER = /^(?:python[\d.]*|node|bun|deno|ruby|perl)$/
 // A quoted literal of a program that is no path: a piece of code, an operator.
 const NO_PATH = /[()[\]\\'"<>|;=]/
 const MAX_READINGS = 64
+const MAX_DEPTH = 4
 
-const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
+// `seen`: the commands read since the folder or a variable last changed; read again they add nothing.
+type Shell = { dir: string | undefined; vars: Map<string, readonly string[]>; seen: Set<string> }
+
+// Whether the text around a place in a program (what stands before and after it) only reads it.
+function readHere(before: string, after: string): boolean {
+  return (
+    (/\bopen\(\s*$/.test(before) && /^\s*(?:,\s*(?:(?:encoding|errors|newline)\s*=[^,)]*|(?:mode\s*=\s*)?(['"])r[bt]?\1)\s*)*\)/.test(after)) ||
+    /^\s*\.(?:read_text|read_bytes|exists|is_file|is_dir|stat|glob|rglob|iterdir)\b/.test(after) ||
+    /^\s+(?:not\s+)?in\b/.test(after) ||
+    /\bpath\.(?:insert|append)\([^)\n]*$/.test(before) ||
+    (/\bshutil\.copy\w*\(\s*$/.test(before) && /^\s*,/.test(after)) ||
+    /\.(?:startswith|endswith|split|count|index|find)\(\s*$/.test(before) ||
+    // str.replace takes two texts; os.replace and Path.replace move a file.
+    (!/\bos\.replace\([^)\n]*$/.test(before) && ((/\.replace\(\s*$/.test(before) && /^\s*,/.test(after)) || /\.replace\([^)\n]*,\s*$/.test(before)))
+  )
+}
+
+const AROUND = 120
+
+// The folder a program's name stands for, where one line gives it: `m = Path("/a")`, `m = "/a"`,
+// `m = Path.home() / "a"` (as `~/a`). A name given twice stands for nothing.
+function folderOf(name: string, code: string): string | undefined {
+  const given = [...code.matchAll(new RegExp(`(?:^|[\\n;])\\s*${name}\\s*=(?!=)\\s*([^\\n;]*)`, 'g'))].map(m => m[1]!.trim())
+  if (given.length !== 1) return undefined
+  const m = /^(?:(Path\.home\(\)\s*\/)\s*|(?:pathlib\.)?Path\(\s*)?(['"])([^'"]+)\2\s*\)?$/.exec(given[0]!)
+  return m === null ? undefined : m[1] !== undefined ? `~/${m[3]}` : m[3]
+}
+
+// How a program uses a path it names: it only reads it, it joins it to a folder (`base / "a.txt"`;
+// `folder` undefined where the text does not name it), or it may write it. A name the path is given
+// to is followed one step.
+type Use = { does: 'read' | 'write' } | { does: 'join'; folder: string | undefined }
+
+function useOf(literal: string, code: string): Use {
+  let use: Use = { does: 'read' }
+  for (const q of ["'", '"']) {
+    for (let at = code.indexOf(q + literal + q); at !== -1; at = code.indexOf(q + literal + q, at + 1)) {
+      let before = code.slice(Math.max(0, at - AROUND), at).replace(/[rbuf]$/, '')
+      let after = code.slice(at + literal.length + 2, at + literal.length + 2 + AROUND)
+      if (/\bPath\(\s*$/.test(before) && /^\s*\)/.test(after)) {
+        before = before.replace(/(?:\bpathlib\.)?\bPath\(\s*$/, '')
+        after = after.replace(/^\s*\)/, '')
+      }
+      if (readHere(before, after)) continue
+      if (/\bPath\.home\(\)\s*\/\s*$/.test(before)) {
+        use = { does: 'join', folder: '~' }
+        continue
+      }
+      if (/(?:[\w)\]]\s*\/|\bjoin\([^()]*,)\s*$/.test(before)) {
+        // `(base / "a.txt").read_text()`
+        if (/\([^()]*$/.test(before) && readHere('', after.replace(/^\s*\)/, ''))) continue
+        const base = /([A-Za-z_]\w*)\s*\/\s*$/.exec(before)?.[1]
+        use = { does: 'join', folder: base === undefined ? undefined : folderOf(base, code) }
+        continue
+      }
+      const name = /(?:^|[\n;])\s*([A-Za-z_]\w*)\s*=\s*$/.exec(before)?.[1]
+      if (name === undefined || !/^\s*(?:$|[\n;#])/.test(after)) return { does: 'write' }
+      const uses = [...code.matchAll(new RegExp(`(?<![\\w.])${name}(?!\\w|\\s*=[^=])`, 'g'))]
+      // `name / "a.txt"` is judged where "a.txt" stands.
+      const harmless = (from: string, to: string) => readHere(from, to) || /^\s*\/\s*[rbuf]?['"]/.test(to)
+      if (!uses.every(m => harmless(code.slice(Math.max(0, m.index - AROUND), m.index), code.slice(m.index + name.length, m.index + name.length + AROUND)))) return { does: 'write' }
+    }
+  }
+  return use
+}
 
 // What a command writes, read in order, as the shell would: `cd`, a subshell's own folder,
 // `~`, and variables the command itself sets to a literal, a list (`for f in a b`) or mktemp.
-// Before 1.79.0 none of these were followed, and of 206 writes refused in five days (2026-12-26 to
-// 31) most went to the scratch folder or the very worktree the refusal asked for.
+// Before 1.79.0 none of these were followed, and of the 188 writes refused in five days
+// (2026-12-26 to 31) 160 went to a scratch folder or to the very worktree the refusal asked for.
 export function landedWrites(command: string, cwd: string, home: string | undefined): Landed[] {
-  const out: Landed[] = []
-  const vars = new Map<string, readonly string[]>(home === undefined ? [] : [['HOME', [home]]])
-  let dir: string | undefined = cwd
-  const scopes: (string | undefined)[] = []
-  const docs = heredocs(command)
-  const code = [...docs.code]
-
+  const out = new Map<string, Landed>()
   const tilde = (w: string) => (home !== undefined && /^~(?=\/|$)/.test(w) ? home + w.slice(1) : w)
-  const expand = (text: string): string[] => {
-    let readings = [text]
-    for (const name of new Set([...text.matchAll(NAME)].map(m => (m[1] ?? m[2])!))) {
-      const values = vars.get(name)
-      if (values === undefined) continue
-      const one = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'g')
-      readings = readings.flatMap(r => values.map(v => r.replace(one, () => v))).slice(0, MAX_READINGS)
-    }
-    return readings
-  }
-  const land = (raw: string, at: string | undefined): Landed => {
+  const land = (raw: string, at: string | undefined): string | undefined => {
     const p = tilde(raw)
-    if (COMPUTED.test(p) || (!p.startsWith('/') && at === undefined)) return { raw, path: undefined }
-    return { raw, path: lexicalPath(p, at ?? '/') }
+    return COMPUTED.test(p) || (!p.startsWith('/') && at === undefined) ? undefined : lexicalPath(p, at ?? '/')
   }
-  const take = (text: string, prog: string, at: string | undefined) => {
-    for (const w of shellWrites(text)) {
-      if ((prog === 'rsync' || prog === 'scp') && REMOTE.test(w)) continue
-      if (INTERPRETER.test(prog) && NO_PATH.test(w)) continue
-      out.push(land(w, at))
+  const add = (raw: string, path: string | undefined) => {
+    const key = path ?? `?${raw}`
+    if (!out.has(key)) out.set(key, { raw, path })
+  }
+  // The readings of a list of words, each variable the same in all of them.
+  const readings = (words: readonly string[], vars: Shell['vars']): string[][] => {
+    const names = new Set(words.flatMap(w => (w.includes('$') ? [...w.matchAll(NAME)].map(m => (m[1] ?? m[2])!) : [])))
+    let sets: Record<string, string>[] = [{}]
+    for (const name of names) {
+      const values = vars.get(name)
+      if (values !== undefined) sets = sets.flatMap(s => values.map(v => ({ ...s, [name]: v }))).slice(0, MAX_READINGS)
+    }
+    if (names.size === 0) return [[...words]]
+    return sets.map(s => words.map(w => (w.includes('$') ? w.replace(NAME, (all, a?: string, b?: string) => s[(a ?? b)!] ?? all) : w)))
+  }
+  const program = (code: string, writes: readonly string[], at: string | undefined) => {
+    for (const w of writes) {
+      if (NO_PATH.test(w)) continue
+      const use = useOf(w, code)
+      if (use.does === 'write') add(w, land(w, at))
+      else if (use.does === 'join') add(w, use.folder === undefined ? undefined : land(`${use.folder}/${w}`, at))
     }
   }
 
-  const run = (toks: Tok[]) => {
-    const words = toks.flatMap(t => (t.word === undefined ? [] : [t.word]))
-    if (words.length === 0 && toks.length === 0) return
-    const { assigns, rest } = stripPrefix(words)
-    if (words[0] === 'for' && words[2] === 'in') {
-      const list = words.slice(3).flatMap(expand)
-      if (list.length > 0 && !list.some(v => COMPUTED.test(v))) vars.set(words[1]!, list.map(tilde).slice(0, MAX_READINGS))
-      else vars.delete(words[1]!)
+  const read = (text: string, shell: Shell, depth: number): void => {
+    if (depth > MAX_DEPTH) return
+    const docs = heredocs(text)
+    const code = [...docs.code]
+    const scopes: Shell[] = []
+    const inner = (w: string): string =>
+      w.includes('$(') || w.includes('`')
+        ? w.replace(SUBSTITUTION, (_, a?: string, b?: string) => {
+            const text = a ?? b ?? ''
+            if (fresh(shell, `$${text}`)) read(text, { dir: shell.dir, vars: new Map(shell.vars), seen: new Set() }, depth + 1)
+            return '$()'
+          })
+        : w
+    for (const step of stepsOf(docs.text)) {
+      if (step === '(') scopes.push({ dir: shell.dir, vars: new Map(shell.vars), seen: new Set() })
+      else if (step === ')') {
+        const outer = scopes.pop()
+        if (outer !== undefined) Object.assign(shell, outer)
+      } else one(step, shell, depth, code, inner)
+    }
+    for (const body of code) program(body, shellWrites(`python3 - <<'CODE_END'\n${body}\nCODE_END`), shell.dir)
+  }
+
+  const fresh = (shell: Shell, key: string): boolean => !shell.seen.has(key) && shell.seen.add(key) !== undefined
+  const setVar = (shell: Shell, name: string, values: readonly string[] | undefined) => {
+    if (shell.vars.get(name)?.join('\0') === values?.join('\0')) return
+    if (values === undefined) shell.vars.delete(name)
+    else shell.vars.set(name, values)
+    shell.seen.clear()
+  }
+  const goTo = (shell: Shell, dir: string | undefined) => {
+    if (shell.dir !== dir) shell.seen.clear()
+    shell.dir = dir
+  }
+
+  const one = (seg: Seg, shell: Shell, depth: number, code: string[], inner: (w: string) => string) => {
+    // A program that takes the next heredoc is not the one before it, though it reads the same.
+    if (!fresh(shell, segKey(seg)) && code.length === 0) return
+    const { assigns, rest } = stripPrefix(seg.words)
+    if (seg.words[0] === 'for' && seg.words[2] === 'in') {
+      const list = readings(seg.words.slice(3).map(inner), shell.vars).flat()
+      if (list.length > 0 && !list.some(v => COMPUTED.test(v))) setVar(shell, seg.words[1]!, list.map(tilde).slice(0, MAX_READINGS))
+      else setVar(shell, seg.words[1]!, undefined)
       return
     }
-    const { prog, args } = commandOf(words)
     if (rest.length === 0) {
       for (const [name, value] of assigns) {
-        const got = /^\$\(\s*mktemp\b[^)]*\)$/.test(value) ? ['/tmp/mktemp'] : expand(value).map(tilde)
-        if (got.some(v => COMPUTED.test(v))) vars.delete(name)
-        else vars.set(name, got)
+        const got = /^\$\(\s*mktemp\b[^)]*\)$/.test(value) ? ['/tmp/mktemp'] : /^\$\(\s*pwd\s*\)$/.test(value) && shell.dir !== undefined ? [shell.dir] : readings([inner(value)], shell.vars).map(r => tilde(r[0]!))
+        setVar(shell, name, got.some(v => COMPUTED.test(v)) ? undefined : got)
       }
     }
+    const place = (to: string): string | undefined => {
+      const got = readings([inner(to)], here()).map(r => r[0]!)
+      return got.length === 1 ? land(got[0]!, shell.dir) : undefined
+    }
+    const here = () => (shell.dir === undefined ? shell.vars : new Map([...shell.vars, ['PWD', [shell.dir]]]))
+    const { prog, args } = commandOf(seg.words)
     if (prog === 'cd' || prog === 'pushd') {
       const to = args.find(a => !a.startsWith('-') || a === '-')
-      const got = to === undefined ? (home === undefined ? [] : [home]) : to === '-' ? [] : expand(to)
-      dir = got.length === 1 ? land(got[0]!, dir).path : undefined
+      goTo(shell, to === undefined ? home : to === '-' ? undefined : place(to))
       return
     }
     if (prog === 'popd') {
-      dir = undefined
+      goTo(shell, undefined)
       return
     }
-    let at = dir
-    if (prog === 'git') {
-      const c = rest.indexOf('-C')
-      if (c > 0 && rest[c + 1] !== undefined) {
-        const got = expand(rest[c + 1]!)
-        at = got.length === 1 ? land(got[0]!, dir).path : undefined
-      }
+    const names = seg.redirects.map(r => r.target)
+    if (names.length === 0 && seg.words.length > 0 && QUIET.has(prog) && !seg.words.some(w => COMPUTED.test(w))) return
+    const vars = [...seg.words, ...names].some(w => w.includes('PWD')) ? here() : shell.vars
+    const c = prog === 'git' ? rest.indexOf('-C') : -1
+    const at = c > 0 && rest[c + 1] !== undefined ? place(rest[c + 1]!) : shell.dir
+    const script = SHELLS.has(prog) ? args.findIndex(a => /^-[A-Za-z]*c$/.test(a)) : -1
+    const runs = prog === 'eval' ? args.join(' ') : script === -1 ? undefined : args[script + 1]
+    if (runs !== undefined) {
+      for (const [t] of readings([runs], vars)) read(t!, prog === 'eval' ? shell : { dir: shell.dir, vars: new Map(shell.vars), seen: new Set() }, depth + 1)
     }
-    for (const text of expand(toks.map(t => (t.word === undefined ? t.op : quote(t.word))).join(' '))) take(text, prog, at)
-    if (INTERPRETER.test(prog) && code.length > 0 && (args.length === 0 || args.includes('-') || args.every(a => a.startsWith('-')))) take(`${prog} - <<'CODE_END'\n${code.shift()}\nCODE_END`, prog, at)
+    const words = runs === undefined ? seg.words.map(inner) : []
+    const targets = names.map(inner)
+    for (const reading of readings([...words, ...targets], vars)) {
+      const said: Seg = { words: reading.slice(0, words.length), redirects: seg.redirects.map((r, i) => ({ op: r.op, target: reading[words.length + i]! })), funcs: [] }
+      if (CODE_INTERPRETERS.has(prog)) {
+        for (const r of said.redirects) if (r.target !== '/dev/null') add(r.target, land(r.target, at))
+        const said2 = commandOf(said.words).args
+        const k = said2.findIndex(a => /^-[A-Za-z]*[ceE]$/.test(a) || a === '--eval')
+        if (prog === 'perl') for (const w of pathsOf(segEffects({ ...said, redirects: [] }, depth))) add(w, land(w, at))
+        else if (k !== -1) program(said2[k + 1] ?? '', pathsOf(segEffects({ ...said, redirects: [] }, depth)), at)
+        continue
+      }
+      for (const w of pathsOf(segEffects(said, depth))) if (!((prog === 'rsync' || prog === 'scp') && REMOTE.test(w))) add(w, land(w, at))
+    }
+    if (CODE_INTERPRETERS.has(prog) && code.length > 0 && args.every(a => a.startsWith('-'))) {
+      const body = code.shift()!
+      program(body, shellWrites(`python3 - <<'CODE_END'\n${body}\nCODE_END`), at)
+    }
   }
 
-  let toks: Tok[] = []
-  const flush = () => {
-    run(toks)
-    toks = []
-  }
-  for (const t of lex(docs.text)) {
-    if (t.op === '(' || t.op === ')') {
-      flush()
-      if (t.op === '(') scopes.push(dir)
-      else if (scopes.length > 0) dir = scopes.pop()
-    } else if (t.op !== undefined && /^(?:\n|;|&&?|\|\|?)$/.test(t.op)) flush()
-    else toks.push(t)
-  }
-  flush()
-  for (const body of code) take(`python3 - <<'CODE_END'\n${body}\nCODE_END`, 'python3', dir)
-  return out
+  read(command, { dir: cwd, vars: new Map(home === undefined ? [] : [['HOME', [home]]]), seen: new Set() }, 0)
+  return [...out.values()]
 }
+
+// Programs that write no file without a redirect: most of what a long command holds.
+const QUIET: ReadonlySet<string> = new Set(['', 'echo', 'printf', 'cat', 'ls', 'grep', 'head', 'tail', 'wc', 'true', 'false', 'test', '[', 'sleep', 'date'])
 
 // Whether the text names a place in the main checkout, outside the milestone's worktree.
 function namesMain(command: string, ctx: ProtectedContext, home: string | undefined): boolean {
@@ -357,12 +466,13 @@ export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCw
   const g: GuardContext = { repoRoot: ctx.repoRoot, worktree: ctx.worktree, extraDeny: [], caseInsensitive: ctx.caseInsensitive }
   const base = shellCwd.startsWith('/') ? shellCwd : ctx.worktree
   const landed = landedWrites(command, base, home)
+  let names: boolean | undefined
   for (const w of landed) {
-    const why = w.path !== undefined ? checkPath(w.path, g) : namesMain(command, ctx, home) ? checkPath(ctx.repoRoot, g) : undefined
+    const why = w.path !== undefined ? checkPath(w.path, g) : (names ??= namesMain(command, ctx, home)) ? checkPath(ctx.repoRoot, g) : undefined
     if (why !== undefined) return `${why} (the command writes ${w.raw}${w.path === undefined ? ', whose place it computes, and names the main checkout' : w.path === w.raw ? '' : `, which is ${w.path}`})`
   }
   const writes = shellWrites(command)
-  return protectedWrite(landed.flatMap(w => (w.path === undefined ? [] : [w.path])), ctx) ?? protectedWrite(writes.map(p => lexicalPath(p, base)), ctx) ?? protectedWrite(writes, ctx)
+  return protectedWrite([...new Set([...landed.flatMap(w => (w.path === undefined ? [] : [w.path])), ...writes.map(p => lexicalPath(p, base)), ...writes])], ctx)
 }
 
 // Programs that only read their arguments; a pattern in them is text, not a command run.

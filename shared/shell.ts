@@ -71,8 +71,8 @@ export function stripPrefix(words: readonly string[]): { assigns: [string, strin
 export type Tok = { op?: string; word?: string }
 export type Seg = { words: string[]; redirects: { op: string; target: string }[]; funcs: string[] }
 
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash'])
-const CODE_INTERPRETERS = new Set(['python', 'python3', 'node', 'bun', 'deno', 'ruby', 'perl'])
+export const SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'dash'])
+export const CODE_INTERPRETERS: ReadonlySet<string> = new Set(['python', 'python3', 'node', 'bun', 'deno', 'ruby', 'perl'])
 
 // Heredocs, found the way a shell finds them: `<<` (or `<<-`) outside quotes and not part of `<<<`, a
 // delimiter (bare, quoted or backslashed), and a body that ends at a line that is exactly the delimiter
@@ -269,9 +269,13 @@ const isRedirect = (op: string) => /^\d*(?:>>?|>\||<|<>)&?$|^&>>?$/.test(op) && 
 
 const SEPARATORS = new Set(['\n', ';', '&&', '||', '|', '&', '(', ')'])
 
-export function segmentsOf(cmd: string): Seg[] {
-  const toks = lex(inlineHeredocs(cmd))
-  const segs: Seg[] = []
+// The simple commands of a text and the parentheses around them, in order, so that a reader can
+// follow where a subshell begins and ends.
+export type Step = Seg | '(' | ')'
+
+export function stepsOf(text: string): Step[] {
+  const toks = lex(text)
+  const steps: Step[] = []
   let seg: Seg = { words: [], redirects: [], funcs: [] }
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i]!
@@ -286,14 +290,19 @@ export function segmentsOf(cmd: string): Seg[] {
       seg.words.pop()
       i++
     } else if (t.op !== undefined && SEPARATORS.has(t.op)) {
-      segs.push(seg)
+      steps.push(seg)
+      if (t.op === '(' || t.op === ')') steps.push(t.op)
       seg = { words: [], redirects: [], funcs: [] }
     } else if (t.op !== undefined && t.op.startsWith('<')) {
       if (toks[i + 1]?.word !== undefined) i++
     } else if (t.word !== undefined) seg.words.push(t.word)
   }
-  segs.push(seg)
-  return segs.filter(s => s.words.length + s.redirects.length + s.funcs.length > 0)
+  steps.push(seg)
+  return steps.filter(s => typeof s === 'string' || s.words.length + s.redirects.length + s.funcs.length > 0)
+}
+
+export function segmentsOf(cmd: string): Seg[] {
+  return stepsOf(inlineHeredocs(cmd)).filter((s): s is Seg => typeof s !== 'string')
 }
 
 // The program and its arguments, past assignments, keywords and wrappers (shared with the hidden refusal's
@@ -343,7 +352,7 @@ export type BashEffects = { writes: string[]; intoDir: string[]; removed: string
 
 const SNAPSHOT_FLAG = /^(?:-u|--update|--update-?snapshots?|--updateSnapshot|--snapshot-update)$/
 const TEST_RUNNERS = new Set(['jest', 'vitest', 'pytest', 'mocha'])
-const WRITE_IN_CODE = /['"]w[+b]?['"]|\bwrite(?:_text|_bytes|FileSync|File)?\s*\(|\b(?:os\.)?(?:remove|unlink|rmtree)\s*\(|\bunlinkSync\s*\(|\brmSync\s*\(/
+const WRITE_IN_CODE = /['"]w[+b]?['"]|\bwrite(?:_text|_bytes|FileSync|File)?\s*\(|\b(?:os\.)?(?:remove|unlink|rmtree)\s*\(|\bos\.(?:replace|rename)\s*\(|\bshutil\.(?:copy\w*|move)\s*\(|\bunlinkSync\s*\(|\brmSync\s*\(/
 const CODE_LITERAL = /(['"])([^'"\n]{1,200})\1/g
 
 // Paths a piece of inline code writes or deletes: its quoted literals that look like paths,
@@ -353,18 +362,142 @@ function codeWrites(code: string): string[] {
   return [...code.matchAll(CODE_LITERAL)].map(m => m[2]!).filter(p => /[/.]/.test(p) && !/\s/.test(p) && !/^[a-z]+:\/\//i.test(p))
 }
 
-export function bashEffects(cmd: string, depth = 0): BashEffects {
-  const fx: BashEffects = { writes: [], intoDir: [], removed: [], moved: [], emptied: [], opaque: false, recursiveCopyDest: [] }
-  if (depth > 4) return fx
-  const merge = (o: BashEffects) => {
-    fx.writes.push(...o.writes)
-    fx.intoDir.push(...o.intoDir)
-    fx.removed.push(...o.removed)
-    fx.moved.push(...o.moved)
-    fx.emptied.push(...o.emptied)
-    fx.recursiveCopyDest.push(...o.recursiveCopyDest)
-    fx.opaque ||= o.opaque
+const noEffects = (): BashEffects => ({ writes: [], intoDir: [], removed: [], moved: [], emptied: [], opaque: false, recursiveCopyDest: [] })
+
+function addEffects(fx: BashEffects, o: BashEffects): void {
+  fx.writes.push(...o.writes)
+  fx.intoDir.push(...o.intoDir)
+  fx.removed.push(...o.removed)
+  fx.moved.push(...o.moved)
+  fx.emptied.push(...o.emptied)
+  fx.recursiveCopyDest.push(...o.recursiveCopyDest)
+  fx.opaque ||= o.opaque
+}
+
+// Two simple commands with one key are the same command.
+export const segKey = (seg: Seg): string => [...seg.words, '\u0001', ...seg.redirects.flatMap(r => [r.op, r.target])].join('\u0000')
+
+// What one simple command writes, removes or moves; the paths are as written.
+export function segEffects(seg: Seg, depth = 0): BashEffects {
+  const fx = noEffects()
+  const merge = (o: BashEffects) => addEffects(fx, o)
+  for (const r of seg.redirects) if (r.target !== '/dev/null') fx.writes.push(r.target)
+  const { prog, args } = commandOf(seg.words)
+  const o = ops(args)
+  if ((prog === '' || prog === ':' || prog === 'true') && seg.redirects.some(r => !r.op.includes('>>'))) fx.emptied.push(...seg.redirects.filter(r => !r.op.includes('>>')).map(r => r.target))
+  if (prog === 'tee') fx.writes.push(...o)
+  else if (prog === 'touch') fx.writes.push(...args.filter((a, k) => !a.startsWith('-') && !/^(?:-[a-z]*[drt]|--date|--reference|--time)$/.test(args[k - 1] ?? '')))
+  else if ((prog === 'sed' || prog === 'perl') && inPlace(args)) fx.writes.push(...inPlaceFiles(prog, args))
+  else if (prog === 'find') {
+    const roots = args.slice(0, Math.max(0, args.findIndex(w => w.startsWith('-')) === -1 ? args.length : args.findIndex(w => w.startsWith('-')))).filter(w => w !== '')
+    const k = args.findIndex(w => w === '-exec' || w === '-execdir')
+    if (k !== -1 && /^(sed|perl)$/.test(progName(args[k + 1] ?? '')) && inPlace(args.slice(k + 2))) fx.writes.push(...roots)
+    if (args.includes('-delete') || (k !== -1 && /^(rm|unlink)$/.test(progName(args[k + 1] ?? '')))) fx.removed.push(...roots)
+  } else if (prog === 'truncate') {
+    const files = args.filter((a, k) => !a.startsWith('-') && args[k - 1] !== '-s' && args[k - 1] !== '--size')
+    fx.writes.push(...files)
+    if (args.some((a, k) => (a === '-s' || a === '--size') && args[k + 1] === '0') || args.includes('--size=0') || args.includes('-s0')) fx.emptied.push(...files)
+  } else if (prog === 'dd') {
+    for (const a of args) if (a.startsWith('of=')) fx.writes.push(a.slice(3))
+  } else if (prog === 'cp' || prog === 'mv' || prog === 'install' || prog === 'ln' || prog === 'rsync') {
+    const t = args.findIndex(a => a === '-t' || a === '--target-directory')
+    const destIsDir = (d: string) => d.endsWith('/') || BIN_DIR.test(clean(d).replace(/\/$/, ''))
+    let dest: string | undefined
+    let sources: string[] = []
+    if (t !== -1 && args[t + 1] !== undefined) {
+      dest = args[t + 1]!
+      sources = o.filter(x => x !== dest)
+    } else if (o.length >= 2) {
+      dest = o[o.length - 1]!
+      sources = o.slice(0, -1)
+    }
+    if (dest !== undefined) {
+      const recursive = (prog === 'cp' && args.some(a => /^-[A-Za-z]*[rRa]/.test(a) || a === '--recursive')) || prog === 'rsync'
+      if (destIsDir(dest) || t !== -1) fx.intoDir.push(...sources.map(s => `${dest!.replace(/\/$/, '')}/${basename(s)}`))
+      else if (recursive) fx.recursiveCopyDest.push(dest)
+      else fx.writes.push(dest)
+      if (prog === 'mv') for (const f of sources) fx.moved.push({ from: f, to: dest })
+    }
+  } else if (prog === 'rm' || prog === 'unlink') fx.removed.push(...o)
+  else if (prog === 'git') {
+    const sub = args[0] ?? ''
+    const rest = args.slice(1)
+    const isHead = (r: string | undefined) => r === 'HEAD' || r === '@'
+    if (sub === 'mv') {
+      const g = ops(rest)
+      if (g.length >= 2) {
+        fx.writes.push(g[g.length - 1]!)
+        for (const f of g.slice(0, -1)) fx.moved.push({ from: f, to: g[g.length - 1]! })
+      }
+    } else if (sub === 'rm' && !rest.includes('--cached')) fx.removed.push(...ops(rest))
+    else if (sub === 'checkout') {
+      const dash = rest.indexOf('--')
+      if (dash === -1) {
+        const g = ops(rest)
+        if (g.length >= 2) {
+          if (!isHead(g[0])) fx.writes.push(...g.slice(1))
+        } else if (g.length === 1) fx.opaque = true
+      } else {
+        const rev = ops(rest.slice(0, dash))
+        if (rev.length > 0 && !isHead(rev[0])) fx.writes.push(...rest.slice(dash + 1))
+      }
+    } else if (sub === 'restore') {
+      const staged = rest.includes('--staged') || rest.includes('-S')
+      const worktree = rest.includes('--worktree') || rest.includes('-W')
+      if (staged && !worktree) return fx
+      let source: string | undefined
+      rest.forEach((a, k) => {
+        if (a.startsWith('--source=')) source = a.slice('--source='.length)
+        else if (a === '--source' || a === '-s') source = rest[k + 1]
+      })
+      const paths = rest.filter((a, k) => !a.startsWith('-') && rest[k - 1] !== '--source' && rest[k - 1] !== '-s')
+      if (source !== undefined && !isHead(source)) fx.writes.push(...paths)
+    } else if (['apply', 'am', 'cherry-pick', 'merge', 'pull', 'rebase', 'revert', 'switch'].includes(sub)) fx.opaque = true
+    else if (sub === 'stash' && (rest[0] === 'pop' || rest[0] === 'apply')) fx.opaque = true
+  } else if (SHELLS.has(prog) || prog === 'eval' || prog === 'source' || prog === '.') {
+    const k = args.findIndex(a => /^-[A-Za-z]*c$/.test(a))
+    if (prog === 'eval') merge(bashEffects(args.join(' '), depth + 1))
+    else if (k !== -1 && args[k + 1] !== undefined) merge(bashEffects(args[k + 1]!, depth + 1))
+    else if (o.length > 0) fx.opaque = true
+  } else if (prog === 'xargs') {
+    if (args.some(a => /^(rm|unlink|sed|perl|truncate|tee|cp|mv)$/.test(progName(a)))) fx.opaque = true
+  } else if (prog === 'patch' || prog === 'make' || prog === 'gofmt' || prog === 'rustfmt' || prog === 'black' || prog === 'isort') fx.opaque = true
+  else if (['npm', 'pnpm', 'yarn', 'bun'].includes(prog) && ['install', 'i', 'add', 'ci'].includes(args[0] ?? '')) fx.opaque = true
+  else if ((prog === 'pip' || prog === 'pip3') && args[0] === 'install') fx.opaque = true
+  else if (prog === 'uv' && ['sync', 'pip', 'add'].includes(args[0] ?? '')) fx.opaque = true
+  else if (prog === 'poetry' && ['install', 'add', 'lock'].includes(args[0] ?? '')) fx.opaque = true
+  else if (prog === 'cargo' && ['fmt', 'fix', 'add'].includes(args[0] ?? '')) fx.opaque = true
+  else if (prog === 'go' && ['generate', 'fmt', 'mod'].includes(args[0] ?? '')) fx.opaque = true
+  else if (prog === 'ruff' && (args[0] === 'format' || args.includes('--fix'))) fx.opaque = true
+  else if ((prog === 'prettier' && (args.includes('--write') || args.includes('-w'))) || (prog === 'eslint' && args.includes('--fix')) || (prog === 'biome' && (args[0] === 'format' || args.includes('--write')))) fx.opaque = true
+  else if (CODE_INTERPRETERS.has(prog)) {
+    const inlineAt = args.findIndex(a => /^-[A-Za-z]*[ceE]$/.test(a) || a === '--eval')
+    const first = args.find(a => a === '-' || !a.startsWith('-'))
+    if (inlineAt !== -1) {
+      const w = codeWrites(args[inlineAt + 1] ?? '')
+      fx.writes.push(...w)
+      if (w.length === 0) fx.opaque = true
+    } else if (args[0] === '-m' && TEST_RUNNERS.has(args[1] ?? '')) {
+      // python -m pytest: a test run, not a script
+    } else if (first === '-' || (first !== undefined && (first.includes('/') || /\.(?:py|[cm]?[jt]s|rb|pl)$/.test(first)))) fx.opaque = true
   }
+  const runsTests = TEST_RUNNERS.has(prog) || (['bun', 'npm', 'pnpm', 'yarn', 'npx', 'bunx', 'pnpx'].includes(prog) && args.some(a => a === 'test' || TEST_RUNNERS.has(a))) || (CODE_INTERPRETERS.has(prog) && args[0] === '-m' && TEST_RUNNERS.has(args[1] ?? ''))
+  if (runsTests && args.some(a => SNAPSHOT_FLAG.test(a))) fx.writes.push('__snapshots__/')
+  return fx
+}
+
+// `known` holds what this call already worked out: a long command repeats itself.
+export function bashEffects(cmd: string, depth = 0, known: Map<string, BashEffects> = new Map()): BashEffects {
+  const fx = noEffects()
+  if (depth > 4) return fx
+  const once = (key: string, work: () => BashEffects): BashEffects => {
+    const had = known.get(key)
+    if (had !== undefined) return had
+    const got = work()
+    known.set(key, got)
+    return got
+  }
+  const merge = (o: BashEffects) => addEffects(fx, o)
   const docs = heredocs(cmd)
   // Code fed to an interpreter: the test paths it visibly writes are named edits; otherwise its edits are unknown.
   for (const body of docs.code) {
@@ -372,110 +505,11 @@ export function bashEffects(cmd: string, depth = 0): BashEffects {
     fx.writes.push(...w)
     if (w.length === 0) fx.opaque = true
   }
-  for (const m of cmd.matchAll(/\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`/g)) merge(bashEffects(m[1] ?? m[2] ?? '', depth + 1))
-  for (const seg of segmentsOf(cmd)) {
-    for (const r of seg.redirects) if (r.target !== '/dev/null') fx.writes.push(r.target)
-    const { prog, args } = commandOf(seg.words)
-    const o = ops(args)
-    if ((prog === '' || prog === ':' || prog === 'true') && seg.redirects.some(r => !r.op.includes('>>'))) fx.emptied.push(...seg.redirects.filter(r => !r.op.includes('>>')).map(r => r.target))
-    if (prog === 'tee') fx.writes.push(...o)
-    else if ((prog === 'sed' || prog === 'perl') && inPlace(args)) fx.writes.push(...inPlaceFiles(prog, args))
-    else if (prog === 'find') {
-      const roots = args.slice(0, Math.max(0, args.findIndex(w => w.startsWith('-')) === -1 ? args.length : args.findIndex(w => w.startsWith('-')))).filter(w => w !== '')
-      const k = args.findIndex(w => w === '-exec' || w === '-execdir')
-      if (k !== -1 && /^(sed|perl)$/.test(progName(args[k + 1] ?? '')) && inPlace(args.slice(k + 2))) fx.writes.push(...roots)
-      if (args.includes('-delete') || (k !== -1 && /^(rm|unlink)$/.test(progName(args[k + 1] ?? '')))) fx.removed.push(...roots)
-    } else if (prog === 'truncate') {
-      const files = args.filter((a, k) => !a.startsWith('-') && args[k - 1] !== '-s' && args[k - 1] !== '--size')
-      fx.writes.push(...files)
-      if (args.some((a, k) => (a === '-s' || a === '--size') && args[k + 1] === '0') || args.includes('--size=0') || args.includes('-s0')) fx.emptied.push(...files)
-    } else if (prog === 'dd') {
-      for (const a of args) if (a.startsWith('of=')) fx.writes.push(a.slice(3))
-    } else if (prog === 'cp' || prog === 'mv' || prog === 'install' || prog === 'ln' || prog === 'rsync') {
-      const t = args.findIndex(a => a === '-t' || a === '--target-directory')
-      const destIsDir = (d: string) => d.endsWith('/') || BIN_DIR.test(clean(d).replace(/\/$/, ''))
-      let dest: string | undefined
-      let sources: string[] = []
-      if (t !== -1 && args[t + 1] !== undefined) {
-        dest = args[t + 1]!
-        sources = o.filter(x => x !== dest)
-      } else if (o.length >= 2) {
-        dest = o[o.length - 1]!
-        sources = o.slice(0, -1)
-      }
-      if (dest !== undefined) {
-        const recursive = (prog === 'cp' && args.some(a => /^-[A-Za-z]*[rRa]/.test(a) || a === '--recursive')) || prog === 'rsync'
-        if (destIsDir(dest) || t !== -1) fx.intoDir.push(...sources.map(s => `${dest!.replace(/\/$/, '')}/${basename(s)}`))
-        else if (recursive) fx.recursiveCopyDest.push(dest)
-        else fx.writes.push(dest)
-        if (prog === 'mv') for (const f of sources) fx.moved.push({ from: f, to: dest })
-      }
-    } else if (prog === 'rm' || prog === 'unlink') fx.removed.push(...o)
-    else if (prog === 'git') {
-      const sub = args[0] ?? ''
-      const rest = args.slice(1)
-      const isHead = (r: string | undefined) => r === 'HEAD' || r === '@'
-      if (sub === 'mv') {
-        const g = ops(rest)
-        if (g.length >= 2) {
-          fx.writes.push(g[g.length - 1]!)
-          for (const f of g.slice(0, -1)) fx.moved.push({ from: f, to: g[g.length - 1]! })
-        }
-      } else if (sub === 'rm' && !rest.includes('--cached')) fx.removed.push(...ops(rest))
-      else if (sub === 'checkout') {
-        const dash = rest.indexOf('--')
-        if (dash === -1) {
-          const g = ops(rest)
-          if (g.length >= 2) {
-            if (!isHead(g[0])) fx.writes.push(...g.slice(1))
-          } else if (g.length === 1) fx.opaque = true
-        } else {
-          const rev = ops(rest.slice(0, dash))
-          if (rev.length > 0 && !isHead(rev[0])) fx.writes.push(...rest.slice(dash + 1))
-        }
-      } else if (sub === 'restore') {
-        const staged = rest.includes('--staged') || rest.includes('-S')
-        const worktree = rest.includes('--worktree') || rest.includes('-W')
-        if (staged && !worktree) continue
-        let source: string | undefined
-        rest.forEach((a, k) => {
-          if (a.startsWith('--source=')) source = a.slice('--source='.length)
-          else if (a === '--source' || a === '-s') source = rest[k + 1]
-        })
-        const paths = rest.filter((a, k) => !a.startsWith('-') && rest[k - 1] !== '--source' && rest[k - 1] !== '-s')
-        if (source !== undefined && !isHead(source)) fx.writes.push(...paths)
-      } else if (['apply', 'am', 'cherry-pick', 'merge', 'pull', 'rebase', 'revert', 'switch'].includes(sub)) fx.opaque = true
-      else if (sub === 'stash' && (rest[0] === 'pop' || rest[0] === 'apply')) fx.opaque = true
-    } else if (SHELLS.has(prog) || prog === 'eval' || prog === 'source' || prog === '.') {
-      const k = args.findIndex(a => /^-[A-Za-z]*c$/.test(a))
-      if (prog === 'eval') merge(bashEffects(args.join(' '), depth + 1))
-      else if (k !== -1 && args[k + 1] !== undefined) merge(bashEffects(args[k + 1]!, depth + 1))
-      else if (o.length > 0) fx.opaque = true
-    } else if (prog === 'xargs') {
-      if (args.some(a => /^(rm|unlink|sed|perl|truncate|tee|cp|mv)$/.test(progName(a)))) fx.opaque = true
-    } else if (prog === 'patch' || prog === 'make' || prog === 'gofmt' || prog === 'rustfmt' || prog === 'black' || prog === 'isort') fx.opaque = true
-    else if (['npm', 'pnpm', 'yarn', 'bun'].includes(prog) && ['install', 'i', 'add', 'ci'].includes(args[0] ?? '')) fx.opaque = true
-    else if ((prog === 'pip' || prog === 'pip3') && args[0] === 'install') fx.opaque = true
-    else if (prog === 'uv' && ['sync', 'pip', 'add'].includes(args[0] ?? '')) fx.opaque = true
-    else if (prog === 'poetry' && ['install', 'add', 'lock'].includes(args[0] ?? '')) fx.opaque = true
-    else if (prog === 'cargo' && ['fmt', 'fix', 'add'].includes(args[0] ?? '')) fx.opaque = true
-    else if (prog === 'go' && ['generate', 'fmt', 'mod'].includes(args[0] ?? '')) fx.opaque = true
-    else if (prog === 'ruff' && (args[0] === 'format' || args.includes('--fix'))) fx.opaque = true
-    else if ((prog === 'prettier' && (args.includes('--write') || args.includes('-w'))) || (prog === 'eslint' && args.includes('--fix')) || (prog === 'biome' && (args[0] === 'format' || args.includes('--write')))) fx.opaque = true
-    else if (CODE_INTERPRETERS.has(prog)) {
-      const inlineAt = args.findIndex(a => /^-[A-Za-z]*[ceE]$/.test(a) || a === '--eval')
-      const first = args.find(a => a === '-' || !a.startsWith('-'))
-      if (inlineAt !== -1) {
-        const w = codeWrites(args[inlineAt + 1] ?? '')
-        fx.writes.push(...w)
-        if (w.length === 0) fx.opaque = true
-      } else if (args[0] === '-m' && TEST_RUNNERS.has(args[1] ?? '')) {
-        // python -m pytest: a test run, not a script
-      } else if (first === '-' || (first !== undefined && (first.includes('/') || /\.(?:py|[cm]?[jt]s|rb|pl)$/.test(first)))) fx.opaque = true
-    }
-    const runsTests = TEST_RUNNERS.has(prog) || (['bun', 'npm', 'pnpm', 'yarn', 'npx', 'bunx', 'pnpx'].includes(prog) && args.some(a => a === 'test' || TEST_RUNNERS.has(a))) || (CODE_INTERPRETERS.has(prog) && args[0] === '-m' && TEST_RUNNERS.has(args[1] ?? ''))
-    if (runsTests && args.some(a => SNAPSHOT_FLAG.test(a))) fx.writes.push('__snapshots__/')
+  for (const m of cmd.matchAll(/\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`/g)) {
+    const inner = m[1] ?? m[2] ?? ''
+    merge(once(`${depth}$${inner}`, () => bashEffects(inner, depth + 1, known)))
   }
+  for (const seg of segmentsOf(cmd)) merge(once(`${depth};${segKey(seg)}`, () => segEffects(seg, depth)))
   return fx
 }
 
@@ -483,7 +517,10 @@ export function bashEffects(cmd: string, depth = 0): BashEffects {
 // in the order found, without duplicates. Paths are as written (relative ones are relative to
 // the command's folder); a command that changes files it does not name sets nothing here.
 export function shellWrites(command: string): string[] {
-  const fx = bashEffects(command)
+  return pathsOf(bashEffects(command))
+}
+
+export function pathsOf(fx: BashEffects): string[] {
   const all = [...fx.writes, ...fx.intoDir, ...fx.recursiveCopyDest, ...fx.removed, ...fx.emptied, ...fx.moved.map(m => m.from)]
   return [...new Set(all.filter(p => p !== '' && p !== '__snapshots__/'))]
 }

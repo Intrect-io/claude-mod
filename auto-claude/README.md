@@ -580,11 +580,20 @@ On 2026-12-31 a prepaid balance ran out at 02:13 KST and every turn ended in a 4
 
 ## A write is judged where it lands (1.79.0)
 
-The rule that a milestone writes only in its own worktree read a command's paths as if the shell never moved. From 2026-12-26 to 2026-12-31 it refused 206 calls. The guard now reads the command in order (`hooks/guard.ts` `landedWrites`): `cd`, subshells, `~` and `$HOME`, variables the command sets, `for` lists, `mktemp`, `git -C`, and `rsync`/`scp` to another host.
+The rule that a milestone writes only in its own worktree read a command's paths as if the shell never moved. From 2026-12-26 to 2026-12-31 it refused 188 Bash commands whose worktree is on record, and 160 of them wrote to a scratch folder or to the very worktree the refusal asked for. The guard now reads the command in order (`hooks/guard.ts` `landedWrites`):
 
-- **Replayed on those 206:** 148 now pass and 55 stay refused; 3 did not name the worktree and could not be replayed. All 148 were read again: 141 write inside the worktree or outside the repository, 2 write to another host, and the 5 whose place is computed go to scratch folders or the worktree.
-- **What it cannot read** (`$(...)`, a sourced file) is refused only when the command names the main checkout. This is a speed bump, as before, not a sandbox.
+- **The shell's place and names:** `cd`, `pushd`, subshells, `~`, `$HOME`, `$PWD`, variables the command sets, `for` lists, `mktemp`, `git -C`, and scripts given to `bash -c` or `eval`. A target of `rsync` or `scp` on another host is not a local write. `touch`, `os.replace` and `shutil.copy` count as writes, which they did not before.
+- **What a program does with a path:** a path a Python program only reads, compares or imports from is no write, and `base / "a.txt"` is followed to the folder `base` names.
+- **What it cannot read** (`$(...)`, a sourced file, a path the program computes) is refused only when the command names the main checkout. This is a speed bump, as before, not a sandbox. A heredoc that starts on the same line as another command (`cd x && python3 - <<E`) is still not read.
 - **Protected paths** are still matched on the path as written too, so following the shell loosens nothing there.
+
+| reading | 1.75.0 | 1.79.0 |
+|---|---|---|
+| seeded random commands run by the real bash in a sandbox, verdict against what was written in the main checkout | 217 of 382 agree (47 missed, 118 false alarms) | 382 of 382, and 758 of 758 on another seed |
+| the 188 real refusals replayed: false ones, and real ones kept | 160, 28 of 28 | 2, 28 of 28 |
+| 60 hostile texts of up to 400 KB, the slowest | 555 ms | 407 ms |
+
+The random commands write, copy and move; they never remove, so the rules for `rm` rest on the unit tests alone. The first reading on the way to this found two gaps the tests had not: `bash -c` was read in the wrong folder, and `touch` was not a write.
 
 ## A check's time limit (1.76.0)
 
