@@ -217,11 +217,9 @@ export function protectedBashWrite(command: string, ctx: ProtectedContext): stri
   return protectedWrite(shellWrites(command), ctx)
 }
 
-// Whether the text names a place in the main checkout, outside the milestone's worktree.
 function namesMain(command: string, ctx: ProtectedContext, cwd: string, home: string | undefined): boolean {
   const ci = ctx.caseInsensitive === true
   const text = home === undefined ? command : command.replace(/(^|[\s'"=:(])(?:~|\$HOME|\$\{HOME\})(?=\/)/g, (_, lead: string) => lead + home)
-  // `../..` from the worktree is the main checkout; a neighbour of the worktree is not (`../lib/x` in an import).
   const beside = lexicalPath('..', ctx.worktree)
   return (
     [...text.matchAll(/\/[^\s'"`;|&()<>=:,]+/g)].some(m => {
@@ -239,9 +237,6 @@ function namesMain(command: string, ctx: ProtectedContext, cwd: string, home: st
 // paths from where the command stands when it writes, starting in the shell's folder (`shellCwd`:
 // the folder CwdChanged last reported, else the session's). A write whose place the text does not
 // give is refused only when the command names the main checkout.
-//
-// Before 1.79.0 paths were read as if the shell never moved, and of the 188 writes refused in five
-// days (2026-12-26 to 31) 158 went to a scratch folder or to the very worktree the refusal asked for.
 export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCwd: string, home?: string): string | undefined {
   const g: GuardContext = { repoRoot: ctx.repoRoot, worktree: ctx.worktree, extraDeny: [], caseInsensitive: ctx.caseInsensitive }
   const base = shellCwd.startsWith('/') ? shellCwd : ctx.worktree

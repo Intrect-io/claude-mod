@@ -31,7 +31,6 @@ export function activityOf(input: {
   ships: readonly { state: ShipState }[]
   waitCount?: number
   finalCiSince?: number
-  // The API refuses the session's turns (outage.ts).
   apiDown?: boolean
 }): Activity {
   if (!input.on || input.phase === 'done' || input.phase === 'stopped') return 'off'

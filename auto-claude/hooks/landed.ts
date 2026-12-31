@@ -28,7 +28,6 @@ export function lexicalPath(path: string, base: string): string {
   return `/${out.join('/')}`
 }
 
-// A value taken from the environment: unlike ANY it is not a name relative to the folder.
 const ENV = '\u0003'
 const REF = /\u0002(\d+)\u0002/g
 const UNSURE = /[\u0001\u0003]/
@@ -36,14 +35,10 @@ const MAX_VALUES = 256
 const MAX_DEPTH = 6
 const MAX_NESTING = 200
 const MAX_PARAMETERS = 20
-// The text the readings of a command's words may add up to; what comes after is not worked out.
 const MAX_TEXT = 20_000_000
-
-// ---- the text as a tree
 
 type Redirect = { op: string; target: string }
 type Cmd = { t: 'cmd'; words: string[]; redirects: Redirect[]; docs: number[]; here: string[]; subs: List[]; arrays: { name: string; words: string[] }[] }
-// What stands after a compound command: `done < list`, `} > log`, `done <<E`.
 type Tail = { redirects: Redirect[]; docs: number[]; here: string[] }
 type Node =
   | Cmd
@@ -75,7 +70,6 @@ class Parser {
   blank(): void {
     while (this.op('\n') || this.op(';')) this.i++
   }
-  // Skips to the word that has to come next.
   past(v: string): void {
     while (this.i < this.t.length && !this.word(v)) this.i++
     this.i++
@@ -124,7 +118,6 @@ class Parser {
     return { redirects: c.redirects, docs: c.docs, here: c.here }
   }
 
-  // One redirect, heredoc or here-string into `c`; false when none stands here.
   redirect(c: Cmd): boolean {
     const op = this.t[this.i]?.op
     if (op === undefined || SEPARATORS.has(op)) return false
@@ -147,14 +140,12 @@ class Parser {
     return true
   }
 
-  // <(list) and >(list)
   substitution(c: Cmd): void {
     this.i++
     if (this.depth > MAX_NESTING) return
     const list = this.list()
     if (this.op(')')) this.i++
     const only = list.length === 1 && list[0]!.rest.length === 0 && list[0]!.first.cmds.length === 1 ? list[0]!.first.cmds[0]! : undefined
-    // `python3 <(cat <<E)`: the program reads the heredoc itself.
     if (only?.t === 'cmd' && only.words.length === 1 && only.words[0] === 'cat' && only.docs.length > 0) c.docs.push(...only.docs)
     else {
       c.subs.push(list)
@@ -162,7 +153,6 @@ class Parser {
     }
   }
 
-  // Past `((...))`, giving the names it assigns.
   arithmetic(): string[] {
     const names: string[] = []
     let depth = 0
@@ -303,14 +293,11 @@ class Parser {
         } else c.words.push(t.word)
       } else if (!this.redirect(c)) {
         if (!this.op('(')) return c
-        // A parenthesis no form above takes: read what it holds, so that nothing is skipped.
         this.substitution(c)
       }
     }
   }
 }
-
-// ---- the state a command runs in
 
 type Shell = {
   dirs: Values
@@ -318,14 +305,10 @@ type Shell = {
   stack: Values[]
   vars: Map<string, Values>
   funcs: Map<string, Node>
-  // The two maps are this shell's alone; a copy shares them until one of the two changes.
   own: boolean
   dead: boolean
-  // `set -e`: a cd that fails ends it.
   strict: boolean
-  // What `read` reads, where the text gives it.
   input: string | undefined
-  // Two shells with one number read a command alike.
   version: number
 }
 
@@ -340,17 +323,14 @@ const total = (v: Values): number => v.reduce((n, s) => n + s.length, 0)
 const TESTS: ReadonlySet<string> = new Set(['[', '[[', 'test', 'grep', 'egrep', 'rg', 'command', 'which', 'type', 'false', 'diff', 'cmp', 'pgrep'])
 const ENDS: ReadonlySet<string> = new Set(['exit', 'return', 'break', 'continue'])
 const COMPUTED_VARS: ReadonlySet<string> = new Set(['RANDOM', 'SECONDS', 'EPOCHSECONDS', 'EPOCHREALTIME', 'BASHPID', 'PPID', 'LINENO', 'USER', 'LOGNAME', 'HOSTNAME', 'UID', '$', '!', '?', '#', '-'])
-// Programs that run the command given after their options.
 const RUNNERS: ReadonlySet<string> = new Set(['uv', 'poetry', 'conda', 'micromamba', 'systemd-run', 'ionice', 'taskset', 'setsid', 'flock', 'numactl', 'chrt', 'unbuffer', 'script', 'srun'])
 const PYTHON = /^(?:python|pypy)[\d.]*$/
 // host:path of rsync and scp is another machine's.
 const REMOTE = /^(?:[\w.-]+@)?[\w.-]+:/
 const READS_CODE = /(?:\b(?:readFile(?:Sync)?|existsSync|readdirSync|statSync|createReadStream|require|import|Bun\.file)\s*\(\s*|\bfrom\s+)$/
-// A word bash splits into the names it holds: `$@`, `${files[@]}`.
 const ALL = /^\$(?:[@*]|\{(?:[A-Za-z_]\w*\[[@*]\]|[@*])\})$/
 const BRACES = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s
 
-// `a.md{,.bak}` is two words.
 function braces(word: string): string[] {
   if (!word.includes('{') || word.length > 400 || /[\s$]/.test(word)) return [word]
   let out = [word]
@@ -378,13 +358,10 @@ class Walk {
 
   constructor(readonly home: string | undefined, readonly tops: readonly string[]) {}
 
-  // ---- places
-
   tilde(w: string): string {
     return this.home !== undefined && /^~(?=\/|$)/.test(w) ? this.home + w.slice(1) : w
   }
 
-  // Where a path given in one of `dirs` may be. A name nobody knows may be relative or not.
   places(value: string, dirs: Values): (string | undefined)[] {
     const p = this.tilde(value)
     if (p.startsWith('/')) return [/^\/+[\u0001\u0003]/.test(p) ? undefined : lexicalPath(p, '/')]
@@ -410,12 +387,9 @@ class Walk {
     return uniq(value.flatMap(v => this.places(v, dirs).map(p => p ?? ENV)))
   }
 
-  // The repository a folder is in, as `git rev-parse --show-toplevel` prints it.
   top(dir: string): string {
     return [...this.tops].sort((a, b) => b.length - a.length).find(t => dir === t || dir.startsWith(`${t}/`)) ?? ENV
   }
-
-  // ---- shells
 
   copy(s: Shell): Shell {
     s.own = false
@@ -445,7 +419,6 @@ class Walk {
     else s.vars.set(name, uniq(values))
     this.change(s)
   }
-  // The shell after one of two ways was taken.
   either(a: Shell, b: Shell): Shell {
     if (a.dead !== b.dead) return a.dead ? b : a
     if (a.version === b.version) return a
@@ -456,10 +429,6 @@ class Walk {
     return s
   }
 
-  // ---- words
-
-  // The word with each `$name` and `$(command)` worked out: put in where it has one known value, else
-  // left as a mark that stands for refs[n].
   norm(word: string, s: Shell, refs: Values[], depth: number): string {
     if (!word.includes('$') && !word.includes('`')) return unmarked(word)
     let out = ''
@@ -552,13 +521,11 @@ class Walk {
       if (tail !== undefined && v.endsWith(tail)) return v.slice(0, -tail.length)
       const swap = /^\/\/?((?:\\.|[^*?[\]/\\])+)\/((?:\\.|[^\\])*)$/.exec(rest)?.slice(1).map(t => t.replace(/\\(.)/g, '$1'))
       if (swap !== undefined && !UNSURE.test(v)) return v.replaceAll(swap[0]!, swap[1]!)
-      // A cut at the end stays in the folder; any other may be anything.
       return rest.startsWith('%') && v.includes('/') ? `${parentOf(v)}/${ANY}` : ANY
     }
     return uniq(now.map(cut))
   }
 
-  // What `$(text)` prints, and what running it writes.
   output(text: string, s: Shell, depth: number): Values {
     const key = `${s.version}$${text}`
     const had = this.given.get(key)
@@ -603,13 +570,10 @@ class Walk {
       const named = given.flat().filter(v => /[*?]/.test(v))
       return named.length > 0 ? uniq(named) : [ANY]
     }
-    // `grep -rl x docs`
     if (prog === 'grep' && given.length > 1) return uniq(given.slice(1).flat().flatMap(v => [v, joinPath(v, ANY)]))
     if (prog === 'find' && a !== undefined) return uniq(a.map(v => joinPath(v, ANY)))
     return [ANY]
   }
-
-  // ---- running
 
   list(list: List, s: Shell, depth: number): void {
     for (const chain of list) {
@@ -618,8 +582,6 @@ class Walk {
     }
   }
 
-  // `yes` is the shell where what ran so far worked, `no` where it failed; only a test is taken to
-  // be able to fail, except for what stands behind `||`, which runs in no other case.
   chain(chain: Chain, s: Shell, depth: number): void {
     let may = this.mayFail(chain.first, s)
     if (!may && chain.rest.length === 0) return this.pipe(chain.first, s, depth)
@@ -661,7 +623,6 @@ class Walk {
     })
   }
 
-  // The text a command of a pipe hands on, where the command line itself holds it.
   passes(c: Node, fed: string | undefined, s: Shell, depth: number): string | undefined {
     if (c.t !== 'cmd') return undefined
     const prog = progName(c.words[0] ?? '')
@@ -670,7 +631,6 @@ class Walk {
     return KEEPS_LINES.has(prog) || prog === 'tee' ? fed : undefined
   }
 
-  // What echo and printf print.
   said(words: readonly string[]): string {
     const args = words.slice(1)
     if (progName(words[0]!) === 'echo') {
@@ -697,7 +657,6 @@ class Walk {
     s.input = input
   }
 
-  // A loop's body is read again when it changed what the next round starts from.
   rounds(body: List, s: Shell, depth: number): void {
     const before = s.version
     this.list(body, s, depth)
@@ -744,7 +703,6 @@ class Walk {
     this.add(raw, this.spell(raw, refs), s.dirs)
   }
 
-  // The words an unquoted word gives: `$FILES` one for each name it holds.
   split(word: string, s: Shell, depth: number): Values {
     const got = this.words(word, s, depth)
     return word.startsWith('$') ? got.flatMap(v => v.split(/\s+/).filter(p => p !== '')) : got
@@ -753,7 +711,6 @@ class Walk {
   parsed(text: string): List {
     const p = new Parser(lex(markDocs(text, this.docs), true))
     const list: List = []
-    // A `)` or `done` nothing opened ends no command.
     while (p.i < p.t.length) {
       list.push(...p.list())
       p.i++
@@ -780,7 +737,6 @@ class Walk {
     this.set(s, name, had === undefined ? value.map(v => this.tilde(v)) : had.flatMap(h => value.map(v => h + v)))
   }
 
-  // A command read before in a shell like this one adds nothing, unless it changes the shell.
   command(c: Cmd, s: Shell, depth: number, fed?: string, lines?: Values): void {
     if (c.docs.length + c.subs.length + c.arrays.length > 0 || fed !== undefined || lines !== undefined) return this.run(c, s, depth, fed, lines)
     const key = `${s.version}\u0004${c.words.join('\0')}\u0004${c.redirects.map(r => r.target).join('\0')}`
@@ -796,7 +752,6 @@ class Walk {
     for (const r of c.redirects) this.redirect(r, s, depth)
 
     const refs: Values[] = []
-    // `M[key]=value`
     const plain = c.words.filter(w => {
       const m = /^([A-Za-z_]\w*)\[[^\]]*\]\+?=([\s\S]*)$/.exec(w)
       if (m !== null) this.set(s, m[1]!, [...(s.vars.get(m[1]!) ?? []), ...this.words(m[2]!, s, depth)])
@@ -806,7 +761,6 @@ class Walk {
       const all = ALL.test(w) ? this.words(w, s, depth) : undefined
       return all !== undefined && all.length < 200 && !all.some(v => UNSURE.test(v)) ? all : braces(w).map(b => this.norm(b, s, refs, depth))
     })
-    // `$PY -m x`, `$RUN cmd`: the name holds the command's first words.
     if (c.words[0]?.startsWith('$') && !ALL.test(c.words[0]) && /\s/.test(words[0] ?? '')) words = [...words[0]!.split(/\s+/).filter(w => w !== ''), ...words.slice(1)]
     let { assigns, rest } = stripPrefix(words)
     if (rest.length === 0 || /^(?:export|declare|typeset|local|readonly)$/.test(words[0] ?? '')) {
@@ -842,7 +796,6 @@ class Walk {
 
     const fn = s.funcs.get(rest[0]!)
     if (fn !== undefined && depth < MAX_DEPTH) return this.called(fn, args.map(spell), s, depth)
-    // `./x.sh`, written by this command.
     const script = rest[0]!.includes('/') ? spell(rest[0]!).flatMap(v => this.places(v, dirs)).map(p => (p === undefined ? undefined : this.files.get(p))).find(t => t !== undefined) : undefined
     if (script !== undefined) {
       if (/^#![^\n]*python/.test(script)) return this.python(rest, spell, dirs, s, undefined, x.assigns)
@@ -894,7 +847,6 @@ class Walk {
       for (const t of code === undefined ? [] : spell(code)) this.otherCode(t, dirs)
       return
     }
-    // `cat > file <<E`, `echo ... > file`: a later `python3 file` runs this text.
     const kept = prog === 'cat' || prog === 'tee' ? (body === undefined ? undefined : `${body}\n`) : prog === 'echo' || prog === 'printf' ? this.said(rest.map(w => spell(w)[0] ?? '')) : undefined
     if (kept !== undefined) {
       const add = prog === 'tee' ? args.includes('-a') : c.redirects.some(r => r.op.includes('>>'))
@@ -912,12 +864,10 @@ class Walk {
       const values = spell(w)
       this.add(w, prog === 'rsync' || prog === 'scp' ? values.filter(v => !REMOTE.test(v)) : values, at)
     }
-    // A patch writes the files it names, in the folder it is applied in.
     const sub = commandOf(rest).args[0]
     if ((prog === 'patch' && !args.includes('--dry-run')) || (prog === 'git' && (sub === 'apply' || sub === 'am') && !args.some(a => /^--(?:check|stat|numstat|summary|cached)$/.test(a)))) this.add('.', [`./${ANY}`], at)
   }
 
-  // `find x -exec cmd {} \;` runs cmd on what it finds below x.
   found(x: Parameters<Walk['simple']>[0], s: Shell, depth: number): void {
     const args = x.rest.slice(1)
     const first = args.findIndex(a => a.startsWith('-'))
@@ -966,7 +916,6 @@ class Walk {
       for (const t of spell(args[at + 1] ?? '')) this.text(t, inside(args.slice(at + 3)), depth)
       return
     }
-    // Past the options, and what -o, -O and --rcfile take.
     let i = 0
     let stdin = false
     for (; i < args.length && /^[-+]/.test(args[i]!); i++) {
@@ -1026,7 +975,6 @@ class Walk {
       }
   }
 
-  // node, bun, ruby, perl: every quoted path of a program that writes, but one it hands to a read.
   otherCode(code: string, dirs: Values): void {
     const writes = new Set(codeWrites(code).filter(w => !/[()[\]\\'"<>|;=$]/.test(w)))
     if (writes.size === 0) return
@@ -1044,7 +992,6 @@ export function landedWrites(command: string, cwd: string, home: string | undefi
   const w = new Walk(home, tops)
   const s: Shell = { dirs: [cwd], old: undefined, stack: [], vars: new Map(home === undefined ? [] : [['HOME', [home]]]), funcs: new Map(), own: true, dead: false, strict: false, input: undefined, version: 0 }
   try {
-    // The characters this reading marks a word with are none of the command's own.
     w.text(command.replace(/[\u0001-\u0007]/g, ' '), s, 0)
     for (const { text, shell } of w.traps.splice(0)) w.text(text, w.copy(shell), 1)
   } catch (e) {

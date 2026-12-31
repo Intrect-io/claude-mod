@@ -276,7 +276,6 @@ export type StallFacts = {
   // Ticks of the owner failed in a row, and the last error, once that is a streak.
   tickFails?: number
   tickError?: string
-  // The API refuses the session's turns: since when, and what it says.
   outage?: { since: number; text: string }
 }
 
@@ -350,14 +349,10 @@ export function planWorking(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: n
   return over !== undefined && now < over
 }
 
-// A wait for what a line of the run lands (a file on a ref, a line of the queue), not for a job.
 const LANDING = /\bgit\b[^\n]*\b(?:cat-file|show|ls-tree|merge-base|log|grep)\b|\.claude\/(?:goals|auto-plan)\.md/
 
 export const waitsOnLanding = (item: Pick<QueueItem, 'after' | 'alive'>): boolean => item.alive === undefined && item.after !== undefined && LANDING.test(item.after)
 
-// The run still has a line that can bring what a landing wait waits for: one being built or
-// shipped, one ready to start, or one that waits on a job of its own. While it does, the wait
-// is not late; with only landing waits left nothing will bring it, and lateness counts.
 export function bringsLanding(items: readonly QueueItem[], building: string | undefined, shipping: boolean): boolean {
   return shipping || building !== undefined || items.some(i => i.mark === ' ' && !waitsOnLanding(i))
 }
@@ -418,7 +413,6 @@ export function stallOf(r: AutoRecord, f: StallFacts): Stall | undefined {
 
   return undefined
 }
-
 
 // "owner/name" of a GitHub remote URL (https or ssh form), else undefined.
 // gh picks its target repository itself: in a fork that also has an `upstream`

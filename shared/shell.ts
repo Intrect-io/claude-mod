@@ -66,8 +66,6 @@ export function stripPrefix(words: readonly string[]): { assigns: [string, strin
   return { assigns, rest: words.slice(i) }
 }
 
-
-
 export type Tok = { op?: string; word?: string }
 export type Seg = { words: string[]; redirects: { op: string; target: string }[]; funcs: string[] }
 
@@ -83,7 +81,6 @@ type Found = { dash: boolean; delim: string; quoted: boolean; start: number; end
 
 const HEREDOC_START = /<<(-?)\s*(?:'([^']*)'|"([^"]*)"|(\\?)([\w.-]+))/y
 
-// Reads one line, from what is open before it (`open`: quotes, `(` and arithmetic, innermost last).
 function heredocStarts(line: string, open: string[]): Found[] {
   const found: Found[] = []
   for (let i = 0; i < line.length; i++) {
@@ -152,7 +149,6 @@ function docLines(cmd: string): { line: string; docs: Doc[] }[] {
   return out
 }
 
-// The line with each `<<DELIM` of `docs` replaced by what `by` gives for it.
 const without = (line: string, docs: readonly Doc[], by: (d: Doc) => string): string => [...docs].reverse().reduce((l, d) => l.slice(0, d.start) + by(d) + l.slice(d.end), line)
 
 // The command with each heredoc's body put into `docs` and `<< \u0007<n>\u0007` left where it stood,
@@ -203,7 +199,6 @@ function ansiC(s: string): string {
   })
 }
 
-// Where the `(` at `at` of a `$(` closes, past quotes and the substitutions in them.
 function closeOf(s: string, at: number, deep = 0): number {
   let depth = 0
   for (let j = at; j < s.length; j++) {
@@ -223,7 +218,6 @@ function closeOf(s: string, at: number, deep = 0): number {
   return s.length
 }
 
-// Where the `"` at `at` closes.
 function quoteEnd(s: string, at: number, deep: number): number {
   if (deep > 100) return s.length
   for (let j = at + 1; j < s.length; j++) {
@@ -464,10 +458,8 @@ function addEffects(fx: BashEffects, o: BashEffects): void {
   fx.opaque ||= o.opaque
 }
 
-// Two simple commands with one key are the same command.
 export const segKey = (seg: Seg): string => [...seg.words, '\u0001', ...seg.redirects.flatMap(r => [r.op, r.target])].join('\u0000')
 
-// The file named by curl's -o, wget's -O and sort's -o.
 function outputOf(prog: string, args: readonly string[]): string[] {
   const flag = prog === 'wget' ? /^(?:-[a-zA-Z]*O|--output-document)$/ : /^(?:-[a-zA-Z]*o|--output)$/
   return args.flatMap((a, k) => {
@@ -476,7 +468,6 @@ function outputOf(prog: string, args: readonly string[]): string[] {
   })
 }
 
-// An archive tar makes, or the folder it unpacks into.
 function tarWrites(args: readonly string[]): string[] {
   const mode = args.find((a, k) => (k === 0 || a.startsWith('-')) && /^-?[a-zA-Z]*[cxru][a-zA-Z]*$/.test(a)) ?? ''
   const at = args.findIndex((a, k) => (k === 0 || /^-[a-zA-Z]/.test(a)) && /^-?[a-zA-Z]*f$/.test(a))
@@ -486,7 +477,6 @@ function tarWrites(args: readonly string[]): string[] {
   return (/[cru]/.test(mode) || args.includes('--create')) && file !== undefined ? [file] : []
 }
 
-// What one simple command writes, removes or moves; the paths are as written.
 export function segEffects(seg: Seg, depth = 0): BashEffects {
   const fx = noEffects()
   const merge = (o: BashEffects) => addEffects(fx, o)
@@ -605,7 +595,6 @@ export function segEffects(seg: Seg, depth = 0): BashEffects {
   return fx
 }
 
-// `known` holds what this call already worked out: a long command repeats itself.
 export function bashEffects(cmd: string, depth = 0, known: Map<string, BashEffects> = new Map()): BashEffects {
   const fx = noEffects()
   if (depth > 4) return fx

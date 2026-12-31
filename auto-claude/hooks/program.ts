@@ -13,7 +13,6 @@ export type ProgramDoes = {
   write: (path: string, dirs: Values) => void
   run: (words: readonly Values[], dirs: Values) => void
   shell: (text: string, dirs: Values) => void
-  // The top folders of the repositories `dirs` lie in.
   top: (dirs: Values) => Values
 }
 
@@ -34,8 +33,6 @@ export const parentOf = (p: string): string => {
 }
 export const nameOf = (p: string): string => p.replace(/\/+$/, '').split('/').pop() ?? ''
 
-// ---- text to tokens, tokens to a tree of statements
-
 type Tok = { k: 'name' | 'str' | 'num' | 'op'; v: string; parts?: (string | Tok[])[] }
 type Line = { ind: number; toks: Tok[] }
 type Node = { toks: Tok[]; body: Node[] }
@@ -51,7 +48,6 @@ const BLOCKS = new Set(['if', 'elif', 'else', 'for', 'while', 'with', 'try', 'ex
 
 const unescape = (s: string) => s.replace(/\\([\s\S])/g, (all, c: string) => ESCAPES[c] ?? all)
 
-// The pieces of an f-string: its text, and the tokens of each `{expression}`.
 function fParts(s: string, raw: boolean): (string | Tok[])[] {
   const out: (string | Tok[])[] = []
   let text = ''
@@ -111,7 +107,6 @@ function linesOf(code: string): Line[] {
     else {
       start = false
       if (c === ';' && depth === 0) {
-        // `if x: a; b`: b belongs to the block its line opened.
         end(line.ind + (BLOCKS.has(line.toks[0]?.v ?? '') ? 0.5 : 0))
         i++
         continue
@@ -154,23 +149,15 @@ function treeOf(lines: readonly Line[]): Node[] {
   return top
 }
 
-// ---- values
-
-// `gives`: a generator, whose call is the list of what it yields.
 type Fn = { params: { name: string; dflt?: Tok[]; star?: boolean; rest?: boolean }[]; body: Node[] | Tok[]; scope: Scope; busy: number; gives: boolean; called: boolean }
-// A class: how it is made, and the names its arguments are kept under when it has no __init__.
 type Cls = { init?: Fn; fields: string[] }
-// `s` the texts it may be, `path` a Path object; `items` a list (`many`: its length is not known);
-// `ref` a name nobody in the program defined (a module, a builtin); `on` the object of a method.
 type V = {
   s?: Values
   path?: boolean
   items?: V[]
   many?: boolean
-  // The lists this one may be.
   alts?: V[]
   cls?: Cls
-  // Not set by the command line: `or` and `if` take the other side.
   unset?: boolean
   dict?: [V, V][]
   file?: V
@@ -184,9 +171,7 @@ type V = {
 
 const UNKNOWN: V = {}
 const NONE: V = { none: true }
-// A name of the environment the command does not set.
 const UNSET: V = { unset: true }
-// An open file or a buffer: writing to it names no path.
 const BUFFER: V = { file: { num: 0 } }
 const text = (...s: string[]): V => ({ s })
 const pathOf = (s: Values): V => ({ s: uniq(s), path: true })
@@ -221,7 +206,6 @@ function product(parts: readonly Values[]): Values {
 
 class Scope {
   readonly vars = new Map<string, V>()
-  // `global x`, `nonlocal x`: the scope that holds x.
   readonly links = new Map<string, Scope>()
   constructor(readonly outer?: Scope) {}
   set(name: string, v: V): void {
@@ -235,8 +219,6 @@ class Scope {
   get(name: string): V | undefined {
     return (this.links.get(name) ?? this).vars.get(name) ?? this.outer?.get(name)
   }
-  // Reads each way with its own copy of the names and of the folder, and keeps what any of them may
-  // have left.
   ways(ways: readonly (() => void)[], all: boolean, c: Ctx): void {
     c.steps += this.vars.size * ways.length
     const before = new Map(this.vars)
@@ -261,8 +243,6 @@ class Scope {
   }
 }
 
-// ---- what the standard library does with a path
-
 const SAME = new Set(['str', 'list', 'sorted', 'set', 'tuple', 'reversed', 'iter', 'tqdm', 'tqdm.tqdm', 'tqdm.auto.tqdm', 'os.fspath', 'os.fsdecode', 'os.path.normpath', 'os.path.expandvars', 'copy.copy', 'copy.deepcopy', 'typing.cast'])
 const OPENERS = /(?:^|\.)(?:open|ZipFile|TarFile|File|SoundFile)$/
 const REMOVES = new Set(['os.remove', 'os.unlink', 'os.rmdir', 'os.removedirs', 'os.truncate', 'shutil.rmtree', 'shutil.make_archive'])
@@ -277,11 +257,9 @@ class Ctx {
   steps = 0
   calls = 0
   dirs: Values
-  // Where a `yield` left the folder: what the body of a `with` runs in.
   yielded: Values | undefined
   readonly env = new Map<string, V>()
   readonly props = new Set<string>()
-  // Positional arguments argparse has given out.
   taken = 0
   readonly attrs = new Map<string, V>()
   readonly methods = new Map<string, Fn>()
@@ -314,7 +292,6 @@ class Ctx {
     if (f.fn !== undefined) return this.user(f.fn, pos, kw)
     if (f.cls !== undefined) return this.make(f.cls, pos, kw)
     const out = f.on !== undefined ? this.method(f.on, f.name!, pos, kw) : f.ref !== undefined ? this.library(f.ref, pos, kw) : UNKNOWN
-    // A function handed over is called by whoever took it: map(f, xs), submit(f, x), Thread(target=f, args=(x,)).
     const last = (f.name ?? f.ref ?? '').split('.').pop()!
     for (const [i, a] of pos.entries()) {
       if (a.fn !== undefined) this.user(a.fn, MAPS.test(last) ? pos.slice(i + 1).map(elementOf) : pos.slice(i + 1), kw)
@@ -323,7 +300,6 @@ class Ctx {
     return out
   }
 
-  // An object: its fields are known by name, whichever object of the program they are asked of.
   make(cls: Cls, pos: readonly V[], kw: ReadonlyMap<string, V>): V {
     if (cls.init !== undefined) this.user(cls.init, [UNKNOWN, ...pos], kw)
     else cls.fields.forEach((name, i) => {
@@ -358,7 +334,6 @@ class Ctx {
   library(ref: string, pos: V[], kw: ReadonlyMap<string, V>): V {
     const [a, b] = pos
     const last = ref.slice(ref.lastIndexOf('.') + 1)
-    // Path.write_text(p, "x")
     if (/^Path\.(?!cwd$|home$)/.test(ref) && a !== undefined) return this.method(a, last, pos.slice(1), kw)
     if (MOVES.has(ref)) {
       this.write(a)
@@ -482,7 +457,6 @@ class Ctx {
     return own ?? (known === undefined ? undefined : { s: known })
   }
 
-  // argparse: the name an option is kept under, with its default or what the command line gives it.
   option(pos: readonly V[], kw: ReadonlyMap<string, V>): V {
     const names = pos.flatMap(p => p.s ?? [])
     const long = names.find(n => n.startsWith('--')) ?? names[0]
@@ -601,7 +575,6 @@ class Ctx {
     }
     if (SAVES.test(name) && name !== 'write') {
       const to = a ?? kw.get('path_or_buf') ?? kw.get('fname') ?? kw.get('path')
-      // `form.save(x)`: only a text can be a file's name here.
       if (name !== 'save' || to?.s !== undefined) this.write(to)
     }
     return UNKNOWN
@@ -640,8 +613,6 @@ function replaced(on: V, a: V | undefined, b: V | undefined): V {
   return each(on, s => s.replaceAll(from[0]!, to[0]!))
 }
 
-// `import a.b as c`, `from a import b`: names as the tables above write them.
-// The path without `.` and `..`, as resolve() gives it.
 function tidy(p: string): string {
   const out: string[] = []
   for (const seg of p.split('/')) {
@@ -652,8 +623,6 @@ function tidy(p: string): string {
 }
 
 const canonical = (ref: string): string => ref.replace(/^pathlib\./, '').replace(/^(?:PosixPath|PurePath|PurePosixPath)\b/, 'Path').replace(/^posixpath\b/, 'os.path').replace(/^(?:builtins|io|codecs)\.open$/, 'open').replace(/^(StringIO|BytesIO)$/, 'io.$1').replace(/^contextmanager$/, 'contextlib.contextmanager')
-
-// ---- expressions
 
 const closings = new WeakMap<readonly Tok[], Int32Array>()
 function closingOf(toks: readonly Tok[], at: number): number {
@@ -674,7 +643,6 @@ function closingOf(toks: readonly Tok[], at: number): number {
   return m[at]!
 }
 
-// `"--write" in sys.argv`, where both are given: 1 or 0.
 function holds(list: V, v: V, not: boolean): V {
   if (v.s?.length !== 1 || list.items === undefined || list.many || !list.items.every(i => i.s?.length === 1 && !i.s[0]!.includes(ANY))) return UNKNOWN
   return { num: list.items.some(i => i.s![0] === v.s![0]) !== not ? 1 : 0 }
@@ -682,7 +650,6 @@ function holds(list: V, v: V, not: boolean): V {
 
 const isWord = (t: Tok | undefined, v: string) => t !== undefined && t.k !== 'str' && t.v === v
 
-// The first of `words` between two places that stands in no bracket.
 function find(toks: readonly Tok[], from: number, to: number, words: ReadonlySet<string>): number {
   for (let i = from; i < to; i++) {
     const t = toks[i]!
@@ -712,7 +679,6 @@ class Reader {
     return true
   }
 
-  // `a, b` as python reads it at the top of a statement.
   list(): V {
     const first = this.expr()
     if (!this.is(',')) return first
@@ -855,7 +821,6 @@ class Reader {
     return { pos, kw }
   }
 
-  // One expression, or `x for y in ys if z`.
   element(from: number, to: number): V {
     const loop = find(this.t, from, to, FOR)
     if (loop === -1) return new Reader(this.t, this.sc, this.c, from, to).expr()
@@ -893,7 +858,6 @@ class Reader {
     }
     if (v.items === undefined) return UNKNOWN
     if (k.num === undefined || v.many) return elementOf(v)
-    // Past the end the program would stop, so nothing comes of it.
     return v.items[k.num < 0 ? v.items.length + k.num : k.num] ?? NONE
   }
 
@@ -1001,7 +965,6 @@ function bind(targets: readonly Tok[], v: V, sc: Scope, c: Ctx): void {
   }
   const last = toks[toks.length - 1]
   if (last?.k !== 'name') {
-    // `d[k] = v`
     const open = toks.findIndex(t => t.k === 'op' && t.v === '[')
     if (toks[0]?.v === 'os' && toks[2]?.v === 'environ' && open === 3) {
       for (const k of new Reader(toks, sc, c, 4, toks.length - 1).expr().s ?? []) c.env.set(k, v)
@@ -1029,8 +992,6 @@ function paramsOf(toks: readonly Tok[]): Fn['params'] {
   return out
 }
 
-// ---- statements
-
 class Runner {
   constructor(readonly c: Ctx, readonly sc: Scope) {}
 
@@ -1038,12 +999,10 @@ class Runner {
     return to <= from ? UNKNOWN : new Reader(toks, this.sc, this.c, from, to).list()
   }
 
-  // The statements of a node's block: what stands after its colon, then the lines below it.
   under(n: Node, colon: number): Node[] {
     return colon !== -1 && colon < n.toks.length - 1 ? [{ toks: n.toks.slice(colon + 1), body: [] }, ...n.body] : n.body
   }
 
-  // Runs the statements; gives what they may return.
   block(nodes: readonly Node[]): V | undefined {
     let back: V | undefined
     const gives = (v: V | undefined) => {
@@ -1117,7 +1076,6 @@ class Runner {
     return back
   }
 
-  // A function's name and what a call of it reads.
   functionOf(n: Node): { name: string; fn: Fn } | undefined {
     const at = n.toks.findIndex(t => isWord(t, 'def')) + 1
     const name = n.toks[at]?.v
@@ -1205,7 +1163,6 @@ export function readProgram(code: string, start: ProgramStart, does: ProgramDoes
   try {
     const top = new Runner(c, new Scope())
     top.block(treeOf(linesOf(code)))
-    // Methods nothing here calls are called by whoever the class was made for.
     for (const fn of c.methods.values()) if (!fn.called) c.user(fn, [], new Map())
   } catch (e) {
     if (!(e instanceof RangeError)) throw e

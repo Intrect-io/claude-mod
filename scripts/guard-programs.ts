@@ -38,7 +38,6 @@ mkdirSync(`${base}/used`)
 
 const listed = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? listed(join(dir, e.name)) : [join(dir, e.name)]))
 
-// Puts the sandbox back and says whether the main checkout had changed. New files are set aside.
 let aside = 0
 function restore(): boolean {
   let main = false
@@ -56,7 +55,6 @@ function restore(): boolean {
   return main
 }
 
-// ---- the grammar. A program's lines, and what has to stand before them.
 const leaf = () => `${pick(['src', 'docs'])}/${pick(['a.txt', 'b.txt'])}`
 const place = () => pick([WT, WT, SCR, SCR, `${HOME}/.cache`, MAIN])
 

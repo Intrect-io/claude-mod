@@ -238,7 +238,6 @@ export function judgeDiffText(patch: string, classified: Classified, max = 60_00
   return `${tests.text}${others.text}${left.length > 0 ? `\n[left out for length: ${left.join(', ')}]\n` : ''}`
 }
 
-// unanswered: the judge said nothing (an API error, an empty reply), so there is no judgement yet.
 export type DiffVerdict = { verdict: 'ok' | 'circumvents' | 'unsure'; reason: string; unanswered?: boolean }
 
 // What the driver does with a verdict: hold the milestone for a person, go on

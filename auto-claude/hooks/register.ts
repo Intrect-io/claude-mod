@@ -82,7 +82,6 @@ async function readApprovals($: EngineInterface, root: string): Promise<Approval
   return typeof v === 'object' && v !== null ? (v as Approvals) : {}
 }
 
-// The outage a session is in (outage.ts), kept over a reload, which ends none.
 const OUTAGE = (sessionId: string) => `outage:${sessionId}`
 
 async function setOutage($: EngineInterface, o: Outage | undefined): Promise<void> {
@@ -99,7 +98,6 @@ async function keptOutage($: EngineInterface): Promise<Outage | undefined> {
 // seen though its start was not. A reload counts, since a queued prompt does not outlive it.
 const tookAt = (): number => Math.max(watch.loadedAt, watch.lastTurnStartAt ?? 0, watch.lastTurnEndAt ?? 0, watch.lastMainToolAt ?? 0)
 
-// The API is down for this run: it has work that needs a turn, and its turns open and are refused.
 const apiDown = (r: AutoRecord, building: boolean): boolean =>
   watch.outage !== undefined && watch.outage.heard === undefined && !untakenRetry(watch.outage, tookAt()) && (r.phase === 'plan' || (r.phase === 'run' && (building || unread.size + unreadShips.size > 0)))
 
@@ -830,14 +828,10 @@ async function awaitHuman($: EngineInterface, r: AutoRecord, item: ShipItem, hit
 // diff. Returns why to hold, or a note to tell, or nothing.
 export const NEEDS_HUMAN_LABEL = 'auto-claude:needs-human'
 
-// The judge is asked again this often, this many times (4 h), before its silence holds the PR.
-// While the API refuses the run's turns too, its silence is the outage's and counts for nothing.
 const JUDGE_AGAIN_MS = 15 * 60_000
 const JUDGE_MISSES = 16
 const provedFor = (item: ShipItem, head: string): boolean => head !== '' && item.judgeWait?.head === head
 const missesOf = (item: ShipItem, head: string): number => (provedFor(item, head) ? (item.judgeMisses ?? 0) : 0)
-// What was proved of this commit stays proved: only the judge is asked again. Its CI clock starts
-// over, since this wait is the judge's and CI is already green.
 const judgeLater = (item: ShipItem, now: number, head: string, rerun: string | undefined, down: boolean): ShipItem => ({
   ...item,
   judgeMisses: missesOf(item, head) + (down ? 0 : 1),
@@ -874,7 +868,6 @@ async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: 
   }
   const verdict = await judgeDiff($, { goal: item.goal, check: item.check, classified, baseRerun, diff: judgeDiffText(patch, classified) })
   const asked = diffAction(verdict, classified)
-  // No answer is no judgement: asked again later, and held only once it stays silent.
   const action = asked === 'hold' && verdict.unanswered === true && missesOf(item, head) < JUDGE_MISSES ? 'later' : asked
   await appendLog($, r.root, { event: 'diff-judge', run: r.startedAt, goal: item.goal, ...(item.pr !== undefined ? { pr: item.pr } : {}), verdict: verdict.verdict, action, reason: verdict.reason, testInfra: classified.testInfra, testsModified: classified.testsModified, assertsRemoved: classified.assertsRemoved, ...(baseRerun !== undefined ? { baseRerun: baseRerun.slice(0, 200) } : {}) })
   const why = `diff judge: ${verdict.verdict}: ${verdict.reason}`
@@ -1622,8 +1615,6 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
     $.prompt.submit({ text }).catch(() => {})
     return
   }
-  // The planner's turns fail at the API: no reminder is spent on it (outage.ts). An open turn and
-  // a retry no turn opened for are the session's own, and count as they always do.
   if (watch.outage !== undefined && !watch.turnActive && !untakenRetry(watch.outage, tookAt())) {
     if (retryDue(watch.outage, now)) {
       await setOutage($, { ...watch.outage, asked: now })
@@ -1734,7 +1725,6 @@ async function unstack($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
 
 // An error that keeps coming back is treated, not just retried.
 async function treat($: EngineInterface, r: AutoRecord, given: ShipItem, now: number): Promise<{ r: AutoRecord; item: ShipItem }> {
-  // The API refused the turn that was asked: nobody has looked, so it is not held for that.
   const lost = unreadShips.delete(given.goal)
   const item = lost ? { ...given, askedAt: undefined, noteSince: now, tried: (given.tried ?? []).filter(t => t !== 'diagnose') } : given
   const remedy = shipRemedy(item, now)
@@ -1956,7 +1946,6 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         fetched = true
       }
       const ran = await run($, ['bash', '-lc', after], r.root, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
-      // Nobody can look at the job while the API refuses the run: that time is not held against the line.
       const lost = down ? now - Math.max(w.checkedAt ?? w.since, watch.outage?.since ?? now) : 0
       w = { ...w, checkedAt: now, ...(lost > 0 ? { clockAt: (w.clockAt ?? w.since) + lost } : {}) }
       if (ran.exitCode === 0) {
@@ -1981,8 +1970,6 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
           }
           w = settled
         }
-        // Late is measured from when nothing of the run could bring it any more (ArtifactNet, 2026-12-30 and 31:
-        // eleven healthy lines were asked about as late, each waiting for the line before it to merge).
         if (waitsOnLanding(item) && landing) w = { ...w, clockAt: now }
         const waited = now - (w.clockAt ?? w.since)
         if (item.withinMs !== undefined && waited > 2 * item.withinMs) {
@@ -2003,8 +1990,6 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
         const ask = async (why: WaitWhy, asked: Partial<WaitState>): Promise<WaitState> => {
           if (building !== undefined) return w
           const fits = item.withinMs === undefined || now + DECIDE_MS + WAIT_POLL_MS < (w.clockAt ?? w.since) + 2 * item.withinMs
-          // Only lateness is the person's to weigh. A job that died, hung or went wrong is looked at now:
-          // all 20 offers logged from 2026-12-26 to 31 ran out unanswered, 30 min each.
           if (why === 'late' && fits && (await offerWait($, r, item, w, why, now))) return { ...w, ...asked, pending: { token: offerToken(r.root, item.condition, why, now), why, at: now } }
           return (await askWait($, r, item, w, why)) ? { ...w, ...asked } : w
         }
@@ -2097,7 +2082,6 @@ async function missingPaths($: EngineInterface, root: string, paths: readonly st
 
 const hours = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)} h` : `${Math.round(ms / 60_000)} min`)
 
-// While the API refuses, a question is its probe: one per retry.
 async function mayAsk($: EngineInterface): Promise<boolean> {
   if (watch.outage === undefined) return true
   const at = await $.clock.now()
@@ -2132,8 +2116,6 @@ async function askWait($: EngineInterface, r: AutoRecord, item: QueueItem, w: Wa
   ].join('\n')
   const told = { dead: 'a waited-on job looks dead', broken: 'a wait reads a removed worktree', stalled: 'a waited-on job stopped moving', anomalous: 'a waited-on job reported something to look at', late: 'a wait is late' }[why]
   const line = `${told} (${since}): ${item.condition.slice(0, 80)}; the model was asked to look`
-  // Where these went out as Slack buttons before 1.78.0 they still reach Slack, as news. A question
-  // the API refused is put again without telling the person again.
   if (again) await appendLog($, r.root, { event: 'asked-again', run: r.startedAt, goal: item.condition, why })
   else if ((why === 'dead' || why === 'stalled' || why === 'anomalous') && (await slackActionsOn($, r.root))) await tellUrgent($, r, line)
   else await tell($, r, line, 'attention')
@@ -2484,12 +2466,9 @@ async function appendActivity($: EngineInterface, root: string, entry: Record<st
   }
 }
 
-// Time in which the API refused every turn is no time the run worked: left out of the time cap,
-// as waiting on a job that moves is.
 async function leaveOutageOut($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
   const now = await $.clock.now()
   for (const g of unreadShips) if (!r.ships.some(i => i.goal === g && i.note !== undefined && i.state !== 'held' && i.state !== 'merged')) unreadShips.delete(g)
-  // With only waits left the time is counted as waited already (pollWaits).
   const down = !onlyWaiting(r) && apiDown(r, (await readLoop($, r.root))?.current !== undefined)
   const more = down && r.downTickAt !== undefined ? now - r.downTickAt : 0
   return { ...r, waitedMs: (r.waitedMs ?? 0) + more, movingWaitedMs: (r.movingWaitedMs ?? 0) + more, downTickAt: down ? now : undefined }
@@ -2596,7 +2575,6 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
   // the log was replaced (cleared by hand), and all of it is new.
   if (read.held === true && (r.logHeld ?? 0) >= 1) read = readLog(logText, 0)
   r = { ...r, logOffset: read.offset, logLast: read.last, logHeld: read.held === true ? (r.logHeld ?? 0) + 1 : 0 }
-  // The session worked on a milestone since: a later idle one is the first again.
   if ((r.idleBlocks ?? 0) > 0 && read.entries.some(e => e.event === 'met' || e.event === 'unmet' || e.event === 'waiting' || e.event === 'deferred')) r = { ...r, idleBlocks: 0 }
   for (const e of read.entries) {
     // An end for a branch already counted lost (settleLost) is acted on, but not counted again.
@@ -2720,7 +2698,6 @@ async function askModel($: EngineInterface, r: AutoRecord, item: ShipItem): Prom
   return true
 }
 
-// A session that opened no turn for LOOP_WAKES prompts is prompted this often after them.
 const UNTAKEN_AGAIN_MS = 60 * 60_000
 
 // A turn ended: in an API error, or not. The kind comes from StopFailure; turn.complete tells
@@ -2741,7 +2718,6 @@ async function noteTurnFailure($: EngineInterface, kind: string, detail: string)
     return
   }
   turnFailed = true
-  // What a Stop before it left running does not hold the retry of this turn.
   watch.backgroundSince = undefined
   watch.commitSince = undefined
   await $.store.set(BG(await $.session.id()), { since: null, process: await processToken($) }).catch(() => undefined)
@@ -2749,7 +2725,6 @@ async function noteTurnFailure($: EngineInterface, kind: string, detail: string)
   const o = failed(watch.outage, kind, detail, now)
   await setOutage($, o)
   if (first) await giveBackWake($, r!.root)
-  // What the turn was asked was never read: asked again once the API answers.
   const items = parseQueue((await readText($, FILES(r!.root).queue)) ?? '')
   for (const c of lostAsks(items)) unread.add(c)
   for (const i of r!.ships) if (lostShipAsk(i.goal)) unreadShips.add(i.goal)
@@ -2759,7 +2734,6 @@ async function noteTurnFailure($: EngineInterface, kind: string, detail: string)
 const unread = new Set<string>()
 const unreadShips = new Set<string>()
 
-// The wake whose turn the API refused was not spent on the milestone.
 async function giveBackWake($: EngineInterface, root: string): Promise<void> {
   const loop = await readLoop($, root)
   if (loop?.current !== undefined && loop.wakeAt !== undefined && (watch.lastTurnStartAt ?? 0) >= loop.wakeAt && (loop.wakes ?? 0) > 0) await writeLoop($, { ...loop, wakes: loop.wakes! - 1 })
@@ -2787,7 +2761,6 @@ async function watchdog($: EngineInterface, r: AutoRecord): Promise<AutoRecord> 
     // A prompt no turn opened for was never read (a session a person interrupted holds its queue:
     // ArtifactNet-TT, 2026-12-30T10:41Z, three milestones blocked in 38 min without one turn).
     const taken = loop.wakeAt === undefined || tookAt() >= loop.wakeAt
-    // Turns that fail at the API say nothing of the milestone: tried again, never counted (outage.ts).
     if (watch.outage !== undefined && taken) {
       if (retryDue(watch.outage, now)) {
         await setOutage($, { ...watch.outage, asked: now })
