@@ -99,8 +99,8 @@ async function keptOutage($: EngineInterface): Promise<Outage | undefined> {
 // seen though its start was not. A reload counts, since a queued prompt does not outlive it.
 const tookAt = (): number => Math.max(watch.loadedAt, watch.lastTurnStartAt ?? 0, watch.lastTurnEndAt ?? 0, watch.lastToolAt ?? 0)
 
-// The API is down for this run: it has work that needs a turn, and its turns fail.
-const apiDown = (r: AutoRecord, building: boolean): boolean => watch.outage !== undefined && !watch.turnActive && (r.phase === 'plan' || (r.phase === 'run' && (building || unread.size > 0)))
+// The API is down for this run: it has work that needs a turn, and its turns open and fail.
+const apiDown = (r: AutoRecord, building: boolean): boolean => watch.outage !== undefined && !watch.turnActive && !untakenRetry(watch.outage, tookAt()) && (r.phase === 'plan' || (r.phase === 'run' && (building || unread.size > 0)))
 
 async function dropApproval($: EngineInterface, root: string, pr: number): Promise<void> {
   const all = await readApprovals($, root)

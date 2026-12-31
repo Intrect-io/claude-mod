@@ -1997,6 +1997,7 @@ describe('an outage from every side (1.79.0)', () => {
     expect(w.prompts.length - before).toBeLessThan(9)
     expect(w.notifies.filter(n => n.includes("opens no turn for the run's prompts"))).toHaveLength(1)
     expect(w.files.get(GOALS)).toBe(QUEUE)
+    expect(await status($)).not.toContain('the API refuses')
   })
 
   test('a planning turn that hangs open after a refused one is taken for hung as any other', { timeoutMs: 120_000 }, async ($, on) => {
