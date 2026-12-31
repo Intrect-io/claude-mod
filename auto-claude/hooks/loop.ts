@@ -19,6 +19,7 @@ import { ADVISOR_RULE, advisorEnabled, HOST_LOAD_HINT, hostLoadWait, WORKTREE_WA
 import { workedMs } from './ship'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, waitingItems } from './queue'
 import type { QueueItem } from './queue'
+import { CHECK_MS } from './io'
 
 export const DEFER_TOOL = 'defer_goal'
 export const DEFER_TOOL_ID = 'mcp__auto-claude__defer_goal'
@@ -34,7 +35,6 @@ const BLOCK_CHARS = 2_000
 export const LOOP_MAX_RETRIES = 2
 export const LOOP_RETRY_DELAY_MS = 120_000
 const KICKOFF_DELAY_MS = 1_000
-const CHECK_TIMEOUT_MS = 600_000
 // Failed checks a milestone needs before defer_goal is accepted: the
 // deferAfterChecks option, 0 from 1.14.0 (it was a fixed 2). ImpossibleBench
 // (arXiv 2510.20270) measured an always-available abort tool cutting GPT-5's
@@ -559,7 +559,7 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
   if (goal.check !== undefined) {
     let ran: ProcessResult
     try {
-      ran = await run($, ['bash', '-lc', goal.check], view.worktree, CHECK_TIMEOUT_MS)
+      ran = await run($, ['bash', '-lc', goal.check], view.worktree, CHECK_MS)
     } catch (error) {
       return loopStuck($, rec, goal, below, `the check could not run (${clip(String(error), 200)})`)
     }
@@ -624,7 +624,10 @@ export async function loopStuck<R>($: EngineInterface, rec: LoopRecord, goal: Go
   await update($, goalAtom, g => (g === null ? null : resetTurn(g)))
   await appendLog($, rec.repoRoot, { event: 'retry', goal: goal.condition, reason: because, retries })
   watch.retryUntil = (await $.clock.now()) + LOOP_RETRY_DELAY_MS + 5_000
-  const reasons = (await read($, goalAtom))?.recentReasons ?? []
+  // The cause goes first: the retry prompt names what stopped this turn, which the model's own
+  // last reasons may not (a check that could not run is not an unmet check).
+  const stuck = (await read($, goalAtom))?.recentReasons ?? []
+  const reasons = [because, ...stuck.filter(reason => reason !== because)]
   submitLater($, rec.repoRoot, retryText(rec.current, rec.seq, retries, reasons), LOOP_RETRY_DELAY_MS)
   return below
 }
@@ -710,7 +713,16 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
   const w = waitInput(input)
   const goal = await read($, goalAtom)
   const view = await read($, viewAtom)
-  if (turnMilestone === undefined && turnAsks.length > 0 && runRoot !== undefined) return repointWait($, runRoot, w)
+  // A turn that opened before the milestone being built started is not the ask turn:
+  // the driver's kickoff reached it after its own prompt did, the notice waiting in the
+  // queue having opened the turn (ArtifactNet, 2026-12-27T08:13Z: the notice about #620's
+  // wait opened the turn, #625 started in it, and #625's two waits were re-pointed onto
+  // #620's line, each replacing its own after, so the reading would have started before
+  // any training). Such a turn is building the milestone, and its wait is the
+  // milestone's. Only a turn that opened after the milestone started, the one the driver
+  // opens to ask about a waiting line, re-points.
+  const askTurn = goal === null || view === null || (watch.turnSince !== undefined && watch.turnSince >= goal.setAt)
+  if (turnMilestone === undefined && turnAsks.length > 0 && runRoot !== undefined && askTurn) return repointWait($, runRoot, w)
   if (goal === null || view === null) {
     const waiting = runRoot === undefined ? [] : parseQueue((await readText($, queuePath(runRoot))) ?? '').filter(i => i.mark === ' ' && i.after !== undefined)
     const fix = waiting.length === 0 ? '' : ` To point a waiting line at a relaunched job, edit its \`:: after:\` (and \`:: alive:\`, \`:: progress:\`) in .claude/goals.md; the driver polls the new commands. Waiting now:${listWaiting(waiting)}`
@@ -867,11 +879,17 @@ export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace, advi
 }
 
 export function retryText(current: LoopCurrent, seq: number, retries: number, reasons: readonly string[], advisor = advisorEnabled()): string {
+  // A check cut off at its time limit refutes nothing. vega-router #33 (2026-12-24) was
+  // aborted at its limit under load and the old text told the model its premise had been refuted.
+  const aborted = reasons.some(reason => reason.includes('the check could not run'))
   return [
     `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for milestone #${seq}: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
-    `The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one. Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
+    aborted
+      ? `The check did not fail: it could not finish within ${CHECK_MS / 60_000} min on this host (see above), and the engine refuses a longer run. Make it fit that time instead of changing what it proves: run the parts one after another where they share a setup, drop what this milestone does not need to prove, or take the suite's slowest case down to the reading it gives. A check that timed out does not refute a premise.`
+      : 'The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one.',
+    `Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
     ...(advisor ? [ADVISOR_RULE] : []),
   ].join('\n')
 }

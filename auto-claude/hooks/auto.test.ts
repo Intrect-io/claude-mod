@@ -2664,22 +2664,36 @@ describe('Linear sync', () => {
     const text = (v: unknown) => ({ value: { content: [{ type: 'text' as const, text: JSON.stringify(v) }], isError: false } })
     on('mcp.call', (_, e) => {
       const a = e.args
-      if (e.tool === 'list_issues') return text({ issues: l.issues.filter(i => i.statusType === a.state), hasNextPage: false })
-      if (e.tool === 'list_comments') return text({ comments: l.comments[String(a.issueId)] ?? [] })
-      if (e.tool === 'get_issue') return text(l.issues.find(i => i.id === a.id) ?? {})
-      if (e.tool === 'save_issue') {
-        l.writes.push(`state ${String(a.id)} ${String(a.state)}`)
-        const issue = l.issues.find(i => i.id === a.id)
+      // Linear's tools since 2026-12-22: ListIssues with a view and a filter, the writes by UUID.
+      const uid = (id: unknown) => `uid-${String(id)}`
+      if (e.tool === 'SearchEntities') return text({ results: [{ id: 'proj-repo', type: 'Project', name: 'Repo' }] })
+      if (e.tool === 'ListIssues') {
+        const types = (a.filter as { statusType?: { $is?: string[] } } | undefined)?.statusType?.$is ?? []
+        return text({ issues: l.issues.filter(i => types.includes(i.statusType!)).map(i => ({ ...i, identifier: i.id, id: uid(i.id) })), page: { hasMore: false } })
+      }
+      if (e.tool === 'RetrieveEntities') {
+        const id = String((a.entities as Array<{ id: string }>)[0]!.id)
+        const found = l.issues.find(i => i.id === id)
+        if (found === undefined) return text({ entities: [] })
+        const wantComments = (a.selectByType as { Issue?: { comments?: unknown } } | undefined)?.Issue?.comments !== undefined
+        return text({ entities: [{ ...found, identifier: found.id, id: uid(found.id), ...(wantComments ? { comments: { items: l.comments[id] ?? [] } } : {}) }] })
+      }
+      if (e.tool === 'UpdateIssue') {
+        const id = String((a.issue as { id: string }).id).replace(/^uid-/, '')
+        const state = String((a.state as { type: string }).type)
+        l.writes.push(`state ${id} ${state}`)
+        const issue = l.issues.find(i => i.id === id)
         // A write moves updatedAt, as Linear does.
         // Never backwards, as in Linear: a comment may have moved it later already.
-        if (issue !== undefined) Object.assign(issue, { updatedAt: issue.updatedAt > '2026-11-13T11:00:00Z' ? issue.updatedAt : '2026-11-13T11:00:00Z', statusType: a.state === 'completed' ? 'completed' : 'started' })
+        if (issue !== undefined) Object.assign(issue, { updatedAt: issue.updatedAt > '2026-11-13T11:00:00Z' ? issue.updatedAt : '2026-11-13T11:00:00Z', statusType: state === 'completed' ? 'completed' : 'started' })
         return text(issue ?? {})
       }
-      if (e.tool === 'save_comment') {
-        l.writes.push(`comment ${String(a.issueId)} ${String(a.body)}`)
-        const moved = l.commentMoves ? l.issues.find(i => i.id === a.issueId) : undefined
+      if (e.tool === 'PostComment') {
+        const id = String((a.target as { id: string }).id).replace(/^uid-/, '')
+        l.writes.push(`comment ${id} ${String(a.body)}`)
+        const moved = l.commentMoves ? l.issues.find(i => i.id === id) : undefined
         if (moved !== undefined) moved.updatedAt = `2026-11-13T15:00:${String(l.commentN++).padStart(2, '0')}Z`
-        ;(l.comments[String(a.issueId)] ??= []).push({ body: String(a.body), createdAt: '2026-11-13T11:00:00Z' })
+        ;(l.comments[id] ??= []).push({ body: String(a.body), createdAt: '2026-11-13T11:00:00Z' })
         return text({ id: 'c' })
       }
       return { value: { content: [{ type: 'text' as const, text: 'unknown tool' }], isError: true } }
@@ -3071,6 +3085,52 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await w.clock.advance(3 * MIN + TICK)
     expect(w.adds.at(-1)).toBe(`git -C /repo worktree add /repo/worktrees/goal-03-add-returns-a-b-for-every-pair -b goal/03-add-returns-a-b-for-every-pair ${BRL}`)
     expect(w.prompts.at(-1)).toContain(`Milestone #3: ${LONG.slice(0, 40)}`)
+  })
+
+  // ArtifactNet, 2026-12-27T08:13Z: the late-wait notice about #620's line opened the turn,
+  // the loop then started #625 in it (a plan review had just been accepted), and the two
+  // wait_until calls after it were taken for re-pointings of #620, each overwriting that
+  // line's own `after`. Left so, #620's reading would have started before any training.
+  // A turn that opened before the milestone started is not the ask turn; its wait is the
+  // milestone's, and only the ask turn, opened after the milestone started, re-points.
+  test('a notice that opened the turn before the milestone started does not re-point the line it named: the wait is that milestone\'s (ArtifactNet, 2026-12-27)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const LINE = 'record the cache'
+    const WAITING = 'test -f /data/cache.ready'
+    const NEXT = 'test -f /data/index.ready'
+    const OWN = 'test -s /tmp/start_beside.json'
+    const WT = '/repo/worktrees/goal-01-build-the-index'
+    const BR = 'goal/01-build-the-index'
+    const lineOf = (condition: string) => parseQueue(w.files.get(GOALS) ?? '').find(i => i.condition === condition)!
+    for (const [c, code] of [[WAITING, 1], [NEXT, 1], [OWN, 1]] as const) w.cmdExit.set(c, code)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `- [ ] ${LINE} :: check: true :: after: ${WAITING} :: within: 30m\n- [ ] build the index :: check: true :: after: ${NEXT}\n`)
+    await ready($)
+    await w.clock.advance(1_200)
+    // Nothing starts: both lines wait on their own commands.
+    expect(w.adds).toHaveLength(0)
+    await w.clock.advance(36 * MIN)
+    const asked = w.prompts.filter(p => p.includes('A wait looks late'))
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain(LINE)
+    // The notice opens the turn; the milestone starts in it while the model works on it.
+    await $.turn.start({ text: asked[0]!, turnId: 'ask' } as never)
+    w.cmdExit.set(NEXT, 0)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.adds.at(-1)).toBe(`git -C /repo worktree add ${WT} -b ${BR} origin/main`)
+    const recorded = (await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: OWN, within: '1h', reason: 'the first second of a file, measured on vela' } as never)) as { deny?: string; result?: string }
+    expect(recorded.deny).toBeUndefined()
+    expect(recorded.result).toContain('Wait recorded')
+    expect(recorded.result).toContain(BR)
+    // The line the notice named keeps its own after: nothing was re-pointed at this job.
+    expect(lineOf(LINE)).toMatchObject({ mark: ' ', after: WAITING, withinMs: 30 * MIN })
+    expect(w.files.get(LOG)).not.toContain('"event":"repointed"')
+    // The Stop puts the milestone's own line back to wait on its job, from its branch.
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    await w.clock.advance(TICK)
+    expect(lineOf('build the index')).toMatchObject({ mark: ' ', after: OWN, withinMs: 60 * MIN, base: BR })
   })
 
   test('a re-pointed wait ends no build: the run counts two started and two finished, and the line restarting from its branch is building, not idle (1.64.1)', { timeoutMs: 180_000 }, async ($, on) => {
@@ -4226,11 +4286,21 @@ describe('the Linear agent session bridge (1.16.0)', () => {
     if (config) w.files.set('/home/.claude/linear-agent.json', JSON.stringify({ url: 'https://agent.test', token: TOKEN }))
     const text = (v: unknown) => ({ value: { content: [{ type: 'text' as const, text: JSON.stringify(v) }], isError: false } })
     on('mcp.call', (_, e) => {
-      if (e.tool === 'list_issues') return text({ issues: openIssues(String(e.args.state)), hasNextPage: false })
-      if (e.tool === 'list_comments') return text({ comments: [] })
-      if (e.tool === 'get_issue' && w.agent.issueReadFails) return { value: { content: [{ type: 'text' as const, text: 'Linear API 502' }], isError: true } }
-      if (e.tool === 'get_issue' && w.agent.closed.includes(String(e.args.id))) return text({ id: String(e.args.id), updatedAt: '2026-11-20T00:00:00Z', statusType: 'completed' })
-      return text({ id: String(e.args.id ?? 'x'), updatedAt: '2026-11-20T00:00:00Z' })
+      const uid = (id: unknown) => `uid-${String(id)}`
+      const issue = (i: Record<string, unknown>) => ({ ...i, identifier: i.id, id: uid(i.id) })
+      if (e.tool === 'SearchEntities') return text({ results: [{ id: String((e.args.queries as string[])[0]), type: 'Project', name: String((e.args.queries as string[])[0]) }] })
+      if (e.tool === 'ListIssues') {
+        const types = (e.args.filter as { statusType?: { $is?: string[] } } | undefined)?.statusType?.$is ?? []
+        const all = types.flatMap(s => openIssues(s).map(i => issue(i as Record<string, unknown>)))
+        return text({ issues: all.filter((i, n) => all.findIndex(x => x.identifier === i.identifier) === n), page: { hasMore: false } })
+      }
+      if (e.tool === 'RetrieveEntities') {
+        const id = String((e.args.entities as Array<{ id: string }>)[0]!.id)
+        if (w.agent.issueReadFails) return { value: { content: [{ type: 'text' as const, text: 'Linear API 502' }], isError: true } }
+        const closed = w.agent.closed.includes(id) ? { id, updatedAt: '2026-11-20T00:00:00Z', statusType: 'completed' } : undefined
+        return text({ entities: [issue(closed ?? { id, updatedAt: '2026-11-20T00:00:00Z' })] })
+      }
+      return text({ id: String((e.args.target as { id?: string } | undefined)?.id ?? 'x'), updatedAt: '2026-11-20T00:00:00Z' })
     })
   }
   const created = (id: number, identifier: string, sessionId: string, title = 't') => ({ id, action: 'created', sessionId, projectId: 'proj-1', identifier, title })

@@ -1599,6 +1599,13 @@ describe('the builder consults the advisor (1.58.0)', () => {
     expect(retryText(CUR, 1, 1, ['x'], true)).toContain(ADVISOR_RULE)
     expect(retryText(CUR, 1, 1, ['x'], false)).not.toContain('advisor')
   })
+  test('a check that could not run is not a refuted premise: the retry says so and asks the run to fit the time (1.76.0)', () => {
+    const aborted = retryText(CUR, 33, 1, ['the check could not run (aborted: still running after 1500000ms)'])
+    expect(aborted).toContain('The check did not fail: it could not finish within 10 min')
+    expect(aborted).toContain('does not refute a premise')
+    expect(aborted).not.toContain('keep refuting')
+    expect(retryText(CUR, 1, 1, ['check `x` exited 1'])).toContain('keep refuting')
+  })
   test('the planning kickoff asks for the advisor before auto_plan_ready only when the session has the tool (1.58.0)', () => {
     expect(ADVISOR_RULE).toContain('when planning: before auto_plan_ready')
     expect(kickoffText('finish the CLI', 'origin/main', false, undefined, undefined, undefined, true)).toContain(ADVISOR_RULE)

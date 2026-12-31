@@ -14,7 +14,7 @@ import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
 import { bootstrapRepo } from './bootstrap'
-import { claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
+import { CHECK_MS, claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
 import { CHECK_HEAD, checkOpen, checkText, isCheckMessage, parseCheck } from './check'
@@ -764,7 +764,7 @@ async function verifyFresh($: EngineInterface, r: AutoRecord, item: ShipItem, re
   await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
   const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, ref], r.root, 60_000)
   if (made.exitCode !== 0) return `could not make a fresh checkout of ${ref}: ${out(made)}`
-  const checked = await run($, ['bash', '-lc', item.check], dir, 600_000)
+  const checked = await run($, ['bash', '-lc', item.check], dir, CHECK_MS)
   await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
 
   return checked.exitCode === 0 ? undefined : `check failed in a fresh checkout of ${ref} (it passed in the builder's worktree): ${out(checked)}`
@@ -823,7 +823,7 @@ async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: 
     else {
       if (plan.restore.length > 0) await run($, ['git', '-C', dir, 'checkout', base, '--', ...plan.restore], dir)
       if (plan.remove.length > 0) await run($, ['git', '-C', dir, 'rm', '-q', '-f', '--ignore-unmatch', '--', ...plan.remove], dir)
-      const checked = await run($, ['bash', '-lc', item.check], dir, 600_000)
+      const checked = await run($, ['bash', '-lc', item.check], dir, CHECK_MS)
       baseRerun = `exit ${checked.exitCode}${checked.exitCode === 0 ? '' : `: ${out(checked)}`}`
       await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
     }
