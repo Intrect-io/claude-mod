@@ -278,6 +278,7 @@ let turnMilestone: number | undefined
 let turnWorktree: string | undefined
 export const kickoffWorktree = (): string | undefined => turnWorktree
 let turnAsks: string[] = []
+let shipAsks: string[] = []
 
 export const WAIT_WHYS = ['dead', 'late', 'broken', 'stalled', 'anomalous'] as const
 export type AskWhy = (typeof WAIT_WHYS)[number]
@@ -318,14 +319,22 @@ export function noteTurnPrompt(text: string): void {
   turnMilestone = kickoffMilestone(text)
   turnWorktree = [...text.matchAll(/Work in the git worktree (\S+) \(branch /g)].at(-1)?.[1]
   const body = text.replace(PLUGIN_FRAME, '')
-  turnAsks = body.startsWith('[auto-claude') ? promptPieces(body).filter(piece => piece.startsWith('[auto-claude] A wait looks ')) : []
+  const pieces = body.startsWith('[auto-claude') ? promptPieces(body) : []
+  turnAsks = pieces.filter(piece => piece.startsWith('[auto-claude] A wait looks '))
+  shipAsks = pieces.filter(piece => piece.startsWith('[auto-claude] Shipping is stuck: '))
 }
 
 export function forgetTurn(): void {
   turnMilestone = undefined
   turnWorktree = undefined
   turnAsks = []
+  shipAsks = []
 }
+
+export const shipAskHead = (goal: string): string => `[auto-claude] Shipping is stuck: "${goal.slice(0, 100)}"`
+
+// The milestones a turn that failed had been asked to unstick.
+export const lostShipAsk = (goal: string): boolean => shipAsks.some(piece => piece.startsWith(shipAskHead(goal)))
 
 // The lines a turn that failed had been asked about: the question was never read.
 export const lostAsks = (items: readonly QueueItem[]): string[] => askedLines(items).map(i => i.condition)
@@ -363,7 +372,7 @@ export function staleWrite(tool: string, input: Record<string, unknown>, repoRoo
 
 export const turnKickoff = (): number | undefined => turnMilestone
 
-export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'repointed' | 'error' | 'comment-pass'
+export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'repointed' | 'error' | 'unjudged' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -601,10 +610,28 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
     return below
   }
   if (verdict.kind === 'unmet') return loopUnmet($, rec, goal, below, verdict.reason)
-  if (verdict.kind === 'failed') return loopStuck($, rec, goal, below, `the goal check could not complete (${verdict.reason})`)
+  if (verdict.kind === 'failed') return loopUnjudged($, rec, goal, below, verdict.reason)
   const failures = goal.parseFailures + 1
   if (failures >= MAX_PARSE_FAILURES) return loopStuck($, rec, goal, below, 'the goal check gave no readable verdict')
   await update($, goalAtom, g => (g === null ? null : { ...g, parseFailures: failures }))
+  return below
+}
+
+// The judge itself did not answer (an API error), which says nothing of the milestone: it is
+// judged again after a while, and only a judge silent this long counts as a failed try.
+const UNJUDGED_MS = [2, 5, 15].map(min => min * 60_000)
+const UNJUDGED_MAX = 16
+
+async function loopUnjudged<R>($: EngineInterface, rec: LoopRecord, goal: Goal, below: R, why: string): Promise<R> {
+  const misses = (goal.unjudged ?? 0) + (watch.outage === undefined ? 1 : 0)
+  if (misses > UNJUDGED_MAX) return loopStuck($, rec, goal, below, `the goal check could not complete (${why})`)
+  await update($, goalAtom, g => (g === null ? null : { ...resetTurn(g), unjudged: misses }))
+  await appendLog($, rec.repoRoot, { event: 'unjudged', goal: goal.condition, reason: clip(why, 300), misses })
+  // The turn came to its Stop with a check that passed: the session is at work on it.
+  await writeLoop($, { ...rec, wakes: 0 })
+  const delay = UNJUDGED_MS[Math.min(Math.max(misses, 1), UNJUDGED_MS.length) - 1]!
+  watch.retryUntil = (await $.clock.now()) + delay + 60_000
+  $.clock.after(delay, () => void resumeLoop($, rec.repoRoot, `the judge of the last Stop gave no answer (${clip(why, 120)}); if nothing is left to do, end the turn and it is judged again`).catch(() => undefined))
   return below
 }
 

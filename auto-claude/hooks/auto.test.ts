@@ -1952,6 +1952,210 @@ describe('a person in the loop (1.18.0)', () => {
   })
 })
 
+const REFUSED = 'API Error: 402 OpenGateway: Your account has no available balance. The API key is suspended for billing'
+const refuse = async ($: Engine, error = 'unknown', text = REFUSED) => {
+  await turnStart($)
+  await $.classic.StopFailure({ error, last_assistant_message: text } as never)
+  await $.turn.complete({ answer: '', reason: 'error', turnId: 't', durationMs: 1, isAborted: false } as never)
+}
+// `ticks` ticks in which every prompt opens a turn the API refuses.
+async function refusing($: Engine, w: W, ticks: number, error?: string, text?: string) {
+  let seen = w.prompts.length
+  for (let i = 0; i < ticks; i++) {
+    await w.clock.advance(TICK)
+    if (w.prompts.length > seen) {
+      await $.turn.start({ text: w.prompts.at(-1)!, turnId: 't' } as never)
+      await $.classic.StopFailure({ error: error ?? 'unknown', last_assistant_message: text ?? REFUSED } as never)
+      await $.turn.complete({ answer: '', reason: 'error', turnId: 't', durationMs: 1, isAborted: false } as never)
+    }
+    seen = w.prompts.length
+  }
+}
+
+describe('an outage from every side (1.79.0)', () => {
+  const DONE = 'test -f /data/done'
+  const JOB = 'tmux has-session -t j'
+  const status = async ($: Engine) => String((await cmd($, 'status')).text)
+  // One milestone, then lines that wait.
+  async function waits($: Engine, w: W, lines: string) {
+    w.cmdExit.set(DONE, 1)
+    w.cmdExit.set(JOB, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, `- [ ] add() returns a+b :: check: true\n${lines}`)
+    await ready($)
+    await w.clock.advance(1_200)
+  }
+
+  test('one refused turn, then a session that opens none: the prompts are counted as untaken, the person hears, and they go hourly', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await refuse($, 'overloaded', 'API Error: 529 Overloaded')
+    const before = w.prompts.length
+    for (let i = 0; i < 360; i++) await w.clock.advance(TICK)
+    expect(w.prompts.length - before).toBeLessThan(9)
+    expect(w.notifies.filter(n => n.includes("opens no turn for the run's prompts"))).toHaveLength(1)
+    expect(w.files.get(GOALS)).toBe(QUEUE)
+  })
+
+  test('a planning turn that hangs open after a refused one is taken for hung as any other', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    await refuse($, 'overloaded', 'API Error: 529 Overloaded')
+    await turnStart($)
+    for (let i = 0; i < 42; i++) await w.clock.advance(10 * MIN)
+    expect(w.notifies.some(n => n.includes('the planning turn has been open 5 h'))).toBe(true)
+    expect(await status($)).toContain('phase stopped')
+  })
+
+  test('the first tool call ends it, and a run that needs no turn is not called down', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await waits($, w, `- [ ] train :: check: true :: after: ${DONE} :: alive: ${JOB} :: within: 90h\n`)
+    await refuse($)
+    expect(await status($)).toContain('the API refuses every turn')
+    await turnStart($)
+    expect(await status($)).not.toContain('the API refuses')
+    await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
+    expect(w.notifies.some(n => n.includes('the API answers again'))).toBe(true)
+    await turnEnd($)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    // Only the wait is left: a last turn that failed keeps nothing from going on.
+    await refuse($)
+    for (let i = 0; i < 20; i++) await w.clock.advance(TICK)
+    expect(await status($)).not.toContain('the API refuses')
+  })
+
+  test('its hours are not the run\'s: the time cap leaves them out', { timeoutMs: 120_000, options: { maxHours: 2 } }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await refuse($)
+    await refusing($, w, 3 * 120)
+    expect(w.notifies.some(n => n.includes('time cap'))).toBe(false)
+    await turnStart($)
+    await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
+    for (let i = 0; i < 14; i++) await w.clock.advance(10 * MIN)
+    expect(w.notifies.some(n => n.includes('the time cap (2 h, not counting 3 h of waiting)'))).toBe(true)
+  })
+
+  test('a diff judge that is silent with the session is not held against the PR, and what was proved is not proved again', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    await planned($, w)
+    w.mergeBase = 'abc1234'
+    w.nameStatus = 'M\ttests/test_a.py\nM\tsrc/a.py\n'
+    w.patch = 'diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,3 +1,2 @@\n def test_a():\n-    assert f(2) == 4\n+    pass\n'
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}')
+    w.emptyReply = 100_000
+    await $.classic.Stop(STOP)
+    await w.clock.advance(1_200)
+    await refuse($)
+    await refusing($, w, 5 * 120)
+    expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
+    const checkouts = w.runs.filter(r => r.includes('worktree add --detach /repo/worktrees/auto-verify')).length
+    expect(checkouts).toBeLessThan(4)
+    w.emptyReply = 0
+    w.verdicts.push('{"verdict": "ok", "reason": "implements f"}')
+    await turnStart($)
+    await turnEnd($)
+    for (let i = 0; i < 40 && w.merged.length === 0; i++) await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(1)
+  })
+
+  test('a line whose job died is asked about at each retry and told once; the hours nobody could look are not its own', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await waits($, w, `- [ ] train :: check: true :: after: ${DONE} :: alive: ${JOB} :: within: 90m\n`)
+    await meet($, w)
+    await turnEnd($)
+    await w.clock.advance(TICK)
+    w.cmdExit.set(JOB, 1)
+    await refusing($, w, 4 * 120)
+    expect(w.prompts.filter(p => p.includes('A wait looks dead')).length).toBeGreaterThan(8)
+    expect(w.notifies.filter(n => n.includes('looks dead'))).toHaveLength(1)
+    expect(w.files.get(GOALS)).toContain('- [ ] train')
+    expect(await status($)).toContain('auto-claude on')
+  })
+
+  test('a shipping question the API refused is put again, and the PR is not held for it', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.gitGone = true
+    await waits($, w, `- [ ] train :: check: true :: after: ${DONE} :: alive: ${JOB}\n`)
+    await meet($, w)
+    await turnEnd($)
+    await refusing($, w, 100)
+    expect(w.prompts.filter(p => p.includes('Shipping is stuck')).length).toBeGreaterThan(1)
+    expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
+  })
+
+  test('an evaluator that gives no answer blocks nothing: the milestone is judged again', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    let seen = w.prompts.length
+    for (let i = 0; i < 120; i++) {
+      await w.clock.advance(TICK)
+      if (w.prompts.length === seen) continue
+      seen = w.prompts.length
+      w.verdicts = ['throw', 'throw']
+      await turnStart($)
+      await $.classic.Stop(STOP)
+      await turnEnd($)
+    }
+    expect(w.files.get(GOALS)).toBe(QUEUE)
+    expect(w.files.get(LOG)).toContain('"event":"unjudged"')
+    w.verdicts = []
+    await meet($, w)
+    await w.clock.advance(TICK)
+    expect(w.files.get(GOALS)).toContain('- [x] add() returns a+b')
+  })
+
+  test('a reload ends no outage: no wake is spent on it and the person hears once', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await turnEnd($)
+    // The wake whose turn is refused first is given back.
+    await refusing($, w, 10)
+    for (let k = 0; k < 5; k++) {
+      await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+      await refusing($, w, 40)
+    }
+    expect(w.files.get(GOALS)).toBe(QUEUE)
+    expect(w.notifies.filter(n => n.includes('the API refuses every turn'))).toHaveLength(1)
+    expect(w.prompts.filter(p => p.includes('wake 2/3'))).toHaveLength(0)
+  })
+
+  test('a stop forgets it: a later start is not met by its reminders', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await refuse($)
+    await cmd($, 'stop')
+    await w.clock.advance(600 * MIN)
+    const before = w.prompts.length
+    await cmd($, 'start --once')
+    await w.clock.advance(TICK)
+    expect(w.prompts.slice(before).filter(p => p.includes('Reminder'))).toHaveLength(0)
+    expect(await status($)).not.toContain('the API refuses')
+  })
+
+  test('a landing wait behind a PR that awaits the person is not late', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    const LANDS = 'git cat-file -e origin/main:docs/set.json'
+    w.cmdExit.set(LANDS, 1)
+    w.nameStatus = 'M\t.github/workflows/ci.yml'
+    await waits($, w, `- [ ] train on the set :: check: true :: after: ${LANDS} :: within: 60m\n`)
+    await meet($, w)
+    await turnEnd($)
+    for (let i = 0; i < 300; i++) await idleTick($, w)
+    expect(w.files.get(GOALS)).toContain('- [ ] train on the set')
+    expect(w.prompts.some(p => p.includes('A wait looks'))).toBe(false)
+  })
+})
+
 describe('the watchdog (P2, P4, P5)', () => {
   test('a milestone whose session sits idle is prompted again at 1, 3 and 6 min, then blocked, and the run goes on', { timeoutMs: 30_000 }, async ($, on) => {
     const w = world(on)
@@ -1982,13 +2186,6 @@ describe('the watchdog (P2, P4, P5)', () => {
 
   // ArtifactNet-TT and intrect-platform, 2026-12-30T17:13Z: a prepaid balance ran out, every turn ended in a
   // 402, nine milestones were blocked in a row and a planning run stopped, over 6.2 h.
-  const REFUSED = 'API Error: 402 OpenGateway: Your account has no available balance. The API key is suspended for billing'
-  const refuse = async ($: Engine, error = 'unknown', text = REFUSED) => {
-    await turnStart($)
-    await $.classic.StopFailure({ error, last_assistant_message: text } as never)
-    await $.turn.complete({ answer: '', reason: 'error', turnId: 't', durationMs: 1, isAborted: false } as never)
-  }
-
   test('a refused API blocks nothing for 6 h: the same milestone is tried every 15 min, the person hears once, and it goes on when the API answers', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
