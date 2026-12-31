@@ -206,6 +206,8 @@ export const watch = {
   // any loop (a subagent's too): the status line's working/quiet (live.ts).
   turnSince: undefined as number | undefined,
   lastToolAt: undefined as number | undefined,
+  // The last tool call of the main turn, not a subagent's.
+  lastMainToolAt: undefined as number | undefined,
   // When a main turn last began: a prompt sent after it was never taken.
   lastTurnStartAt: undefined as number | undefined,
   // The API refuses this session's turns (outage.ts).
@@ -623,16 +625,23 @@ const UNJUDGED_MS = [2, 5, 15].map(min => min * 60_000)
 const UNJUDGED_MAX = 16
 
 async function loopUnjudged<R>($: EngineInterface, rec: LoopRecord, goal: Goal, below: R, why: string): Promise<R> {
-  const misses = (goal.unjudged ?? 0) + (watch.outage === undefined ? 1 : 0)
+  const misses = (goal.unjudged ?? 0) + 1
   if (misses > UNJUDGED_MAX) return loopStuck($, rec, goal, below, `the goal check could not complete (${why})`)
   await update($, goalAtom, g => (g === null ? null : { ...resetTurn(g), unjudged: misses }))
   await appendLog($, rec.repoRoot, { event: 'unjudged', goal: goal.condition, reason: clip(why, 300), misses })
   // The turn came to its Stop with a check that passed: the session is at work on it.
   await writeLoop($, { ...rec, wakes: 0 })
-  const delay = UNJUDGED_MS[Math.min(Math.max(misses, 1), UNJUDGED_MS.length) - 1]!
+  const delay = UNJUDGED_MS[Math.min(misses, UNJUDGED_MS.length) - 1]!
   watch.retryUntil = (await $.clock.now()) + delay + 60_000
-  $.clock.after(delay, () => void resumeLoop($, rec.repoRoot, `the judge of the last Stop gave no answer (${clip(why, 120)}); if nothing is left to do, end the turn and it is judged again`).catch(() => undefined))
+  $.clock.after(delay, () => void judgeAgain($, rec, why).catch(() => undefined))
   return below
+}
+
+// Only while the same milestone is open here: a stop, a cap or another session closes the goal.
+async function judgeAgain($: EngineInterface, was: LoopRecord, why: string): Promise<void> {
+  const open = (await read($, goalAtom))?.condition
+  if (open === undefined || open !== was.current?.condition || (await readLoop($, was.repoRoot))?.seq !== was.seq) return
+  await resumeLoop($, was.repoRoot, `the judge of the last Stop gave no answer (${clip(why, 120)}); if nothing is left to do, end the turn and it is judged again`)
 }
 
 async function loopUnmet<R extends { block?: string }>($: EngineInterface, rec: LoopRecord, goal: Goal, below: R, reason: string): Promise<R> {
@@ -682,6 +691,8 @@ type Outcome = { mark: 'x' | '!'; note: string; event: LogEvent; reason: string;
 async function finishGoal($: EngineInterface, rec: LoopRecord, { mark, note, event, reason, extra }: Outcome): Promise<void> {
   const current = rec.current
   if (current === undefined) return
+  // A pause armed for this milestone is not the next one's.
+  watch.retryUntil = 0
   await markQueue($, rec.repoRoot, current.condition, mark, note)
   await appendLog($, rec.repoRoot, { event, goal: current.condition, reason: clip(reason, 300), branch: current.branch, ...(extra ?? {}) })
   $.ui.toast(`auto-claude: milestone ${mark === 'x' ? 'met' : event}: ${clip(current.condition, 80)}`)
@@ -988,7 +999,7 @@ function resetTurn(goal: Goal): Goal {
 
 async function countUnmet($: EngineInterface, reason: string): Promise<{ checks: number; unmetThisTurn: number }> {
   const goal = await update($, goalAtom, g =>
-    g === null ? null : { ...g, checks: g.checks + 1, unmetThisTurn: g.unmetThisTurn + 1, lastReason: reason, recentReasons: [...g.recentReasons, reason].slice(-3) },
+    g === null ? null : { ...g, unjudged: 0, checks: g.checks + 1, unmetThisTurn: g.unmetThisTurn + 1, lastReason: reason, recentReasons: [...g.recentReasons, reason].slice(-3) },
   )
   return { checks: goal?.checks ?? 0, unmetThisTurn: goal?.unmetThisTurn ?? 0 }
 }

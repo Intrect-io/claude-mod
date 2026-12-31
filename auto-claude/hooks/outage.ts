@@ -7,7 +7,9 @@
 // uses up no wake and no reminder: the same milestone is tried again on a slower clock
 // until the API answers.
 //
-// It holds on evidence. A turn that fails begins it and the first tool call or answer ends it.
+// It holds on evidence. A turn that fails begins it; a turn that ends otherwise, or works on for
+// WORKED_MS, ends it. One tool call does not: an API that refuses each turn at its second request
+// would be told, and tried again within a minute, for ever.
 // While it lasts each retry is a prompt, and a prompt that opens no turn says nothing of the API:
 // the session takes none, and that is counted as it is without an outage.
 
@@ -20,6 +22,8 @@ export type Outage = {
   at: number
   // When the run last prompted again since then.
   asked?: number
+  // When a turn since then first got an answer (it called a tool).
+  heard?: number
   // Turns that failed in a row.
   fails: number
 }
@@ -43,6 +47,9 @@ const RETRY_MS = [1, 5, 15].map(min => min * 60_000)
 export const retryDue = (o: Outage, now: number): boolean => now - (o.asked ?? o.at) >= RETRY_MS[Math.min(o.fails, RETRY_MS.length) - 1]!
 // Whether the last retry is a prompt no turn has opened for; `took` is when a turn last began.
 export const untakenRetry = (o: Outage, took: number): boolean => o.asked !== undefined && took < o.asked
+
+const WORKED_MS = 10 * 60_000
+export const workedOn = (o: Outage, now: number): boolean => o.heard !== undefined && now - o.heard >= WORKED_MS
 
 // Told once: at the first failure when only a person can end it, else once it has lasted.
 export const tellDue = (o: Outage): boolean => o.fails === (needsPerson(o) ? 1 : RETRY_MS.length)

@@ -2012,15 +2012,21 @@ describe('an outage from every side (1.79.0)', () => {
     expect(await status($)).toContain('phase stopped')
   })
 
-  test('the first tool call ends it, and a run that needs no turn is not called down', { timeoutMs: 60_000 }, async ($, on) => {
+  const tool = ($: Engine, agentId?: string) => $.tool.call({ tool: 'Bash', command: 'git status', ...(agentId === undefined ? {} : { agentId }) } as never)
+
+  test('a turn that ends well, or works on for 10 min, ends it; a run that needs no turn is not called down', { timeoutMs: 60_000 }, async ($, on) => {
     const w = world(on)
+    const answers = () => w.notifies.filter(n => n.includes('the API answers again')).length
     await waits($, w, `- [ ] train :: check: true :: after: ${DONE} :: alive: ${JOB} :: within: 90h\n`)
     await refuse($)
     expect(await status($)).toContain('the API refuses every turn')
     await turnStart($)
     expect(await status($)).not.toContain('the API refuses')
-    await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
-    expect(w.notifies.some(n => n.includes('the API answers again'))).toBe(true)
+    await tool($)
+    expect(answers()).toBe(0)
+    await w.clock.advance(11 * MIN)
+    await tool($)
+    expect(answers()).toBe(1)
     await turnEnd($)
     await meet($, w)
     await w.clock.advance(TICK)
@@ -2030,6 +2036,109 @@ describe('an outage from every side (1.79.0)', () => {
     expect(await status($)).not.toContain('the API refuses')
   })
 
+  test('turns that each call a tool and are then refused back off, and the person hears once', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await refuse($, 'invalid_request', 'prompt is too long')
+    let seen = w.prompts.length
+    let turns = 0
+    for (let i = 0; i < 240; i++) {
+      await w.clock.advance(TICK)
+      if (w.prompts.length > seen) {
+        turns++
+        await turnStart($)
+        await tool($)
+        await $.classic.StopFailure({ error: 'invalid_request', last_assistant_message: 'prompt is too long' } as never)
+        await $.turn.complete({ answer: '', reason: 'error', turnId: 't', durationMs: 1, isAborted: false } as never)
+      }
+      seen = w.prompts.length
+    }
+    expect(turns).toBeLessThan(12)
+    expect(w.notifies.filter(n => n.includes('the API refuses every turn'))).toHaveLength(1)
+    expect(w.notifies.some(n => n.includes('the API answers again'))).toBe(false)
+  })
+
+  test('a last turn that failed neither freezes a wait nor hides it: with nothing being built the late line is asked about', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await waits($, w, `- [ ] train :: check: true :: after: ${DONE} :: within: 60m\n`)
+    await meet($, w)
+    await turnEnd($)
+    await w.clock.advance(TICK)
+    await refuse($)
+    for (let i = 0; i < 140; i++) await w.clock.advance(TICK)
+    expect(w.prompts.filter(p => p.includes('A wait looks late'))).toHaveLength(1)
+  })
+
+  test('a job found alive again leaves nothing unread: status is clear, and its later death is told', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await waits($, w, `- [ ] train :: check: true :: after: ${DONE} :: alive: ${JOB} :: within: 90h\n`)
+    await meet($, w)
+    await turnEnd($)
+    await w.clock.advance(TICK)
+    w.cmdExit.set(JOB, 1)
+    await refusing($, w, 20)
+    w.cmdExit.set(JOB, 0)
+    for (let i = 0; i < 10; i++) await w.clock.advance(TICK)
+    expect(await status($)).not.toContain('the API refuses')
+    const told = w.notifies.filter(n => n.includes('looks dead')).length
+    w.cmdExit.set(JOB, 1)
+    await refusing($, w, 60)
+    expect(w.notifies.filter(n => n.includes('looks dead'))).toHaveLength(told + 1)
+  })
+
+  test('a subagent at work does not make a prompt taken: a session that opens no turn blocks nothing', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await turnEnd($)
+    let seen = w.prompts.length
+    for (let i = 0; i < 480; i++) {
+      await w.clock.advance(TICK)
+      if (w.prompts.length > seen) await tool($, 'sub')
+      seen = w.prompts.length
+    }
+    expect(w.files.get(GOALS)).toBe(QUEUE)
+    expect(w.notifies.some(n => n.includes("opens no turn for the run's prompts"))).toBe(true)
+  })
+
+  test('a turn refused while a Stop had left a subagent running is tried again within minutes', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await $.classic.Stop({ ...STOP, background_tasks: [{ id: 'a1', type: 'subagent', status: 'running', description: 'x' }] } as never)
+    await turnEnd($)
+    await refuse($)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.prompts.some(p => p.includes('the API refused the last turn'))).toBe(true)
+  })
+
+  test('a stop ends the wait for a silent evaluator: nothing is prompted or guarded after it', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    w.verdicts.push('throw')
+    await turnStart($)
+    await $.classic.Stop(STOP)
+    await turnEnd($)
+    await cmd($, 'stop')
+    const before = w.prompts.length
+    for (let i = 0; i < 40; i++) await w.clock.advance(TICK)
+    expect(w.prompts).toHaveLength(before)
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+  })
+
+  test('a resume starts the run\'s clocks anew: an outage before it buys no time', { timeoutMs: 120_000, options: { maxHours: 2 } }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await refuse($)
+    await refusing($, w, 3 * 120)
+    await cmd($, 'stop')
+    await w.clock.advance(600 * MIN)
+    await cmd($, 'resume')
+    await turnStart($)
+    for (let i = 0; i < 13; i++) await w.clock.advance(10 * MIN)
+    expect(w.notifies.some(n => n.includes('time cap (2 h) was reached'))).toBe(true)
+  })
+
   test('its hours are not the run\'s: the time cap leaves them out', { timeoutMs: 120_000, options: { maxHours: 2 } }, async ($, on) => {
     const w = world(on)
     await planned($, w)
@@ -2037,7 +2146,7 @@ describe('an outage from every side (1.79.0)', () => {
     await refusing($, w, 3 * 120)
     expect(w.notifies.some(n => n.includes('time cap'))).toBe(false)
     await turnStart($)
-    await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
+    await tool($)
     for (let i = 0; i < 14; i++) await w.clock.advance(10 * MIN)
     expect(w.notifies.some(n => n.includes('the time cap (2 h, not counting 3 h of waiting)'))).toBe(true)
   })
@@ -2610,13 +2719,15 @@ describe('the loop', () => {
     expect(w.prompts.at(-1)).toContain('Milestone #2: sub() returns a-b')
   })
 
-  test('an evaluator request the engine refuses retries the milestone instead of throwing', async ($, on) => {
+  test('an evaluator request the engine refuses is asked again, with no retry spent, instead of throwing', async ($, on) => {
     const w = world(on)
     await planned($, w)
     w.verdicts.push('throw')
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     await w.clock.advance(120_000)
-    expect(w.prompts.at(-1)).toContain('Retry 1/2')
+    await w.clock.advance(TICK)
+    expect(w.prompts.at(-1)).toContain('the judge of the last Stop gave no answer')
+    expect(w.prompts.some(p => p.includes('Retry 1/2'))).toBe(false)
   })
 
   test('a transcript past the read cap is judged by a fork; a subagent\'s stop is not judged', async ($, on) => {
