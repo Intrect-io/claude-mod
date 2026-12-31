@@ -75,6 +75,15 @@ const BEAT = (root: string) => `beat:${root}`
 const APPROVE = (root: string) => `approve:${root}`
 type Approvals = Record<string, { sha: string; at: number }>
 
+// The queue lines auto-claude wrote into goals.md itself: a CI repair for a PR
+// (r.fixes) and the deploy repair (r.repair). Each names the branch it builds on,
+// so it carries `:: base:` and, for a deploy, no check. A plan review must leave
+// them word for word, so the planner's rules are not theirs to meet; without that
+// the review can never be accepted while one is pending (vega-router, 2026-12-26).
+export function ownLines(r: AutoRecord): string[] {
+  return [...Object.keys(r.fixes ?? {}), ...(r.repair !== undefined ? [r.repair] : [])]
+}
+
 async function readApprovals($: EngineInterface, root: string): Promise<Approvals> {
   const v = await $.store.get(APPROVE(root)).catch(() => undefined)
   return typeof v === 'object' && v !== null ? (v as Approvals) : {}
@@ -1589,7 +1598,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
       if (first) await tell($, r, `the planning turn has been open ${openH} h with no plan accepted; the run stops in ${Math.round(((MAX_NUDGES - nudges + 1) * PLAN_NUDGE_MS) / 60_000)} min unless it ends or accepts one`, 'attention')
     } else if (nudges > 0) {
       const f = FILES(r.root)
-      const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined)
+      const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined, ownLines(r))
       $.prompt.submit({ text: planNudgeText(nudges, MAX_NUDGES, verdict.ok ? [] : verdict.errors) }).catch(() => {})
     }
   }
@@ -2810,7 +2819,7 @@ async function startCommand($: EngineInterface, hint: string, ciMode: string, bu
 
 async function stallFacts($: EngineInterface, r: AutoRecord): Promise<StallFacts> {
   const f = FILES(r.root)
-  const planErrors = r.phase === 'plan' ? ((v => (v.ok ? [] : v.errors))(validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined))) : []
+  const planErrors = r.phase === 'plan' ? ((v => (v.ok ? [] : v.errors))(validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined, ownLines(r)))) : []
   const now = await $.clock.now()
   const current = (await readLoop($, r.root))?.current
   const quietMs = current === undefined ? undefined : quietFor(now, current.startedAt)
@@ -3713,7 +3722,7 @@ export const register: Register = (on, options) => {
     const fixed = r.deploy?.source === 'file'
     const planNow = await readText($, f.plan)
     const queueNow = await readText($, f.queue)
-    const verdict = validatePlan(planNow, queueNow, firstPlan(r), fixed, r.review !== undefined)
+    const verdict = validatePlan(planNow, queueNow, firstPlan(r), fixed, r.review !== undefined, ownLines(r))
     const changed = r.review === undefined ? [] : reviewChanges(r.review, planNow, queueNow)
     const errors = [...(verdict.ok ? [] : verdict.errors), ...changed]
     if (!verdict.ok || errors.length > 0) return { result: `Not ready; fix and call ${READY_TOOL} again:\n- ${errors.join('\n- ')}` }

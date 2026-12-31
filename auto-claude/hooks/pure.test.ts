@@ -1878,6 +1878,22 @@ describe('CI fix goals in their milestone (1.36.0)', () => {
   const cond = (line: string) => parseQueue(line)[0]!.condition
   const parent = (state: string) => ({ goal, headRef: 'goal/68', branch: 'goal/68', state, pr: 107, red: 1, since: 0 }) as never
 
+  test('a pending line auto-claude wrote itself meets no rule of the planner\'s, so a review that must leave it word for word is accepted (1.76.2)', () => {
+    const fix = fixLine(goal, 107, 'CI failed', 't', 'goal/68')
+    const dep = deployFixLine('bash scripts/deploy.sh', undefined, 'the smoke check exited 7', 'origin/main')
+    const q = `- [x] ${goal} :: check: t\n- [ ] next one :: check: t\n${fix}\n${dep}`
+    const own = [cond(fix), cond(dep)]
+    // As the planner's own lines they are refused, which is what stopped the review.
+    const unowned = validatePlan(PLAN, q, false, true, true) as { errors: string[] }
+    expect(unowned.errors.join(' ')).toContain(':: base:')
+    expect(unowned.errors.join(' ')).toContain('milestone without a check')
+    // Named as auto-claude's own, they pass in a review and in a replan, and what the
+    // planner wrote is still held to its rules.
+    expect(validatePlan(PLAN, q, false, true, true, own).ok).toBe(true)
+    expect(validatePlan(PLAN, q, false, true, false, own).ok).toBe(true)
+    expect((validatePlan(PLAN, `${q}\n- [ ] mine :: check: x :: base: goal/09\n`, false, true, true, own) as { errors: string[] }).errors.join(' ')).toContain(':: base:')
+  })
+
   test('a met fix line carries its parent PR and state, is not merged while the parent is not, and is not counted in N/M (1.36.0)', () => {
     const met = fix('CI failed (gh pr checks --required)', 'x')
     const q = `- [x] ${goal} :: check: t\n${met}\n${met}\n- [ ] next one :: check: t`
