@@ -95,6 +95,16 @@ export const WORKTREE_WAIT_HINT = 'milestone worktrees are removed once their br
 
 const SHIPPING = /\b(merged|merge[sd]? (in)?to|pushed|push(ed)? to|pull request|PR (is )?(open|opened|created|merged)|deployed|is live)\b|머지|병합|푸시|배포(됨|되었|된|완료)/i
 
+// The lines auto-claude writes into goals.md itself: a fix goal for a PR's or a branch's failure
+// (fixLine), a repair of a failed deploy (deployFixLine), a PR's work carried onto a goal branch
+// (carryLine), and the older fix wording. A review keeps them word for word, and they name the
+// base they build on, so the rules that shape a planner's own lines are not for them (1.75.1).
+const DRIVER_GOAL = /^(?:The cause of (?:PR #\d+|branch \S+)'s failure \(|The cause of the failed deploy is found and fixed on this branch\b|Carry PR #(?:\d+|\?)'s work onto this branch and make it pass \(|Make (?:PR #\d+|branch \S+) \(")/
+
+export function driverGoal(condition: string): boolean {
+  return DRIVER_GOAL.test(condition)
+}
+
 // The plan Claude wrote is the contract the run holds it to: a final check,
 // and pending milestones that each carry their own runnable check.
 // `deployFixed`: .claude/auto-deploy.json decides what is deployed, so the plan need not.
@@ -112,10 +122,15 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   const need = review ? 0 : firstRound ? MIN_MILESTONES : 1
   if (queue !== undefined && pending.length < need) errors.push(`goals.md needs at least ${need} pending milestone line(s) "- [ ] <end state> :: check: <command>"; it has ${pending.length}.`)
   for (const item of pending) {
-    if (SHIPPING.test(item.condition)) errors.push(`a milestone says what is true on its own branch; merging, pushing, PRs and deploying happen after it is met: "${item.condition.slice(0, 80)}"`)
-    if (item.check === undefined) errors.push(`milestone without a check: "${item.condition.slice(0, 80)}"`)
-    // A line put back to wait (wait_until) keeps the branch it was built on.
-    if (item.base !== undefined && item.after === undefined) errors.push(`milestones take no ":: base:" (auto-claude sets the base): "${item.condition.slice(0, 80)}"`)
+    // A line auto-claude wrote itself is generated, not planned, and a review is told to leave it
+    // word for word: the rules below shape a planner's wording, so they are not for it (1.75.1).
+    const mine = driverGoal(item.condition)
+    if (!mine && SHIPPING.test(item.condition)) errors.push(`a milestone says what is true on its own branch; merging, pushing, PRs and deploying happen after it is met: "${item.condition.slice(0, 80)}"`)
+    // A deploy repair has no check a branch could pass; the evaluator judges it from the transcript.
+    if (!mine && item.check === undefined) errors.push(`milestone without a check: "${item.condition.slice(0, 80)}"`)
+    // A line put back to wait (wait_until) keeps the branch it was built on; a fix line auto-claude
+    // wrote names the branch it repairs. The plan's own lines take no base: auto-claude sets it.
+    if (item.base !== undefined && item.after === undefined && !mine) errors.push(`milestones take no ":: base:" (auto-claude sets the base): "${item.condition.slice(0, 80)}"`)
     const refs = [item.after, item.alive, item.progress].flatMap(c => (c === undefined ? [] : worktreeRefs(c)))
     if (refs.length > 0) errors.push(`a wait that reads ${refs[0]} never passes after that worktree is removed; ${WORKTREE_WAIT_HINT}: "${item.condition.slice(0, 80)}"`)
     if (hostLoadWait(`${item.after ?? ''} ${item.alive ?? ''}`)) errors.push(`a wait on the host's load never passes while the person works there; ${HOST_LOAD_HINT}: "${item.condition.slice(0, 80)}"`)
@@ -126,7 +141,8 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   }
   const seen = new Set<string>()
   for (const item of items) {
-    if (seen.has(item.condition)) errors.push(`duplicate milestone: "${item.condition.slice(0, 80)}"`)
+    // A fix line written twice for the same failure is two attempts at it; the plan's own lines repeat only by mistake.
+    if (seen.has(item.condition) && !driverGoal(item.condition)) errors.push(`duplicate milestone: "${item.condition.slice(0, 80)}"`)
     seen.add(item.condition)
   }
   if (errors.length > 0 || finalCheck === undefined) return { ok: false, errors }

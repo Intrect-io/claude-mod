@@ -163,6 +163,29 @@ describe('plan', () => {
     expect(d?.condition).toContain('the smoke check exited 7')
     expect(validatePlan(PLAN, '- [ ] a :: check: x\n- [ ] b :: check: y\n', false).ok).toBe(true)
   })
+
+  // A review is told to leave the lines auto-claude wrote word for word; those lines carry the
+  // branch they repair, so the plan rules that keep a base and a repeat out must let them through
+  // (1.75.1: the PR #2332 fix line held a review on 1.75.0 until the planner added ":: after: true").
+  test('the lines auto-claude writes pass its own plan check, base and repeat included (1.75.1)', () => {
+    const fix = fixLine('add() returns a+b', 2332, 'CI failed', 'pytest -q', 'goal/01-add')
+    const repair = deployFixLine('bash deploy.sh', 'curl -f x', 'the smoke check exited 7', 'origin/main')
+    expect(validatePlan(PLAN, `${QUEUE}${fix}\n`, false, false, true).ok).toBe(true)
+    expect(validatePlan(PLAN, `${QUEUE}${repair}\n`, false, true, true).ok).toBe(true)
+    // Written twice for the same failure: two attempts at it, not a mistake.
+    expect(validatePlan(PLAN, `${QUEUE}${fix}\n${fix}\n`, false, false, true).ok).toBe(true)
+    expect(validatePlan(PLAN, `${QUEUE}- [x] ${fix.slice(6)}\n${fix}\n`, false, false, true).ok).toBe(true)
+    // The plan's own lines still take no base, and still repeat only by mistake.
+    const own = validatePlan(PLAN, `${QUEUE}- [ ] a :: check: x :: base: goal/01-add\n`, false, false, true)
+    expect(own.ok).toBe(false)
+    expect(!own.ok && own.errors.join(' ')).toContain('take no ":: base:"')
+    const twice = validatePlan(PLAN, `${QUEUE}- [ ] a :: check: x\n- [ ] a :: check: x\n`, false, false, true)
+    expect(!twice.ok && twice.errors.join(' ')).toContain('duplicate milestone')
+    // The older fix wording is the driver's too.
+    expect(validatePlan(PLAN, `${QUEUE}- [ ] Make PR #7 ("add") pass again: CI failed :: check: t :: base: goal/01-add\n`, false, false, true).ok).toBe(true)
+    // And a PR's work carried onto a goal branch, built from the PR's head.
+    expect(validatePlan(PLAN, `${QUEUE}- [ ] Carry PR #9's work onto this branch and make it pass (red CI): add :: check: t :: base: origin/feat/x\n`, false, false, true).ok).toBe(true)
+  })
 })
 
 describe('ship', () => {
