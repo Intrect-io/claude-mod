@@ -580,20 +580,24 @@ On 2026-12-31 a prepaid balance ran out at 02:13 KST and every turn ended in a 4
 
 ## A write is judged where it lands (1.79.0)
 
-The rule that a milestone writes only in its own worktree read a command's paths as if the shell never moved. From 2026-12-26 to 2026-12-31 it refused 188 Bash commands whose worktree is on record, and 160 of them wrote to a scratch folder or to the very worktree the refusal asked for. The guard now reads the command in order (`hooks/guard.ts` `landedWrites`):
+The rule that a milestone writes only in its own worktree read a command's paths as if the shell never moved. From 2026-12-26 to 2026-12-31 it refused 188 Bash commands whose worktree is on record. 158 of them wrote to a scratch folder or to the very worktree the refusal asked for. It also missed writes: of 13,837 programs handed to an interpreter as a heredoc in six days, 54% stood behind something else on their line (`cd x && python3 - <<E`), and their text was never read. That is how a milestone could edit its own line in `.claude/goals.md`, which the Edit tool refuses.
 
-- **The shell's place and names:** `cd`, `pushd`, subshells, `~`, `$HOME`, `$PWD`, variables the command sets, `for` lists, `mktemp`, `git -C`, and scripts given to `bash -c` or `eval`. A target of `rsync` or `scp` on another host is not a local write. `touch`, `os.replace` and `shutil.copy` count as writes, which they did not before.
-- **What a program does with a path:** a path a Python program only reads, compares or imports from is no write, and `base / "a.txt"` is followed to the folder `base` names.
-- **What it cannot read** (`$(...)`, a sourced file, a path the program computes) is refused only when the command names the main checkout. This is a speed bump, as before, not a sandbox. A heredoc that starts on the same line as another command (`cd x && python3 - <<E`) is still not read.
-- **Protected paths** are still matched on the path as written too, so following the shell loosens nothing there.
+The guard now follows the command in order (`hooks/landed.ts`), and reads a python program for the path each writing call is handed (`hooks/program.ts`):
+
+- **The shell's place:** `cd`, `pushd`, `env -C` and `git -C` move it. A subshell, a pipe, `&` and `$(...)` keep their moves to themselves. A function runs where it is called. `if`, `case` and `[ -d x ] && cd x` are read both ways, and a write that lands in the main checkout on either way is refused.
+- **Names:** variables, arrays, `for` lists, `${x:-y}`, `mktemp`, `dirname`, `git rev-parse --show-toplevel`. A part the text does not give stays unknown inside its path, so `/tmp/x/a-$(date +%s)` is known to be outside and `run-$(date +%s).log` to be in the folder the shell stands in.
+- **Programs:** `open(p, "w")`, `Path.write_text`, `shutil.copy`, `os.replace`, `subprocess.run([...])` and their like, with the path worked out from joins, f-strings, loops, functions and `sys.argv`. A path the program only reads, compares or imports from is no write. A script the same command wrote is read when it is run.
+- **What the text does not say** (a path from a file, an unknown argument) is refused only when the command names the main checkout: 13 of 15,693 real commands.
+- **It is still a speed bump, not a sandbox.** A script written by an earlier command is not opened, nor is a program in node, ruby or perl read beyond its quoted paths.
 
 | reading | 1.75.0 | 1.79.0 |
 |---|---|---|
-| seeded random commands run by the real bash in a sandbox, verdict against what was written in the main checkout | 217 of 382 agree (47 missed, 118 false alarms) | 382 of 382, and 758 of 758 on another seed |
-| the 188 real refusals replayed: false ones, and real ones kept | 160, 28 of 28 | 2, 28 of 28 |
-| 60 hostile texts of up to 400 KB, the slowest | 555 ms | 407 ms |
+| random commands run by the real bash in a sandbox, verdict against what was written in the main checkout | 217 of 382 agree (47 missed, 118 false alarms) | 382 of 382 |
+| random python programs run the same way (`scripts/guard-programs.ts 400 --seed 1`) | 311 of 399 (55 missed, 33 false alarms) | 399 of 399 |
+| the 188 real refusals replayed: false ones, and real ones kept | 158, 30 of 30 | 0, 30 of 30 |
+| 60 hostile texts of up to 400 KB, the slowest | 555 ms | 336 ms |
 
-The random commands write, copy and move; they never remove, so the rules for `rm` rest on the unit tests alone. The first reading on the way to this found two gaps the tests had not: `bash -c` was read in the wrong folder, and `touch` was not a write.
+The random commands write, copy and move; they never remove, so the rules for `rm` rest on the unit tests alone. The same hand wrote the random commands and the first reading of the shell, and both missed the same shapes. An independent review ran 137 commands of its own in the real bash and found ten kinds of write that 1.75.0 refused and that reading let through. Those shapes are now in `hooks/pure.test.ts`.
 
 ## A check's time limit (1.76.0)
 

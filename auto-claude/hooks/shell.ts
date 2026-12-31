@@ -77,16 +77,15 @@ export const CODE_INTERPRETERS: ReadonlySet<string> = new Set(['python', 'python
 
 // Heredocs, found the way a shell finds them: `<<` (or `<<-`) outside quotes and not part of `<<<`, a
 // delimiter (bare, quoted or backslashed), and a body that ends at a line that is exactly the delimiter
-// (`<<-` also strips leading tabs). A body fed to a shell (`bash <<EOF`, `bash -s <<EOF`,
-// `cat <<EOF | bash`) is commands and is put back inline; any other body is data and is dropped.
-// Bodies fed to an interpreter are returned, for the write-in-code check.
-export function heredocs(cmd: string): { text: string; code: string[] } {
+// (`<<-` also strips leading tabs).
+export type Doc = { body: string; quoted: boolean; start: number; end: number }
+
+function docLines(cmd: string): { line: string; docs: Doc[] }[] {
   const lines = cmd.split('\n')
-  const out: string[] = []
-  const code: string[] = []
+  const out: { line: string; docs: Doc[] }[] = []
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n]!
-    const found: { dash: boolean; delim: string; start: number; end: number }[] = []
+    const found: { dash: boolean; delim: string; quoted: boolean; start: number; end: number }[] = []
     let quote: string | undefined
     for (let i = 0; i < line.length; i++) {
       const ch = line[i]!
@@ -99,41 +98,58 @@ export function heredocs(cmd: string): { text: string; code: string[] } {
       else if (ch === '\\') i++
       else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]!))) break
       else if (ch === '<' && line[i + 1] === '<' && line[i + 2] !== '<' && line[i - 1] !== '<') {
-        const m = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|\\?([\w.-]+))/.exec(line.slice(i))
+        const m = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|(\\?)([\w.-]+))/.exec(line.slice(i))
         if (m !== null) {
-          found.push({ dash: m[1] === '-', delim: m[2] ?? m[3] ?? m[4]!, start: i, end: i + m[0].length })
+          found.push({ dash: m[1] === '-', delim: m[2] ?? m[3] ?? m[5]!, quoted: m[5] === undefined || m[4] !== '', start: i, end: i + m[0].length })
           i += m[0].length - 1
         }
       }
     }
-    if (found.length === 0) {
+    const docs = found.map((f): Doc => {
+      const body: string[] = []
+      for (n++; n < lines.length; n++) {
+        const l = f.dash ? lines[n]!.replace(/^\t+/, '') : lines[n]!
+        if (l === f.delim) break
+        body.push(l)
+      }
+      return { body: body.join('\n'), quoted: f.quoted, start: f.start, end: f.end }
+    })
+    out.push({ line, docs })
+  }
+  return out
+}
+
+// The line with each `<<DELIM` of `docs` replaced by what `by` gives for it.
+const without = (line: string, docs: readonly Doc[], by: (d: Doc) => string): string => [...docs].reverse().reduce((l, d) => l.slice(0, d.start) + by(d) + l.slice(d.end), line)
+
+// The command with each heredoc's body put into `docs` and `<< \u0007<n>\u0007` left where it stood,
+// so that a reader of the text knows which command docs[n] is handed to.
+export function markDocs(cmd: string, docs: Doc[]): string {
+  return docLines(cmd)
+    .map(l => without(l.line, l.docs, d => ` << \u0007${docs.push(d) - 1}\u0007 `))
+    .join('\n')
+}
+
+// A body fed to a shell (`bash <<EOF`, `cd x && bash -s <<EOF`, `cat <<EOF | bash`) is commands and
+// is put back inline; any other body is data and is dropped. Bodies fed to an interpreter are
+// returned, for the write-in-code check. Who is fed is the simple command the `<<` stands in.
+export function heredocs(cmd: string): { text: string; code: string[] } {
+  const out: string[] = []
+  const code: string[] = []
+  for (const { line, docs } of docLines(cmd)) {
+    if (docs.length === 0) {
       out.push(line)
       continue
     }
-    let rewritten = line
-    for (const f of [...found].reverse()) rewritten = rewritten.slice(0, f.start) + rewritten.slice(f.end)
-    const before = line.slice(0, found[0]!.start)
-    const lead = before.trim().split(/\s+/).filter(w => w !== '')
-    const progIdx = lead.findIndex(w => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w))
-    const prog = progIdx === -1 ? '' : basename(lead[progIdx]!.replace(/^\\/, ''))
-    const pipedToShell = /\|\s*(?:\S*\/)?(?:bash|sh|zsh|dash)\b/.test(line.slice(found[found.length - 1]!.end))
-    const toShell = SHELLS.has(prog) || pipedToShell
-    const bodies: string[] = []
-    for (const f of found) {
-      const body: string[] = []
-      n++
-      while (n < lines.length) {
-        const l = f.dash ? lines[n]!.replace(/^\t+/, '') : lines[n]!
-        if (l === f.delim) break
-        body.push(lines[n]!)
-        n++
-      }
-      bodies.push(body.join('\n'))
-    }
-    if (toShell) {
-      out.push(SHELLS.has(prog) ? rewritten.replace(new RegExp(`(^|\\s)${prog}(\\s+-\\S+)*`), '$1') : rewritten.replace(/\|\s*(?:\S*\/)?(?:bash|sh|zsh|dash)\b.*$/, ''))
-      out.push(...bodies)
-    } else {
+    const rewritten = without(line, docs, () => '')
+    const bodies = docs.map(d => d.body)
+    const said = lex(line.slice(0, docs[0]!.start))
+    const fed = said.slice(said.findLastIndex(t => t.op !== undefined && SEPARATORS.has(t.op)) + 1)
+    const { prog } = commandOf(fed.flatMap(t => (t.word === undefined ? [] : [t.word])))
+    const pipedToShell = /\|\s*(?:\S*\/)?(?:bash|sh|zsh|dash)\b/.test(line.slice(docs[docs.length - 1]!.end))
+    if (SHELLS.has(prog)) out.push(rewritten.replace(new RegExp(`(^|\\s)(?:\\S*/)?${prog}(\\s+-\\S+)*`), '$1'), ...bodies)
+    else if (pipedToShell) out.push(rewritten.replace(/\|\s*(?:\S*\/)?(?:bash|sh|zsh|dash)\b.*$/, ''), ...bodies)
+    else {
       out.push(rewritten)
       if (CODE_INTERPRETERS.has(prog)) code.push(...bodies)
     }
@@ -266,18 +282,18 @@ export function lex(cmd: string): Tok[] {
 
 // A descriptor copy (2>&1, >&2, <&0, 2>&-) has no file target.
 const isFdCopy = (op: string) => /[<>]&[\d-]+$/.test(op)
-const isRedirect = (op: string) => /^\d*(?:>>?|>\||<|<>)&?$|^&>>?$/.test(op) && !isFdCopy(op)
+export const isRedirect = (op: string) => /^\d*(?:>>?|>\||<|<>)&?$|^&>>?$/.test(op) && !isFdCopy(op)
 
-const SEPARATORS = new Set(['\n', ';', '&&', '||', '|', '&', '(', ')'])
+export const SEPARATORS: ReadonlySet<string> = new Set(['\n', ';', '&&', '||', '|', '&', '(', ')'])
 
-// The simple commands of a text and the parentheses around them, in order, so that a reader can
-// follow where a subshell begins and ends.
-export type Step = Seg | '(' | ')'
-
-export function stepsOf(text: string): Step[] {
-  const toks = lex(text)
-  const steps: Step[] = []
+export function segmentsOf(cmd: string): Seg[] {
+  const toks = lex(inlineHeredocs(cmd))
+  const segs: Seg[] = []
   let seg: Seg = { words: [], redirects: [], funcs: [] }
+  const push = () => {
+    if (seg.words.length + seg.redirects.length + seg.funcs.length > 0) segs.push(seg)
+    seg = { words: [], redirects: [], funcs: [] }
+  }
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i]!
     if (t.op !== undefined && isRedirect(t.op)) {
@@ -290,20 +306,13 @@ export function stepsOf(text: string): Step[] {
       seg.funcs.push(seg.words[seg.words.length - 1]!)
       seg.words.pop()
       i++
-    } else if (t.op !== undefined && SEPARATORS.has(t.op)) {
-      steps.push(seg)
-      if (t.op === '(' || t.op === ')') steps.push(t.op)
-      seg = { words: [], redirects: [], funcs: [] }
-    } else if (t.op !== undefined && t.op.startsWith('<')) {
+    } else if (t.op !== undefined && SEPARATORS.has(t.op)) push()
+    else if (t.op !== undefined && t.op.startsWith('<')) {
       if (toks[i + 1]?.word !== undefined) i++
     } else if (t.word !== undefined) seg.words.push(t.word)
   }
-  steps.push(seg)
-  return steps.filter(s => typeof s === 'string' || s.words.length + s.redirects.length + s.funcs.length > 0)
-}
-
-export function segmentsOf(cmd: string): Seg[] {
-  return stepsOf(inlineHeredocs(cmd)).filter((s): s is Seg => typeof s !== 'string')
+  push()
+  return segs
 }
 
 // The program and its arguments, past assignments, keywords and wrappers (shared with the hidden refusal's
@@ -346,7 +355,8 @@ function inPlaceFiles(prog: string, args: readonly string[]): string[] {
   }
   return files
 }
-const inPlace = (args: readonly string[]) => args.some(w => /^-[A-Za-z0-9]*i/.test(w) || w.startsWith('--in-place'))
+// Not perl's -Idir and -Mmodule, whose names may hold an i.
+const inPlace = (args: readonly string[]) => args.some(w => /^-(?![IMm])[A-Za-z0-9]*i/.test(w) || w.startsWith('--in-place'))
 
 // intoDir: files a cp/mv/install/ln places into a folder (dest/basename): judged as runner files and edits, not as results.
 export type BashEffects = { writes: string[]; intoDir: string[]; removed: string[]; moved: { from: string; to: string }[]; emptied: string[]; opaque: boolean; recursiveCopyDest: string[] }
@@ -358,7 +368,7 @@ const CODE_LITERAL = /(['"])([^'"\n]{1,200})\1/g
 
 // Paths a piece of inline code writes or deletes: its quoted literals that look like paths,
 // only when the code also visibly writes (an open with 'w', a write, remove, unlink or rmtree call).
-function codeWrites(code: string): string[] {
+export function codeWrites(code: string): string[] {
   if (!WRITE_IN_CODE.test(code)) return []
   return [...code.matchAll(CODE_LITERAL)].map(m => m[2]!).filter(p => /[/.]/.test(p) && !/\s/.test(p) && !/^[a-z]+:\/\//i.test(p))
 }
@@ -401,20 +411,24 @@ export function segEffects(seg: Seg, depth = 0): BashEffects {
   } else if (prog === 'dd') {
     for (const a of args) if (a.startsWith('of=')) fx.writes.push(a.slice(3))
   } else if (prog === 'cp' || prog === 'mv' || prog === 'install' || prog === 'ln' || prog === 'rsync') {
+    const long = args.find(a => a.startsWith('--target-directory='))
     const t = args.findIndex(a => a === '-t' || a === '--target-directory')
     const destIsDir = (d: string) => d.endsWith('/') || BIN_DIR.test(clean(d).replace(/\/$/, ''))
     let dest: string | undefined
     let sources: string[] = []
-    if (t !== -1 && args[t + 1] !== undefined) {
+    if (long !== undefined) {
+      dest = long.slice('--target-directory='.length)
+      sources = o
+    } else if (t !== -1 && args[t + 1] !== undefined) {
       dest = args[t + 1]!
       sources = o.filter(x => x !== dest)
     } else if (o.length >= 2) {
       dest = o[o.length - 1]!
       sources = o.slice(0, -1)
     }
-    if (dest !== undefined) {
+    if (dest !== undefined && !(prog === 'rsync' && args.some(a => a === '--dry-run' || /^-[A-Za-z]*n/.test(a)))) {
       const recursive = (prog === 'cp' && args.some(a => /^-[A-Za-z]*[rRa]/.test(a) || a === '--recursive')) || prog === 'rsync'
-      if (destIsDir(dest) || t !== -1) fx.intoDir.push(...sources.map(s => `${dest!.replace(/\/$/, '')}/${basename(s)}`))
+      if (destIsDir(dest) || t !== -1 || long !== undefined) fx.intoDir.push(...sources.map(s => `${dest!.replace(/\/$/, '')}/${basename(s)}`))
       else if (recursive) fx.recursiveCopyDest.push(dest)
       else fx.writes.push(dest)
       if (prog === 'mv') for (const f of sources) fx.moved.push({ from: f, to: dest })
@@ -430,7 +444,7 @@ export function segEffects(seg: Seg, depth = 0): BashEffects {
         fx.writes.push(g[g.length - 1]!)
         for (const f of g.slice(0, -1)) fx.moved.push({ from: f, to: g[g.length - 1]! })
       }
-    } else if (sub === 'rm' && !rest.includes('--cached')) fx.removed.push(...ops(rest))
+    } else if (sub === 'rm' && !rest.some(a => a === '--cached' || a === '--dry-run' || /^-[a-z]*n/.test(a))) fx.removed.push(...ops(rest))
     else if (sub === 'checkout') {
       const dash = rest.indexOf('--')
       if (dash === -1) {

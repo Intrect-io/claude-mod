@@ -1432,13 +1432,110 @@ describe('write-time guards (1.22.0)', () => {
     expect(no('git -C /repo mv a.py b.py')).toContain('worktree')
     expect(no('bash -c "echo x > /repo/notes.txt"')).toContain('worktree')
     // Where it cannot be read, naming the main checkout is enough.
-    expect(no('D=$(ls -d /repo/data*); echo x > $D/x')).toContain('names the main checkout')
+    expect(no('D=$(cat /repo/where); echo x > $D/x')).toContain('names the main checkout')
+    expect(no('D=$(ls -d /repo/data*); echo x > $D/x')).toContain('worktree')
     expect(no('cd $(git rev-parse --show-toplevel); echo x > /repo/worktrees/goal-other/x')).toContain('worktree')
     // A home inside which the repository lies.
     expect(bashWriteRefusal('echo x > ~/repo/notes.txt', { ...P, repoRoot: '/home/me/repo', worktree: '/home/me/repo/worktrees/g' }, '/tmp', '/home/me')).toContain('worktree')
     // Protected paths stay protected wherever the command stands.
     expect(no(`cd ${WT} && echo x > .github/workflows/ci.yml`, '/tmp')).toContain('protected')
     expect(no(`W=${WT}; sed -i s/a/b/ $W/.github/workflows/ci.yml`, '/tmp')).toContain('protected')
+  })
+
+  const verdicts = (cwd: string, commands: readonly string[]) => commands.map(c => [c, bashWriteRefusal(c, P, cwd, '/home/me') === undefined ? 'pass' : 'refuse'])
+  const all = (commands: readonly string[], verdict: string) => commands.map(c => [c, verdict])
+  const program = (...lines: string[]) => `python3 - <<'E'\nfrom pathlib import Path\n${lines.join('\n')}\nE`
+
+  // Each writes in /repo when bash runs it there; the first reading of the shell by hand let them through.
+  test('from the main checkout: a cd that did not happen here, a computed name and a choice of folders hide no write', () => {
+    const commands = [
+      'cd /tmp/x && sleep 1 & echo $! > server.pid; wait',
+      '{ cd /tmp/x; ls; } | head -5; echo x > notes.txt',
+      'build() { cd /tmp/x && ls; }\necho x > notes.txt',
+      'save() { echo x > "$1"; }; save notes.txt',
+      '[ -d /tmp/nope ] && cd /tmp/nope; echo x > notes.txt',
+      'cd /tmp/nope 2>/dev/null || echo missing > notes.txt',
+      'cd /tmp/nope 2>/dev/null; echo x > notes.txt',
+      'case web in api) cd /tmp/x;; *) ;; esac; echo x > notes.txt',
+      "bash <<'E'\ncd /tmp/x\nls\nE\necho x > notes.txt",
+      'pushd /tmp/x >/dev/null; ls; popd >/dev/null; echo x > notes.txt',
+      'cd /tmp/x && ls; cd - >/dev/null; echo x > notes.txt',
+      'cd "$(git rev-parse --show-toplevel)" && echo x > notes.txt',
+      'for d in pkg/a pkg/b; do (cd $d && echo 1 > version.txt); done',
+      'if [ -d docs ]; then D=docs; else D=/tmp/x; fi; echo x > $D/n.md',
+      'OUT=docs/log.txt; [ -n "$CI" ] && OUT=/tmp/log.txt; echo x > "$OUT"',
+      'D=/repo; D+=/n.md; echo x > $D',
+      'echo x > "${OUT:-notes.txt}"',
+      'FILES=(a.md b.md); for f in "${FILES[@]}"; do sed -i s/old/new/ "$f"; done',
+      'FILES="a.md b.md"; sed -i s/old/new/ $FILES',
+      'ls > run-$(date +%Y%m%d).log',
+      'cp a.md a.md.$(date +%s).bak',
+      'for ((i=0;i<2;i++)); do echo x > out$i.txt; done',
+      "for f in $(git ls-files '*.md'); do sed -i s/old/new/ \"$f\"; done",
+      "git ls-files '*.md' | while read -r f; do sed -i s/old/new/ \"$f\"; done",
+      "sed -i s/old/new/ $(git ls-files '*.md')",
+      program("(Path.cwd() / 'n.md').write_text('x')"),
+      program("import os", "d = 'docs'", "open(os.path.join(d, 'n.md'), 'w').write('x')"),
+      `python3 - docs <<'E'\nopen('n.md','w').write('x')\nE\ncd /tmp/x && ls`,
+    ]
+    expect(verdicts('/repo', commands)).toEqual(all(commands, 'refuse'))
+  })
+
+  test('from the worktree: a program that builds a path of the main checkout, or is handed one, is refused', () => {
+    const commands = [
+      program("R = Path('/repo')", "(R / 'docs' / 'notes.md').write_text('x')"),
+      program("R = Path('/repo')", "(R / 'Makefile').write_text('x')"),
+      program("A, B = Path('/repo'), Path('/tmp/bk')", "(A / 'x.md').write_text('1')", "(B / 'x.md').write_text('1')"),
+      program("for f in Path('/repo/docs').glob('*.md'):", "    f.write_text(f.read_text().replace('old', 'new'))"),
+      program("for f in Path('/repo/docs').iterdir(): f.unlink()"),
+      program("names = ['q']", "open(f'/repo/docs/{names[0]}.md', 'w').write('x')"),
+      program("Path('/repo/a.md').rename('/tmp/c.md')"),
+      program("for r in (Path('/repo'), Path('/tmp/x')):", "    (r / 'n.md').write_text('x')"),
+      program('import subprocess', "subprocess.run(['cp', 'a.md', '/repo/a.md'], check=True)"),
+      program('import subprocess', "subprocess.run('echo x > n.md', shell=True, cwd='/repo')"),
+      program('import os', "os.chdir('/repo')", "open('n.md', 'w').write('x')"),
+      program('from concurrent.futures import ThreadPoolExecutor', "def one(n): Path('/repo', n).write_text('x')", "with ThreadPoolExecutor() as ex: list(ex.map(one, ['a.md']))"),
+      `cd /repo && python3 - <<'E'\nopen('n.md','w').write('x')\nE`,
+      `(cd /repo && LC_ALL=C timeout 9 python3 - <<'E' | tail -1\nopen('n.md','w').write('x')\nE\n)`,
+      `cat > /tmp/t.py <<'E'\nopen('/repo/n.md','w').write('x')\nE\npython3 /tmp/t.py`,
+      `python3 - /repo/n.md <<'E'\nimport sys\nopen(sys.argv[1],'w').write('x')\nE`,
+      `D=/repo python3 -c "import os; open(os.environ['D'] + '/n.md', 'w').write('x')"`,
+      'env -C /repo cp a.md n.md',
+      'cp --target-directory=/repo/docs b.md',
+      'R=$(cd ../.. && pwd); echo x > $R/n.md',
+      `node -e "require('fs').writeFileSync('/repo/n.md','x')"`,
+      program("p = Path('.github') / 'workflows' / 'ci.yml'", "p.write_text('x')"),
+    ]
+    expect(verdicts(WT, commands)).toEqual(all(commands, 'refuse'))
+  })
+
+  test('reading the main checkout and writing elsewhere passes, however the paths are built', () => {
+    const commands = [
+      'T=$(date +%s); cp /repo/a.json /tmp/x/a-$T.json',
+      'for f in /repo/docs/*.md; do cp "$f" "/tmp/x/$(basename "$f")"; done',
+      'cp /repo/a.md "docs/copy-$(date +%s).md"',
+      'D=/tmp/x/run-$$; mkdir -p $D; ls /repo > $D/l',
+      'W=$(git rev-parse --show-toplevel); cp /repo/a.md $W/n.md',
+      'cp -t docs /repo/b.md',
+      `cd /repo || exit 1; cd ${WT}; echo x > n.md`,
+      'perl -MList::Util -ne print /repo/a.md',
+      program('import os', "open('/tmp/x/l', 'w').write(' '.join(os.listdir('/repo/docs')))"),
+      program('import subprocess', "o = subprocess.run(['git', '-C', '/repo', 'log'], capture_output=True, text=True).stdout", "open('/tmp/x/log', 'w').write(o)"),
+      program("p = Path('/repo') / 'goals.md'", 's = p.read_text()', "Path('/tmp/x/o').write_text(s)"),
+      program("for f in Path('/repo/docs').glob('*.md'):", "    (Path('/tmp/x') / f.name).write_text(f.read_text())"),
+      program('import sys', "if '--write' in sys.argv: Path('/repo/goals.md').write_text('x')", "Path('/tmp/x/o').write_text('y')"),
+      program("s = open('src/a.ts').read()", `s = s.replace('import a', 'import b from "../../src/b.ts"')`, "open('src/a.ts', 'w').write(s)"),
+      `node -e "const fs=require('fs');fs.writeFileSync('/tmp/x/b',fs.readFileSync('/repo/a.json','utf8'))"`,
+    ]
+    expect(verdicts(WT, commands)).toEqual(all(commands, 'pass'))
+    const inMain = [`cd ${WT} || cd /repo; echo x > n.md`, '[[ 3 > 2 ]] && (( 3 > 2 )) && echo y', 'git rm -n a.md', 'cp --target-directory=/tmp/x a.md b.md', 'env -C /tmp/x cp a b', "cat > /tmp/x/s.sh <<'E'\necho x > notes.txt\nE"]
+    expect(verdicts('/repo', inMain)).toEqual(all(inMain, 'pass'))
+  })
+
+  test('a program too deep or a command too tangled to follow ends in an answer', () => {
+    expect(bashWriteRefusal(`${'f('.repeat(50_000)}`, P, WT, '/home/me')).toBeUndefined()
+    expect(bashWriteRefusal(program(`x = ${'['.repeat(20_000)}`, "open('/repo/a', 'w')"), P, WT, '/home/me')).toContain('names the main checkout')
+    expect(bashWriteRefusal(`V=/tmp/x\n${'V=$V$V; '.repeat(20_000)}`, P, WT, '/home/me')).toBeUndefined()
   })
 
   test('protected write: case is folded on a case-insensitive disk', () => {
