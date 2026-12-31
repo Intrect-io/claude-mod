@@ -36,7 +36,7 @@ const ID = /^\s*((?:\[[A-Z][A-Z0-9]{1,5}-\d+\]\s*)+)/
 const DONE_TYPES = new Set(['completed', 'canceled', 'cancelled', 'duplicate'])
 
 // `uid`: Linear's own UUID for the issue. Its tools name an issue by that on a write,
-// while the queue and the person read the identifier (AGT-4630).
+// while the queue and the person read the identifier (AX-12).
 export type LinearIssue = { id: string; title: string; updatedAt: string; statusType?: string; status?: string; uid?: string }
 export type LinearComment = { body: string; createdAt: string }
 
@@ -152,7 +152,7 @@ async function call($: EngineInterface, tool: string, args: Record<string, unkno
 
 // Linear renamed its MCP tools on 2026-12-22 (`list_issues` and the rest became
 // `ListIssues` and take a `view`); the names below are that set. Reads select the fields
-// they need; the fields are Linear's own (`identifier` is the readable AGT-4630 `id`).
+// they need; the fields are Linear's own (`identifier` is the readable AX-12 `id`).
 const ISSUE_FIELDS = { identifier: true, title: true, updatedAt: true, status: true, statusType: true }
 // List reads answer 50 rows at most.
 const PAGE = 50
@@ -182,7 +182,7 @@ function plain(body: string): string {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export async function projectUid($: EngineInterface, project: string): Promise<string> {
   if (UUID.test(project)) return project
-  // SearchEntities is fuzzy (VELA answers KYTE-Portal too), so only the exact name counts.
+  // SearchEntities is fuzzy (it gives projects of other names too), so only the exact name counts.
   const got = (await call($, 'SearchEntities', {
     queries: [project],
     entityType: 'Project',

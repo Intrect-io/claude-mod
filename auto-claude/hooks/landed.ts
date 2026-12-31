@@ -327,7 +327,7 @@ const RUNNERS: ReadonlySet<string> = new Set(['uv', 'poetry', 'conda', 'micromam
 const PYTHON = /^(?:python|pypy)[\d.]*$/
 // host:path of rsync and scp is another machine's.
 const REMOTE = /^(?:[\w.-]+@)?[\w.-]+:/
-const READS_CODE = /(?:\b(?:readFile(?:Sync)?|existsSync|readdirSync|statSync|createReadStream|require|import|Bun\.file)\s*\(\s*|\bfrom\s+)$/
+const READS_CODE = /(?:\b(?:readFile(?:Sync)?|existsSync|readdirSync|statSync|createReadStream|require|import|Bun\.file)\s*\(\s*(?:(?:path\.)?(?:join|resolve)\s*\(\s*)?|\bfrom\s+|\bcwd\s*:\s*)$/
 const ALL = /^\$(?:[@*]|\{(?:[A-Za-z_]\w*\[[@*]\]|[@*])\})$/
 const BRACES = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s
 
@@ -355,6 +355,7 @@ class Walk {
   versions = 0
   spent = 0
   loops = 0
+  names = 0
 
   constructor(readonly home: string | undefined, readonly tops: readonly string[]) {}
 
@@ -978,8 +979,14 @@ class Walk {
   otherCode(code: string, dirs: Values): void {
     const writes = new Set(codeWrites(code).filter(w => !/[()[\]\\'"<>|;=$]/.test(w)))
     if (writes.size === 0) return
+    const before = (at: number): string => code.slice(Math.max(0, at - 60), at)
+    const onlyRead = (at: number): boolean => {
+      const name = /(?:^|[\s,;])([A-Za-z_]\w*)\s*=\s*$/.exec(before(at))?.[1]
+      if (name === undefined || this.names++ > 200) return false
+      return [...code.matchAll(new RegExp(`(?<![\\w.$])${name}(?![\\w$]|\\s*=[^=])`, 'g'))].every(m => READS_CODE.test(before(m.index)))
+    }
     for (const m of code.matchAll(/(['"`])([^'"`\n]{1,200})\1/g)) {
-      if (writes.has(m[2]!) && !READS_CODE.test(code.slice(Math.max(0, m.index - 60), m.index))) {
+      if (writes.has(m[2]!) && !READS_CODE.test(before(m.index)) && !onlyRead(m.index)) {
         this.add(m[2]!, [m[2]!], dirs)
         writes.delete(m[2]!)
       }

@@ -9,6 +9,8 @@ import type { Classified, DiffVerdict } from './verify'
 
 export const EVALUATOR_MODEL = 'claude-sonnet-5-5'
 const EVALUATOR_TIMEOUT_MS = 60_000
+// Six replies on a milestone of four parts took 956 to 1,593 tokens; at 1,500 the longest was cut and could not be read.
+const EVALUATOR_MAX_TOKENS = 6_000
 const TRANSCRIPT_TAIL_CHARS = 40_000
 
 export const EVALUATOR_SYSTEM = `You are a strict, skeptical judge of whether an AI coding agent has met a goal. You receive the goal, the agent's final message, and the tail of its transcript (tool calls and their real outputs).
@@ -71,29 +73,28 @@ export async function evaluate($: EngineInterface, goal: Goal, e: StopFields, ev
   // context: same model, so less independent, but it sees everything.
   // A request the engine refuses to send (a blocked model) rejects; it must
   // pause the goal, not throw and leave every later Stop silently skipped.
-  let reply: ModelForkResult
-  try {
-    reply =
-      tail === undefined
-        ? await $.model.fork({
-            prompt: `${EVALUATOR_SYSTEM}\n\nThe transcript above is the agent's work. ${ask}`,
-          })
-        : await $.model.complete({
-            model: EVALUATOR_MODEL,
-            system: EVALUATOR_SYSTEM,
-            prompt: evaluatorPrompt(ask, tail),
-            maxTokens: 1500,
-            timeoutMs: EVALUATOR_TIMEOUT_MS,
-          })
-  } catch (error) {
-    return { kind: 'failed', reason: clip(String(error), 200) }
+  const judge = async (): Promise<Verdict> => {
+    let reply: ModelForkResult
+    try {
+      reply =
+        tail === undefined
+          ? await $.model.fork({
+              prompt: `${EVALUATOR_SYSTEM}\n\nThe transcript above is the agent's work. ${ask}`,
+            })
+          : await $.model.complete({
+              model: EVALUATOR_MODEL,
+              system: EVALUATOR_SYSTEM,
+              prompt: evaluatorPrompt(ask, tail),
+              maxTokens: EVALUATOR_MAX_TOKENS,
+              timeoutMs: EVALUATOR_TIMEOUT_MS,
+            })
+    } catch (error) {
+      return { kind: 'failed', reason: clip(String(error), 200) }
+    }
+    return reply.isAnswered ? parseVerdict(reply.text) : { kind: 'failed', reason: reply.reason }
   }
-
-  if (!reply.isAnswered) {
-    return { kind: 'failed', reason: reply.reason }
-  }
-
-  return parseVerdict(reply.text)
+  const first = await judge()
+  return first.kind === 'unparsable' ? judge() : first
 }
 
 type Clause = { clause: string; evidence: string; met: boolean }

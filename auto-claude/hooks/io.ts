@@ -27,9 +27,8 @@ export const out = (r: Run) => (r.stderr.trim() || r.stdout.trim()).slice(0, 400
 
 // What one run of a milestone's check may take. The engine refuses a `process.run` longer
 // than this ("init.timeoutMs is a whole number of ms, 1 to …"), so a check that needs longer
-// must become a job of its own, the way the final check already does (1.72.0). vega-router
-// #33's check takes about 540 s alone on that machine (2026-12-24: fuzz_escaped_identifiers
-// 168 s, pytest 174 s, fuzz_compat_identifiers 74 s), so any load pushes it past the abort.
+// must become a job of its own, the way the final check already does (1.72.0). One
+// real check takes about 540 s alone, so any load pushes it past the abort.
 export const CHECK_MS = 600_000
 
 // A repository with no remote lands its milestones in its own default branch: its "remote" is itself.

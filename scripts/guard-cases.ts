@@ -11,7 +11,7 @@
 import { bashWriteRefusal } from '../auto-claude/hooks/guard'
 import cases from '../auto-claude/eval/guard-cases.json'
 
-const FLOOR = 748
+const FLOOR = 751
 const verbose = process.argv.includes('-v')
 const ctx = { repoRoot: '/repo', worktree: '/repo/worktrees/g', globs: ['.github/workflows/**', '**/conftest.py'], line: '' }
 let missed = 0

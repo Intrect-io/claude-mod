@@ -31,7 +31,6 @@ const WAIT_PROBE_MS = 30_000
 
 const MAX_UNMET_PER_TURN = 5
 const MAX_CHECKS = 30
-const MAX_PARSE_FAILURES = 2
 const BLOCK_CHARS = 2_000
 export const LOOP_MAX_RETRIES = 2
 export const LOOP_RETRY_DELAY_MS = 120_000
@@ -607,11 +606,7 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
     return below
   }
   if (verdict.kind === 'unmet') return loopUnmet($, rec, goal, below, verdict.reason)
-  if (verdict.kind === 'failed') return loopUnjudged($, rec, goal, below, verdict.reason)
-  const failures = goal.parseFailures + 1
-  if (failures >= MAX_PARSE_FAILURES) return loopStuck($, rec, goal, below, 'the goal check gave no readable verdict')
-  await update($, goalAtom, g => (g === null ? null : { ...g, parseFailures: failures }))
-  return below
+  return loopUnjudged($, rec, goal, below, verdict.kind === 'failed' ? verdict.reason : `no readable verdict: ${clip(verdict.raw, 120)}`)
 }
 
 const UNJUDGED_MS = [2, 5, 15].map(min => min * 60_000)
@@ -751,10 +746,9 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
   const view = await read($, viewAtom)
   // A turn that opened before the milestone being built started is not the ask turn:
   // the driver's kickoff reached it after its own prompt did, the notice waiting in the
-  // queue having opened the turn (ArtifactNet, 2026-12-27T08:13Z: the notice about #620's
-  // wait opened the turn, #625 started in it, and #625's two waits were re-pointed onto
-  // #620's line, each replacing its own after, so the reading would have started before
-  // any training). Such a turn is building the milestone, and its wait is the
+  // queue having opened the turn (2026-12-27: the notice about one line's wait opened the
+  // turn, another milestone started in it, and that one's waits were re-pointed onto the
+  // first line, replacing its own after). Such a turn is building the milestone, and its wait is the
   // milestone's. Only a turn that opened after the milestone started, the one the driver
   // opens to ask about a waiting line, re-points.
   const askTurn = goal === null || view === null || (watch.turnSince !== undefined && watch.turnSince >= goal.setAt)
@@ -915,7 +909,7 @@ export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace, advi
 }
 
 export function retryText(current: LoopCurrent, seq: number, retries: number, reasons: readonly string[], advisor = advisorEnabled()): string {
-  // A check cut off at its time limit refutes nothing. vega-router #33 (2026-12-24) was
+  // A check cut off at its time limit refutes nothing. One (2026-12-24) was
   // aborted at its limit under load and the old text told the model its premise had been refuted.
   const aborted = reasons.some(reason => reason.includes('the check could not run'))
   return [
@@ -980,11 +974,11 @@ export function appendLog($: EngineInterface, root: string, entry: Record<string
 }
 
 function newGoal(condition: string, check: string | undefined, setAt: number): Goal {
-  return { condition, check, setAt, checks: 0, unmetThisTurn: 0, parseFailures: 0, recentReasons: [] }
+  return { condition, check, setAt, checks: 0, unmetThisTurn: 0, recentReasons: [] }
 }
 
 function resetTurn(goal: Goal): Goal {
-  return { ...goal, unmetThisTurn: 0, parseFailures: 0 }
+  return { ...goal, unmetThisTurn: 0 }
 }
 
 async function countUnmet($: EngineInterface, reason: string): Promise<{ checks: number; unmetThisTurn: number }> {

@@ -1573,7 +1573,7 @@ function quietFor(now: number, since: number): number | undefined {
   // A background commit the last Stop waited on (commitBusy) opens the next turn itself.
   if (watch.turnActive || watch.judging || now < watch.retryUntil || backgroundBusy(now) || commitBusy(now)) return undefined
   // A tool call since the last turn end the driver saw means a turn is at work that it did not
-  // see open: ArtifactNet, 2026-12-29T15:53:31Z, was woken as idle 6 s after a tool call, and
+  // see open: a run was woken on 2026-12-29 as idle 6 s after a tool call, and
   // four milestones in a row were blocked under a session that was building them.
   const ended = watch.lastTurnEndAt ?? watch.loadedAt
   const tool = watch.lastToolAt ?? 0
@@ -2759,7 +2759,7 @@ async function watchdog($: EngineInterface, r: AutoRecord): Promise<AutoRecord> 
   if (loop !== undefined && current !== undefined && quiet !== undefined) {
     const wakes = loop.wakes ?? 0
     // A prompt no turn opened for was never read (a session a person interrupted holds its queue:
-    // ArtifactNet-TT, 2026-12-30T10:41Z, three milestones blocked in 38 min without one turn).
+    // 2026-12-30, three milestones blocked in 38 min without one turn).
     const taken = loop.wakeAt === undefined || tookAt() >= loop.wakeAt
     if (watch.outage !== undefined && taken) {
       if (retryDue(watch.outage, now)) {

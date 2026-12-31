@@ -299,7 +299,6 @@ export type Goal = {
   setAt: number
   checks: number
   unmetThisTurn: number
-  parseFailures: number
   // Stops in a row whose judge gave no answer.
   unjudged?: number
   recentReasons: string[]

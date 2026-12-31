@@ -2222,6 +2222,24 @@ describe('an outage from every side (1.79.0)', () => {
     expect(w.files.get(GOALS)).toContain('- [x] add() returns a+b')
   })
 
+  test('a verdict that cannot be read is asked for once more at once; still unreadable, the milestone is judged again later and no wake is lost', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    const met = '{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}'
+    await planned($, w)
+    w.verdicts.push(met.slice(0, 60), met.slice(0, 60))
+    await turnStart($)
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    await turnEnd($)
+    expect(w.files.get(LOG)).toContain('no readable verdict')
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.prompts.filter(p => p.includes('the judge of the last Stop gave no answer'))).toHaveLength(1)
+    expect(w.prompts.filter(p => p.includes('wake 1/3'))).toHaveLength(0)
+    w.verdicts.push(met.slice(0, 60), met)
+    await turnStart($)
+    await $.classic.Stop(STOP)
+    expect(w.files.get(GOALS)).toContain('- [x] add() returns a+b')
+  })
+
   test('a reload ends no outage: no wake is spent on it and the person hears once', { timeoutMs: 60_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
@@ -2294,7 +2312,7 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect(w.notifies.some(n => n.includes('blocked: add() returns a+b') && n.includes('going on'))).toBe(true)
   })
 
-  // ArtifactNet-TT and intrect-platform, 2026-12-30T17:13Z: a prepaid balance ran out, every turn ended in a
+  // 2026-12-30T17:13Z: a prepaid balance ran out, every turn ended in a
   // 402, nine milestones were blocked in a row and a planning run stopped, over 6.2 h.
   test('a refused API blocks nothing for 6 h: the same milestone is tried every 15 min, the person hears once, and it goes on when the API answers', { timeoutMs: 300_000 }, async ($, on) => {
     const w = world(on)
@@ -2361,7 +2379,7 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect(w.prompts.filter(p => p.includes('Reminder')).length).toBeGreaterThan(5)
   })
 
-  // ArtifactNet-TT, 2026-12-30T10:41Z: after an interrupt the session held its queue; no wake opened a turn,
+  // 2026-12-30T10:41Z: after an interrupt the session held its queue; no wake opened a turn,
   // and three milestones were blocked in 38 min.
   test('prompts no turn opens for block nothing: told once, then tried hourly, and wakes count again once a turn opens', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
@@ -2375,7 +2393,7 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect(w.prompts.filter(p => p.includes('the session sat idle')).length).toBeLessThan(8)
   })
 
-  // ArtifactNet, 2026-12-29T15:53Z: woken as idle 6 s after a tool call, four milestones blocked under work.
+  // 2026-12-29T15:53Z: woken as idle 6 s after a tool call, four milestones blocked under work.
   test('a session whose tools are called is at work though the driver saw no turn begin', { timeoutMs: 60_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
@@ -3412,7 +3430,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect((await cmd($, 'status')).text).toContain('auto-claude on')
   })
 
-  // ArtifactNet, 2026-12-31T12:57Z: three healthy lines of a chain were offered as late 2 h in, while the line before them rendered.
+  // 2026-12-31T12:57Z: three healthy lines of a chain were offered as late 2 h in, while the line before them rendered.
   test('a line waiting for an earlier line to land is not late while that line can still bring it; once nothing can, it is asked about', { timeoutMs: 300_000 }, async ($, on) => {
     const w = world(on)
     const LANDS = 'git cat-file -e origin/main:docs/set.json'
@@ -3559,10 +3577,9 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.prompts.at(-1)).toContain(`Milestone #3: ${LONG.slice(0, 40)}`)
   })
 
-  // ArtifactNet, 2026-12-27T08:13Z: the late-wait notice about #620's line opened the turn,
-  // the loop then started #625 in it (a plan review had just been accepted), and the two
-  // wait_until calls after it were taken for re-pointings of #620, each overwriting that
-  // line's own `after`. Left so, #620's reading would have started before any training.
+  // 2026-12-27: the late-wait notice about one line opened the turn, the loop then started
+  // another milestone in it (a plan review had just been accepted), and the two wait_until
+  // calls after it were taken for re-pointings of the first line, each overwriting its `after`.
   // A turn that opened before the milestone started is not the ask turn; its wait is the
   // milestone's, and only the ask turn, opened after the milestone started, re-points.
   test('a notice that opened the turn before the milestone started does not re-point the line it named: the wait is that milestone\'s (ArtifactNet, 2026-12-27)', { timeoutMs: 180_000 }, async ($, on) => {

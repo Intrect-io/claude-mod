@@ -67,7 +67,7 @@ async function deployLocked($: EngineInterface, r: AutoRecord, spec: DeploySpec)
     if (spec.smoke !== undefined) {
       // The smoke check gets the deploy's own budget (ten minutes unless the spec set
       // `timeoutSec`), not a fixed five: a real smoke loads models and scores fixed
-      // clips, and it runs past five minutes on a loaded host. VocoNet's did on
+      // clips, and it runs past five minutes on a loaded host. One did on
       // 2026-12-22, after a deploy that had landed, and the run counted a failure
       // for a check that never failed (deploy failure 1/3).
       const smoked = await run($, ['bash', '-lc', spec.smoke], dir, spec.timeoutMs)
