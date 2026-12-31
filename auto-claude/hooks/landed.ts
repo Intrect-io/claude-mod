@@ -6,7 +6,7 @@
 
 import { ANY, joinPath, nameOf, parentOf, readProgram } from './program'
 import type { Values } from './program'
-import { CODE_INTERPRETERS, codeWrites, commandOf, isRedirect, lex, markDocs, pathsOf, progName, segEffects, SEPARATORS, SHELLS, stripPrefix } from './shell'
+import { CODE_INTERPRETERS, codeWrites, commandOf, isRedirect, lex, markDocs, pathsOf, progName, segEffects, SEPARATORS, SHELLS, stripPrefix, unmarked } from './shell'
 import type { Doc, Tok } from './shell'
 
 // A write a command makes: `path` absolute (ANY where a part of it is not known), or undefined when
@@ -35,6 +35,7 @@ const UNSURE = /[\u0001\u0003]/
 const MAX_VALUES = 256
 const MAX_DEPTH = 6
 const MAX_NESTING = 200
+const MAX_PARAMETERS = 20
 // The text the readings of a command's words may add up to; what comes after is not worked out.
 const MAX_TEXT = 20_000_000
 
@@ -42,13 +43,15 @@ const MAX_TEXT = 20_000_000
 
 type Redirect = { op: string; target: string }
 type Cmd = { t: 'cmd'; words: string[]; redirects: Redirect[]; docs: number[]; here: string[]; subs: List[]; arrays: { name: string; words: string[] }[] }
+// What stands after a compound command: `done < list`, `} > log`, `done <<E`.
+type Tail = { redirects: Redirect[]; docs: number[]; here: string[] }
 type Node =
   | Cmd
-  | { t: 'sub'; body: List; redirects: Redirect[] }
-  | { t: 'group'; body: List; redirects: Redirect[] }
-  | { t: 'for'; name: string; words: string[] | undefined; body: List; redirects: Redirect[] }
-  | { t: 'while'; cond: List; body: List; redirects: Redirect[] }
-  | { t: 'if'; ways: { cond: List; body: List }[]; other: List | undefined; redirects: Redirect[] }
+  | ({ t: 'sub'; body: List } & Tail)
+  | ({ t: 'group'; body: List } & Tail)
+  | ({ t: 'for'; name: string; words: string[] | undefined; body: List } & Tail)
+  | ({ t: 'while'; cond: List; body: List } & Tail)
+  | ({ t: 'if'; ways: { cond: List; body: List }[]; other: List | undefined } & Tail)
   | { t: 'def'; name: string; body: Node }
 type Pipe = { not: boolean; cmds: Node[] }
 type Chain = { first: Pipe; rest: { op: '&&' | '||'; pipe: Pipe }[]; background: boolean }
@@ -115,10 +118,10 @@ class Parser {
     return { not, cmds }
   }
 
-  redirects(): Redirect[] {
+  tail(): Tail {
     const c = newCmd()
     while (this.redirect(c));
-    return c.redirects
+    return { redirects: c.redirects, docs: c.docs, here: c.here }
   }
 
   // One redirect, heredoc or here-string into `c`; false when none stands here.
@@ -148,9 +151,15 @@ class Parser {
   substitution(c: Cmd): void {
     this.i++
     if (this.depth > MAX_NESTING) return
-    c.subs.push(this.list())
+    const list = this.list()
     if (this.op(')')) this.i++
-    c.words.push(ANY)
+    const only = list.length === 1 && list[0]!.rest.length === 0 && list[0]!.first.cmds.length === 1 ? list[0]!.first.cmds[0]! : undefined
+    // `python3 <(cat <<E)`: the program reads the heredoc itself.
+    if (only?.t === 'cmd' && only.words.length === 1 && only.words[0] === 'cat' && only.docs.length > 0) c.docs.push(...only.docs)
+    else {
+      c.subs.push(list)
+      c.words.push(ANY)
+    }
   }
 
   // Past `((...))`, giving the names it assigns.
@@ -186,7 +195,7 @@ class Parser {
       this.i++
       const body = this.list()
       this.i++
-      return { t: 'sub', body, redirects: this.redirects() }
+      return { t: 'sub', body, ...this.tail() }
     }
     const w = this.t[this.i]?.word
     if (w === undefined) return undefined
@@ -194,11 +203,11 @@ class Parser {
       this.i++
       const body = this.list(stops('}'))
       this.i++
-      return { t: 'group', body, redirects: this.redirects() }
+      return { t: 'group', body, ...this.tail() }
     }
     if (w === '[[') {
       this.past(']]')
-      return { ...newCmd(), words: ['[['], redirects: this.redirects() }
+      return { ...newCmd(), words: ['[['], ...this.tail() }
     }
     if (w === 'if') return this.branches()
     if (w === 'case') return this.cases()
@@ -208,7 +217,7 @@ class Parser {
       this.i++
       const body = this.list(stops('done'))
       this.i++
-      return { t: 'while', cond, body, redirects: this.redirects() }
+      return { t: 'while', cond, body, ...this.tail() }
     }
     if (w === 'for' || w === 'select') return this.loop()
     if (w === 'function' || (this.op('(', this.i + 1) && this.op(')', this.i + 2) && !w.endsWith('='))) {
@@ -235,7 +244,7 @@ class Parser {
       other = this.list(stops('fi'))
     }
     this.i++
-    return { t: 'if', ways, other, redirects: this.redirects() }
+    return { t: 'if', ways, other, ...this.tail() }
   }
 
   cases(): Node {
@@ -252,7 +261,7 @@ class Parser {
       else ways.push({ cond: [], body })
     }
     this.i++
-    return { t: 'if', ways, other, redirects: this.redirects() }
+    return { t: 'if', ways, other, ...this.tail() }
   }
 
   loop(): Node {
@@ -275,7 +284,7 @@ class Parser {
     this.i++
     const body = this.list(stops(braces ? '}' : 'done'))
     this.i++
-    return { t: 'for', name, words, body, redirects: this.redirects() }
+    return { t: 'for', name, words, body, ...this.tail() }
   }
 
   simple(): Cmd {
@@ -309,7 +318,13 @@ type Shell = {
   stack: Values[]
   vars: Map<string, Values>
   funcs: Map<string, Node>
+  // The two maps are this shell's alone; a copy shares them until one of the two changes.
+  own: boolean
   dead: boolean
+  // `set -e`: a cd that fails ends it.
+  strict: boolean
+  // What `read` reads, where the text gives it.
+  input: string | undefined
   // Two shells with one number read a command alike.
   version: number
 }
@@ -331,6 +346,23 @@ const PYTHON = /^(?:python|pypy)[\d.]*$/
 // host:path of rsync and scp is another machine's.
 const REMOTE = /^(?:[\w.-]+@)?[\w.-]+:/
 const READS_CODE = /(?:\b(?:readFile(?:Sync)?|existsSync|readdirSync|statSync|createReadStream|require|import|Bun\.file)\s*\(\s*|\bfrom\s+)$/
+// A word bash splits into the names it holds: `$@`, `${files[@]}`.
+const ALL = /^\$(?:[@*]|\{(?:[A-Za-z_]\w*\[[@*]\]|[@*])\})$/
+const BRACES = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s
+
+// `a.md{,.bak}` is two words.
+function braces(word: string): string[] {
+  if (!word.includes('{') || word.length > 400 || /[\s$]/.test(word)) return [word]
+  let out = [word]
+  for (let n = 0; n < 4 && out.length < 64 && out.some(w => BRACES.test(w)); n++) {
+    out = out.flatMap(w => {
+      const m = BRACES.exec(w)
+      return m === null ? [w] : m[2]!.split(',').map(p => m[1]! + p + m[3]!)
+    })
+  }
+  return out
+}
+
 const KEEPS_LINES: ReadonlySet<string> = new Set(['head', 'tail', 'sort', 'uniq', 'grep', 'tac', 'shuf'])
 
 class Walk {
@@ -339,8 +371,10 @@ class Walk {
   readonly docs: Doc[] = []
   readonly seen = new Set<string>()
   readonly given = new Map<string, Values>()
+  readonly traps: { text: string; shell: Shell }[] = []
   versions = 0
   spent = 0
+  loops = 0
 
   constructor(readonly home: string | undefined, readonly tops: readonly string[]) {}
 
@@ -384,7 +418,14 @@ class Walk {
   // ---- shells
 
   copy(s: Shell): Shell {
-    return { ...s, stack: [...s.stack], vars: new Map(s.vars), funcs: new Map(s.funcs) }
+    s.own = false
+    return { ...s, stack: [...s.stack] }
+  }
+  mine(s: Shell): void {
+    if (s.own) return
+    s.vars = new Map(s.vars)
+    s.funcs = new Map(s.funcs)
+    s.own = true
   }
   become(s: Shell, o: Shell): void {
     Object.assign(s, o)
@@ -399,6 +440,7 @@ class Walk {
   }
   set(s: Shell, name: string, values: Values | undefined): void {
     if (s.vars.get(name)?.join('\0') === values?.join('\0')) return
+    this.mine(s)
     if (values === undefined) s.vars.delete(name)
     else s.vars.set(name, uniq(values))
     this.change(s)
@@ -408,8 +450,8 @@ class Walk {
     if (a.dead !== b.dead) return a.dead ? b : a
     if (a.version === b.version) return a
     const vars = new Map(a.vars)
-    for (const [k, v] of b.vars) vars.set(k, uniq([...(vars.get(k) ?? []), ...v]))
-    const s: Shell = { ...a, dirs: uniq([...a.dirs, ...b.dirs]), vars, funcs: new Map([...a.funcs, ...b.funcs]) }
+    for (const [k, v] of b.vars) if (vars.get(k) !== v) vars.set(k, uniq([...(vars.get(k) ?? []), ...v]))
+    const s: Shell = { ...a, dirs: uniq([...a.dirs, ...b.dirs]), vars, funcs: new Map([...a.funcs, ...b.funcs]), own: true }
     this.change(s)
     return s
   }
@@ -419,7 +461,7 @@ class Walk {
   // The word with each `$name` and `$(command)` worked out: put in where it has one known value, else
   // left as a mark that stands for refs[n].
   norm(word: string, s: Shell, refs: Values[], depth: number): string {
-    if (!word.includes('$') && !word.includes('`')) return word
+    if (!word.includes('$') && !word.includes('`')) return unmarked(word)
     let out = ''
     const put = (v: Values) => {
       this.spent += out.length + (v[0]?.length ?? 0)
@@ -430,7 +472,7 @@ class Walk {
       const c = word[i]!
       if (c === '`') {
         const end = word.indexOf('`', i + 1)
-        if (end === -1) return out + word.slice(i)
+        if (end === -1) return unmarked(out + word.slice(i))
         put(this.output(word.slice(i + 1, end), s, depth))
         i = end
       } else if (c !== '$') out += c
@@ -454,7 +496,7 @@ class Walk {
         }
       }
     }
-    return out
+    return unmarked(out)
   }
 
   spell(text: string, refs: readonly Values[]): Values {
@@ -486,7 +528,7 @@ class Walk {
   }
 
   parameter(inner: string, s: Shell, depth: number): Values {
-    const m = /^([A-Za-z_]\w*|[@*?$!\d-])(?:\[[^\]]*\])?([\s\S]*)$/.exec(inner)
+    const m = depth > MAX_PARAMETERS ? null : /^([A-Za-z_]\w*|[@*?$!\d-])(?:\[[^\]]*\])?([\s\S]*)$/.exec(inner)
     if (m === null) return [ANY]
     const [, name, rest] = m as unknown as [string, string, string]
     const has = s.vars.get(name)
@@ -495,7 +537,7 @@ class Walk {
     const or = /^:?([-=+?])([\s\S]*)$/.exec(rest)
     if (or !== null) {
       if (or[1] === '?') return now
-      const other = this.words(or[2]!, s, depth)
+      const other = this.words(or[2]!, s, depth + 1)
       if (or[1] === '+') return uniq(['', ...other])
       const value = has === undefined ? other : has.includes('') ? uniq([...has.filter(v => v !== ''), ...other]) : has
       if (or[1] === '=') this.set(s, name, value)
@@ -504,10 +546,12 @@ class Walk {
     const cut = (v: string): string => {
       if (rest === '%/*') return parentOf(v)
       if (rest === '##*/') return v.startsWith(ENV) ? ANY : nameOf(v)
+      const head = /^##?([^*?[\]]+)$/.exec(rest)?.[1]
+      if (head !== undefined && v.startsWith(head)) return v.slice(head.length)
       const tail = /^%%?([^*?[\]]+)$/.exec(rest)?.[1]
       if (tail !== undefined && v.endsWith(tail)) return v.slice(0, -tail.length)
-      const swap = /^\/\/?([^*?[\]/]+)\/([^/]*)$/.exec(rest)
-      if (swap !== null && !UNSURE.test(v)) return v.replaceAll(swap[1]!, swap[2]!)
+      const swap = /^\/\/?((?:\\.|[^*?[\]/\\])+)\/((?:\\.|[^\\])*)$/.exec(rest)?.slice(1).map(t => t.replace(/\\(.)/g, '$1'))
+      if (swap !== undefined && !UNSURE.test(v)) return v.replaceAll(swap[0]!, swap[1]!)
       // A cut at the end stays in the folder; any other may be anything.
       return rest.startsWith('%') && v.includes('/') ? `${parentOf(v)}/${ANY}` : ANY
     }
@@ -533,9 +577,15 @@ class Walk {
     const cmd = pipe.cmds[0]!
     if (cmd.t !== 'cmd' || !pipe.cmds.slice(1).every(c => c.t === 'cmd' && KEEPS_LINES.has(progName(c.words[0] ?? '')))) return [ANY]
     const { prog, args } = commandOf(cmd.words)
+    const fn = s.funcs.get(cmd.words[0] ?? '')
+    if (fn !== undefined && depth < MAX_DEPTH) {
+      const last = fn.t === 'group' || fn.t === 'sub' ? fn.body[fn.body.length - 1] : undefined
+      return last === undefined ? [ANY] : this.printed(last.rest[last.rest.length - 1]?.pipe ?? last.first, s, depth + 1)
+    }
     const given = args.filter(a => !a.startsWith('-')).map(a => this.words(a, s, depth))
     const [a, b] = given
     if (prog === 'pwd') return s.dirs
+    if (prog === 'cat' && cmd.docs.length > 0) return [this.filled(this.docs[cmd.docs[cmd.docs.length - 1]!]!, s, depth)]
     if (prog === 'git' && args[0] === 'rev-parse' && args[1] === '--show-toplevel') return uniq(this.gitDirs(cmd.words, s, depth).map(d => this.top(d)))
     if (prog === 'echo' && given.length === 1) return a!
     if (prog === 'printf' && given.length === 2 && a![0] === '%s') return b!
@@ -547,12 +597,14 @@ class Walk {
       const dir = at === -1 ? args.find(x => x.startsWith('--tmpdir='))?.slice('--tmpdir='.length) : args[at + 1]
       const name = args.find((x, i) => !x.startsWith('-') && (at === -1 || i !== at + 1))
       if (dir !== undefined) return this.words(dir, s, depth).map(d => joinPath(d, ANY))
-      return name === undefined || args.some(x => x === '-t' || x === '--tmpdir') ? [`/tmp/${ANY}`] : this.words(name, s, depth)
+      return name === undefined || args.some(x => /^-[a-z]*t$/.test(x) || x === '--tmpdir') ? [`/tmp/${ANY}`] : this.words(name, s, depth)
     }
     if (prog === 'ls') {
       const named = given.flat().filter(v => /[*?]/.test(v))
       return named.length > 0 ? uniq(named) : [ANY]
     }
+    // `grep -rl x docs`
+    if (prog === 'grep' && given.length > 1) return uniq(given.slice(1).flat().flatMap(v => [v, joinPath(v, ANY)]))
     if (prog === 'find' && a !== undefined) return uniq(a.map(v => joinPath(v, ANY)))
     return [ANY]
   }
@@ -569,16 +621,17 @@ class Walk {
   // `yes` is the shell where what ran so far worked, `no` where it failed; only a test is taken to
   // be able to fail, except for what stands behind `||`, which runs in no other case.
   chain(chain: Chain, s: Shell, depth: number): void {
+    let may = this.mayFail(chain.first, s)
+    if (!may && chain.rest.length === 0) return this.pipe(chain.first, s, depth)
     let no = this.copy(s)
     let yes = s
     this.pipe(chain.first, yes, depth)
-    let may = this.mayFail(chain.first)
     for (const { op, pipe } of chain.rest) {
       if (op === '&&') {
         const before = this.copy(yes)
         this.pipe(pipe, yes, depth)
         no = may ? this.either(no, before) : before
-        may = may || this.mayFail(pipe)
+        may = may || this.mayFail(pipe, before)
       } else {
         this.pipe(pipe, no, depth)
         if (may) yes = this.either(yes, no)
@@ -589,42 +642,82 @@ class Walk {
     if (end !== s) this.become(s, this.copy(end))
   }
 
-  mayFail(p: Pipe): boolean {
+  mayFail(p: Pipe, s: Shell): boolean {
     const c = p.cmds[p.cmds.length - 1]!
-    if (p.not) return true
-    if (c.t !== 'cmd') return false
+    if (c.t !== 'cmd') return p.not
     const { prog } = commandOf(c.words)
-    // `cd x 2>/dev/null` expects that there may be no x.
-    return TESTS.has(prog) || (prog === 'cd' && c.redirects.some(r => r.target === '/dev/null'))
+    // `cd x 2>/dev/null` expects that there may be no x; `! cd x` is read as the cd it is.
+    if (prog === 'cd') return !p.not && !s.strict && c.redirects.some(r => r.target === '/dev/null' && /^[2&]/.test(r.op))
+    return p.not || TESTS.has(prog)
   }
 
   pipe(p: Pipe, s: Shell, depth: number): void {
     if (p.cmds.length === 1) return this.node(p.cmds[0]!, s, depth)
     let fed: string | undefined
-    for (const c of p.cmds) {
-      this.node(c, this.copy(s), depth, fed)
-      fed = c.t === 'cmd' && c.docs.length > 0 && commandOf(c.words).prog === 'cat' ? this.docs[c.docs[c.docs.length - 1]!]?.body : undefined
-    }
+    p.cmds.forEach((c, i) => {
+      const lines = i > 0 && c.t !== 'def' && (c.t !== 'cmd' || c.words.includes('xargs')) ? this.printed({ not: false, cmds: p.cmds.slice(0, i) }, s, depth) : undefined
+      this.node(c, this.copy(s), depth, fed, lines)
+      fed = this.passes(c, fed, s, depth)
+    })
   }
 
-  node(n: Node, s: Shell, depth: number, fed?: string): void {
-    if (n.t === 'cmd') return this.command(n, s, depth, fed)
+  // The text a command of a pipe hands on, where the command line itself holds it.
+  passes(c: Node, fed: string | undefined, s: Shell, depth: number): string | undefined {
+    if (c.t !== 'cmd') return undefined
+    const prog = progName(c.words[0] ?? '')
+    if (prog === 'cat' && c.docs.length > 0) return this.filled(this.docs[c.docs[c.docs.length - 1]!]!, s, depth)
+    if (prog === 'echo' || prog === 'printf') return this.said(c.words.map(w => this.words(w, s, depth)[0] ?? ''))
+    return KEEPS_LINES.has(prog) || prog === 'tee' ? fed : undefined
+  }
+
+  // What echo and printf print.
+  said(words: readonly string[]): string {
+    const args = words.slice(1)
+    if (progName(words[0]!) === 'echo') {
+      while (/^-[neE]+$/.test(args[0] ?? '')) args.shift()
+      return `${args.join(' ')}\n`
+    }
+    const rest = args.slice(1)
+    return (args[0] ?? '').replace(/\\n/g, '\n').replace(/%[sdb]/g, () => rest.shift() ?? '')
+  }
+
+  node(n: Node, s: Shell, depth: number, fed?: string, lines?: Values): void {
+    if (n.t === 'cmd') return this.command(n, s, depth, fed, lines)
     if (n.t === 'def') {
+      this.mine(s)
       s.funcs.set(n.name, n.body)
       this.change(s)
       return
     }
     for (const r of n.redirects) this.redirect(r, s, depth)
+    const input = s.input
+    const given = n.docs.length > 0 ? this.filled(this.docs[n.docs[n.docs.length - 1]!]!, s, depth) : n.here.length > 0 ? this.words(n.here[0]!, s, depth)[0] : (fed ?? lines?.join('\n'))
+    if (given !== undefined) s.input = given
+    this.compound(n, s, depth)
+    s.input = input
+  }
+
+  // A loop's body is read again when it changed what the next round starts from.
+  rounds(body: List, s: Shell, depth: number): void {
+    const before = s.version
+    this.list(body, s, depth)
+    if (s.version === before || this.loops > 3) return
+    this.loops++
+    this.list(body, s, depth)
+    this.loops--
+  }
+
+  compound(n: Exclude<Node, Cmd | { t: 'def' }>, s: Shell, depth: number): void {
     if (n.t === 'group') this.list(n.body, s, depth)
     else if (n.t === 'sub') this.list(n.body, this.copy(s), depth)
     else if (n.t === 'while') {
       this.list(n.cond, s, depth)
       const once = this.copy(s)
-      this.list(n.body, once, depth)
+      this.rounds(n.body, once, depth)
       this.become(s, this.either(s, { ...once, dead: false }))
     } else if (n.t === 'for') {
-      this.set(s, n.name, n.words === undefined ? this.variable('@', s) : n.words.flatMap(w => this.split(w, s, depth)))
-      this.list(n.body, s, depth)
+      this.set(s, n.name, n.words === undefined ? this.variable('@', s) : n.words.flatMap(braces).flatMap(w => this.split(w, s, depth)))
+      this.rounds(n.body, s, depth)
       s.dead = false
     } else {
       let end: Shell | undefined
@@ -658,7 +751,7 @@ class Walk {
   }
 
   parsed(text: string): List {
-    const p = new Parser(lex(markDocs(text, this.docs)))
+    const p = new Parser(lex(markDocs(text, this.docs), true))
     const list: List = []
     // A `)` or `done` nothing opened ends no command.
     while (p.i < p.t.length) {
@@ -688,24 +781,33 @@ class Walk {
   }
 
   // A command read before in a shell like this one adds nothing, unless it changes the shell.
-  command(c: Cmd, s: Shell, depth: number, fed?: string): void {
-    if (c.docs.length + c.subs.length + c.arrays.length > 0 || fed !== undefined) return this.run(c, s, depth, fed)
+  command(c: Cmd, s: Shell, depth: number, fed?: string, lines?: Values): void {
+    if (c.docs.length + c.subs.length + c.arrays.length > 0 || fed !== undefined || lines !== undefined) return this.run(c, s, depth, fed, lines)
     const key = `${s.version}\u0004${c.words.join('\0')}\u0004${c.redirects.map(r => r.target).join('\0')}`
     if (this.seen.has(key)) return
     this.run(c, s, depth)
     if (!s.dead && key.startsWith(`${s.version}\u0004`)) this.seen.add(key)
   }
 
-  run(c: Cmd, s: Shell, depth: number, fed?: string): void {
+  run(c: Cmd, s: Shell, depth: number, fed?: string, lines?: Values): void {
     const own = c.docs.map(d => this.docs[d]!)
     for (const sub of c.subs) this.list(sub, this.copy(s), depth)
-    for (const a of c.arrays) this.set(s, a.name, [...(c.words.length === 0 ? [] : (s.vars.get(a.name) ?? [])), ...a.words.flatMap(w => this.split(w, s, depth))])
+    for (const a of c.arrays) this.set(s, a.name, [...(c.words.length === 0 ? [] : (s.vars.get(a.name) ?? [])), ...a.words.flatMap(w => this.split(w.replace(/^\[[^\]]*\]=/, ''), s, depth))])
     for (const r of c.redirects) this.redirect(r, s, depth)
 
     const refs: Values[] = []
-    let words = c.words.map(w => this.norm(w, s, refs, depth))
+    // `M[key]=value`
+    const plain = c.words.filter(w => {
+      const m = /^([A-Za-z_]\w*)\[[^\]]*\]\+?=([\s\S]*)$/.exec(w)
+      if (m !== null) this.set(s, m[1]!, [...(s.vars.get(m[1]!) ?? []), ...this.words(m[2]!, s, depth)])
+      return m === null
+    })
+    let words = plain.flatMap(w => {
+      const all = ALL.test(w) ? this.words(w, s, depth) : undefined
+      return all !== undefined && all.length < 200 && !all.some(v => UNSURE.test(v)) ? all : braces(w).map(b => this.norm(b, s, refs, depth))
+    })
     // `$PY -m x`, `$RUN cmd`: the name holds the command's first words.
-    if (c.words[0]?.startsWith('$') && /\s/.test(words[0]!)) words = [...words[0]!.split(/\s+/).filter(w => w !== ''), ...words.slice(1)]
+    if (c.words[0]?.startsWith('$') && !ALL.test(c.words[0]) && /\s/.test(words[0] ?? '')) words = [...words[0]!.split(/\s+/).filter(w => w !== ''), ...words.slice(1)]
     let { assigns, rest } = stripPrefix(words)
     if (rest.length === 0 || /^(?:export|declare|typeset|local|readonly)$/.test(words[0] ?? '')) {
       for (const [name, value] of assigns) this.assign(s, name, this.spell(value, refs), words.some(w => w.startsWith(`${name}+=`)))
@@ -718,14 +820,20 @@ class Walk {
       if (to !== undefined && lead.some(l => progName(l) === 'env' || progName(l) === 'sudo')) dirs = this.dirsOf(this.spell(to, refs), dirs)
     })
     if (RUNNERS.has(progName(rest[0]!))) {
-      const at = rest.findIndex((w, i) => i > 0 && (PYTHON.test(progName(w)) || SHELLS.has(progName(w)) || /^(?:nice|env|timeout|cp|mv|sed|tee|node|bun)$/.test(progName(w))))
+      const at = rest.findIndex((w, i) => i > 0 && (PYTHON.test(progName(w)) || SHELLS.has(progName(w)) || /^(?:nice|env|timeout|cp|mv|rm|touch|sed|tee|node|bun)$/.test(progName(w))))
       if (at !== -1) ({ rest } = stripPrefix(rest.slice(at)))
     }
     if (rest.length === 0) return
-    this.simple({ rest, refs, dirs, assigns, c, own, fed, words }, s, depth)
+    if (lead.some(w => progName(w) === 'xargs')) {
+      const each = `\u0002${refs.push(lines ?? [ANY]) - 1}\u0002`
+      const names = lead[lead.indexOf('-I') + 1]
+      const mark = lead.includes('-I') && names !== undefined ? names : (lead.find(w => /^-I./.test(w))?.slice(2) ?? '{}')
+      rest = rest.some(w => w.includes(mark)) ? rest.map(w => w.replaceAll(mark, each)) : [...rest, each]
+    }
+    this.simple({ rest, refs, dirs, assigns, c, own, fed }, s, depth)
   }
 
-  simple(x: { rest: string[]; refs: Values[]; dirs: Values; assigns: [string, string][]; c: Cmd; own: readonly Doc[]; fed: string | undefined; words: string[] }, s: Shell, depth: number): void {
+  simple(x: { rest: string[]; refs: Values[]; dirs: Values; assigns: [string, string][]; c: Cmd; own: readonly Doc[]; fed: string | undefined }, s: Shell, depth: number): void {
     const { rest, refs, dirs, c, own } = x
     const spell = (w: string): Values => this.spell(w, refs)
     const { prog, args } = commandOf(rest)
@@ -734,6 +842,12 @@ class Walk {
 
     const fn = s.funcs.get(rest[0]!)
     if (fn !== undefined && depth < MAX_DEPTH) return this.called(fn, args.map(spell), s, depth)
+    // `./x.sh`, written by this command.
+    const script = rest[0]!.includes('/') ? spell(rest[0]!).flatMap(v => this.places(v, dirs)).map(p => (p === undefined ? undefined : this.files.get(p))).find(t => t !== undefined) : undefined
+    if (script !== undefined) {
+      if (/^#![^\n]*python/.test(script)) return this.python(rest, spell, dirs, s, undefined, x.assigns)
+      return this.shell('bash', rest, spell, dirs, s, undefined, x.assigns, depth)
+    }
     if (prog === 'cd' || prog === 'pushd') {
       const to = args.find(a => !a.startsWith('-') || a === '-')
       if (prog === 'pushd') s.stack.push(s.dirs)
@@ -745,24 +859,34 @@ class Walk {
       return
     }
     if (prog === 'read' || prog === 'mapfile' || prog === 'readarray') {
-      for (const n of named) if (/^[A-Za-z_]\w*$/.test(n)) this.set(s, n, [ANY])
+      const names = named.filter(n => /^[A-Za-z_]\w*$/.test(n))
+      const text = body ?? s.input
+      const by = x.assigns.find(([n]) => n === 'IFS')?.[1]
+      const rows = prog !== 'read' || text === undefined ? undefined : text.split('\n').filter(l => l.trim() !== '').slice(0, 200).map(l => (by === undefined || by === '' ? l.trim().split(/\s+/) : l.split(by)))
+      names.forEach((n, i) => this.set(s, n, rows === undefined || rows.length === 0 ? [ANY] : by === '' ? text!.split('\n') : rows.map(r => (i === names.length - 1 ? r.slice(i).join(by ?? ' ') : (r[i] ?? '')))))
       return
     }
     if (prog === 'unset') {
       for (const n of named) this.set(s, n, undefined)
       return
     }
+    if (prog === 'set' && args.some(a => /^-[a-z]*e/.test(a))) s.strict = true
     if (prog === 'set' && args.includes('--')) return this.positional(s, args.slice(args.indexOf('--') + 1).map(spell))
-    if (prog === 'shift') return this.positional(s, [])
+    if (prog === 'shift') {
+      const by = Number(args[0] ?? 1) || 1
+      for (let i = 1; i <= 9; i++) this.set(s, String(i), s.vars.get(String(i + by)))
+      return
+    }
     if (prog === 'eval') {
       for (const t of spell(args.join(' '))) this.text(t, s, depth)
       return
     }
     if (prog === 'trap') {
-      for (const t of spell(args[0] ?? '')) this.text(t, this.copy(s), depth)
+      // Run when the shell ends, with what its names hold then.
+      for (const text of spell(args[0] ?? '')) this.traps.push({ text, shell: s })
       return
     }
-    if (prog === 'source' || prog === '.' || SHELLS.has(prog)) return this.shell(prog, args, spell, dirs, s, body, depth)
+    if (prog === 'source' || prog === '.' || SHELLS.has(prog)) return this.shell(prog, args, spell, dirs, s, body, x.assigns, depth)
     if (PYTHON.test(prog)) return this.python(args, spell, dirs, s, body, x.assigns)
     if (CODE_INTERPRETERS.has(prog) && !(prog === 'perl' && args.some(a => /^-(?![IMm])[A-Za-z0-9]*i/.test(a)))) {
       const at = args.findIndex(a => /^-[A-Za-z]*[eE]$/.test(a) || a === '--eval')
@@ -770,16 +894,40 @@ class Walk {
       for (const t of code === undefined ? [] : spell(code)) this.otherCode(t, dirs)
       return
     }
-    // `cat > file <<E`: a later `python3 file` runs this text.
-    if (body !== undefined && (prog === 'cat' || prog === 'tee')) {
+    // `cat > file <<E`, `echo ... > file`: a later `python3 file` runs this text.
+    const kept = prog === 'cat' || prog === 'tee' ? (body === undefined ? undefined : `${body}\n`) : prog === 'echo' || prog === 'printf' ? this.said(rest.map(w => spell(w)[0] ?? '')) : undefined
+    if (kept !== undefined) {
+      const add = prog === 'tee' ? args.includes('-a') : c.redirects.some(r => r.op.includes('>>'))
       for (const f of prog === 'tee' ? named : c.redirects.map(r => this.norm(r.target, s, refs, depth))) {
-        for (const at of spell(f).flatMap(v => this.places(v, dirs))) if (at !== undefined) this.files.set(at, body)
+        for (const at of spell(f).flatMap(v => this.places(v, dirs))) {
+          if (at === undefined) continue
+          this.files.set(at, add ? (this.files.get(at) ?? '') + kept : kept)
+          this.change(s)
+        }
       }
     }
+    if (prog === 'find') this.found(x, s, depth)
     const at = prog === 'git' ? this.gitDirs(rest, s, depth) : dirs
     for (const w of pathsOf(segEffects({ words: rest, redirects: [], funcs: [] }))) {
       const values = spell(w)
-      this.add(w, prog === 'rsync' || prog === 'scp' ? values.filter(v => !REMOTE.test(v)) : x.words.includes('{}') ? values.map(v => v.replaceAll('{}', ANY)) : values, at)
+      this.add(w, prog === 'rsync' || prog === 'scp' ? values.filter(v => !REMOTE.test(v)) : values, at)
+    }
+    // A patch writes the files it names, in the folder it is applied in.
+    const sub = commandOf(rest).args[0]
+    if ((prog === 'patch' && !args.includes('--dry-run')) || (prog === 'git' && (sub === 'apply' || sub === 'am') && !args.some(a => /^--(?:check|stat|numstat|summary|cached)$/.test(a)))) this.add('.', [`./${ANY}`], at)
+  }
+
+  // `find x -exec cmd {} \;` runs cmd on what it finds below x.
+  found(x: Parameters<Walk['simple']>[0], s: Shell, depth: number): void {
+    const args = x.rest.slice(1)
+    const first = args.findIndex(a => a.startsWith('-'))
+    const roots = (first <= 0 ? ['.'] : args.slice(0, first)).flatMap(a => this.spell(a, x.refs))
+    const each = `\u0002${x.refs.push(uniq(roots.flatMap(v => [v, joinPath(v, ANY)]))) - 1}\u0002`
+    for (let i = 0; i < args.length; i++) {
+      if (!/^-(?:exec|ok)(?:dir)?$/.test(args[i]!)) continue
+      const end = args.findIndex((a, j) => j > i && (a === ';' || a === '+'))
+      const { assigns, rest } = stripPrefix(args.slice(i + 1, end === -1 ? args.length : end).map(a => a.replaceAll('{}', each)))
+      if (rest.length > 0) this.simple({ ...x, rest, assigns, own: [], fed: undefined }, s, depth)
     }
   }
 
@@ -787,10 +935,7 @@ class Walk {
   filled(d: Doc, s: Shell, depth: number): string {
     if (d.quoted || !/[$`]/.test(d.body)) return d.body
     const refs: Values[] = []
-    return this.norm(d.body.replaceAll('\\$', '\u0005').replaceAll('\\`', '\u0006'), s, refs, depth)
-      .replace(REF, (_, n: string) => refs[Number(n)]![0] ?? ANY)
-      .replaceAll('\u0005', '$')
-      .replaceAll('\u0006', '`')
+    return this.norm(d.body.replaceAll('\\$', '\u0005').replaceAll('\\`', '\u0006'), s, refs, depth).replace(REF, (_, n: string) => refs[Number(n)]?.[0] ?? ANY)
   }
 
   positional(s: Shell, args: readonly Values[]): void {
@@ -807,36 +952,48 @@ class Walk {
     for (const [k, v] of had) this.set(s, k, v)
   }
 
-  shell(prog: string, args: readonly string[], spell: (w: string) => Values, dirs: Values, s: Shell, body: string | undefined, depth: number): void {
+  shell(prog: string, args: readonly string[], spell: (w: string) => Values, dirs: Values, s: Shell, body: string | undefined, assigns: readonly [string, string][], depth: number): void {
     const here = prog === 'source' || prog === '.'
-    const inside = (): Shell => (here ? s : { ...this.copy(s), dirs, version: ++this.versions })
+    const inside = (given: readonly string[]): Shell => {
+      if (here && given.length === 0) return s
+      const sub = here ? s : { ...this.copy(s), dirs, input: undefined, version: ++this.versions }
+      for (const [name, value] of assigns) this.assign(sub, name, spell(value), false)
+      this.positional(sub, given.map(spell))
+      return sub
+    }
     const at = here ? -1 : args.findIndex(a => /^-[A-Za-z]*c$/.test(a))
     if (at !== -1) {
-      for (const t of spell(args[at + 1] ?? '')) {
-        const sub = inside()
-        if (args.length > at + 3) this.positional(sub, args.slice(at + 3).map(spell))
-        this.text(t.replaceAll('{}', ANY), sub, depth)
-      }
+      for (const t of spell(args[at + 1] ?? '')) this.text(t, inside(args.slice(at + 3)), depth)
       return
     }
-    const file = args.find(a => !a.startsWith('-'))
+    // Past the options, and what -o, -O and --rcfile take.
+    let i = 0
+    let stdin = false
+    for (; i < args.length && /^[-+]/.test(args[i]!); i++) {
+      if (args[i] === '--' || args[i] === '-') {
+        stdin ||= args[i] === '-'
+        i++
+        break
+      }
+      if (/^-[A-Za-z]*s/.test(args[i]!)) stdin = true
+      // `bash -n x.sh` only reads it.
+      if (/^-[A-Za-z]*n/.test(args[i]!)) return
+      if (/^[-+][A-Za-z]*[oO]$|^--(?:rcfile|init-file)$/.test(args[i]!)) i++
+    }
+    const file = stdin || args[i] === '/dev/stdin' ? undefined : args[i]
     if (file === undefined) {
-      if (body !== undefined) this.text(body, inside(), depth)
+      if (body !== undefined) this.text(body, inside(args.slice(i)), depth)
       return
     }
     for (const p of spell(file).flatMap(v => this.places(v, dirs))) {
       const text = p === undefined ? undefined : this.files.get(p)
-      if (text === undefined) continue
-      const sub = inside()
-      const given = args.slice(args.indexOf(file) + 1)
-      if (given.length > 0 || !here) this.positional(sub, given.map(spell))
-      this.text(text, sub, depth)
+      if (text !== undefined) this.text(text, inside(args.slice(i + 1)), depth)
     }
   }
 
   python(args: readonly string[], spell: (w: string) => Values, dirs: Values, s: Shell, body: string | undefined, assigns: readonly [string, string][]): void {
     let i = 0
-    while (i < args.length && /^-[A-Za-z]+$/.test(args[i]!) && !/[cm]$/.test(args[i]!)) i += /^-[XW]$/.test(args[i]!) ? 2 : 1
+    while (i < args.length && /^-./.test(args[i]!) && (/^-[XW]/.test(args[i]!) || !/^-[A-Za-z]*[cm]$/.test(args[i]!))) i += /^-[XW]$/.test(args[i]!) ? 2 : 1
     const first = args[i]
     if (first !== undefined && /m$/.test(first) && first.startsWith('-')) return
     const inline = first !== undefined && /^-[A-Za-z]*c$/.test(first)
@@ -853,13 +1010,14 @@ class Walk {
             const refs: Values[] = []
             const plain = words.map(w => (w.length === 1 && !UNSURE.test(w[0]!) ? w[0]! : `\u0002${refs.push(w) - 1}\u0002`))
             const { assigns, rest } = stripPrefix(plain)
-            if (rest.length > 0) this.simple({ rest, refs, dirs: at, assigns, c: newCmd(), own: [], fed: undefined, words: plain }, { ...this.copy(s), dirs: at, version: ++this.versions }, 2)
+            if (rest.length > 0) this.simple({ rest, refs, dirs: at, assigns, c: newCmd(), own: [], fed: undefined }, { ...this.copy(s), dirs: at, version: ++this.versions }, 2)
           },
           shell: (text, at) => this.text(text, { ...this.copy(s), dirs: at, version: ++this.versions }, 2),
+          top: at => uniq(at.map(d => this.top(d))),
         },
       )
     if (inline) for (const code of spell(args[i + 1] ?? '')) run(code, undefined)
-    else if (first === undefined || first === '-') {
+    else if (first === undefined || first === '-' || first === '/dev/stdin') {
       if (body !== undefined) run(body, undefined)
     } else
       for (const p of spell(first).flatMap(v => this.places(v, dirs))) {
@@ -870,13 +1028,13 @@ class Walk {
 
   // node, bun, ruby, perl: every quoted path of a program that writes, but one it hands to a read.
   otherCode(code: string, dirs: Values): void {
-    for (const w of codeWrites(code)) {
-      if (/[()[\]\\'"<>|;=]/.test(w)) continue
-      let written = false
-      for (let at = code.indexOf(w); at !== -1 && !written; at = code.indexOf(w, at + 1)) {
-        if (/['"`]/.test(code[at - 1] ?? '')) written = !READS_CODE.test(code.slice(Math.max(0, at - 60), at - 1))
+    const writes = new Set(codeWrites(code).filter(w => !/[()[\]\\'"<>|;=$]/.test(w)))
+    if (writes.size === 0) return
+    for (const m of code.matchAll(/(['"`])([^'"`\n]{1,200})\1/g)) {
+      if (writes.has(m[2]!) && !READS_CODE.test(code.slice(Math.max(0, m.index - 60), m.index))) {
+        this.add(m[2]!, [m[2]!], dirs)
+        writes.delete(m[2]!)
       }
-      if (written) this.add(w, [w], dirs)
     }
   }
 }
@@ -884,6 +1042,14 @@ class Walk {
 // `tops`: the repositories the command may stand in, for what git says of itself.
 export function landedWrites(command: string, cwd: string, home: string | undefined, tops: readonly string[]): Landed[] {
   const w = new Walk(home, tops)
-  w.text(command, { dirs: [cwd], old: undefined, stack: [], vars: new Map(home === undefined ? [] : [['HOME', [home]]]), funcs: new Map(), dead: false, version: 0 }, 0)
+  const s: Shell = { dirs: [cwd], old: undefined, stack: [], vars: new Map(home === undefined ? [] : [['HOME', [home]]]), funcs: new Map(), own: true, dead: false, strict: false, input: undefined, version: 0 }
+  try {
+    // The characters this reading marks a word with are none of the command's own.
+    w.text(command.replace(/[\u0001-\u0007]/g, ' '), s, 0)
+    for (const { text, shell } of w.traps.splice(0)) w.text(text, w.copy(shell), 1)
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e
+    w.out.set('?', { raw: 'more than can be followed', path: undefined })
+  }
   return [...w.out.values()]
 }

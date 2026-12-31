@@ -567,8 +567,8 @@ The WAVE run of 2026-11-29 sat `idle-quiet` for hours after the two processes ab
 On 2026-12-31 a prepaid balance ran out at 02:13 KST and every turn ended in a 402. The watchdog read those turns as idleness: ArtifactNet-TT had nine milestones blocked in a row, and intrect-platform's planning stopped after three reminders. Both stood still for 6.2 h, until a person started them again.
 
 - **An API error uses up nothing.** A turn that ends in one (`classic.StopFailure`, or `turn.complete` with reason `error`) costs no wake, no reminder and no block. The same milestone, or the plan, is tried again after 1 and 5 min, then every 15 min, and goes on once a turn is answered (`hooks/outage.ts`). The log gets an `api-error` event, and `stats` counts the time as `api-down`.
-- **It holds on evidence** (1.79.0). A turn that fails begins an outage; the first tool call or answer ends it, as do a stop and a new start. A reload does not. A retry that opens no turn says nothing of the API, so it counts as a prompt the session did not take. A run with nothing for the model to do is never called down.
-- **Its hours are nobody's** (1.79.0). They count neither toward the time cap nor against a waiting line's `:: within:`. A question the API refused, about a wait or a stuck PR, is put again.
+- **It holds on evidence** (1.79.0). A turn that fails begins an outage; a turn that ends well, or works on for 10 min, ends it, as do a stop and a new start. One tool call does not: an API that refuses each turn halfway would be told and tried again every minute. A reload does not. A retry that opens no turn says nothing of the API, so it counts as a prompt the session did not take. A run with nothing for the model to do is never called down.
+- **Its hours are nobody's** (1.79.0). While the API refuses work the run has, the time counts neither toward the time cap nor against a waiting line's `:: within:`. A question the API refused, about a wait or a stuck PR, is put again.
 - **The person hears once.** At the first failure when only a person can end it (a balance, a login, a model setting, a request the API will not take), else once it has lasted three tries. It goes to Slack at every `slackLevel` but `off`. A gateway's 402 reaches Claude Code as `unknown`, so its text is read too (`scripts/e2e-outage.sh` checks this on the real engine).
 - **A wake counts only when a turn opened for it.** A session a person interrupted holds its queue: on 2026-12-30 three milestones were blocked in 38 min without one turn. Such prompts block nothing; the person is told, and it is tried hourly.
 - **A tool call shows a session at work**, even when the driver saw no turn begin. On 2026-12-29 ArtifactNet was woken as idle 6 s after a tool call, and four milestones were blocked under a session that was building.
@@ -587,19 +587,20 @@ The rule that a milestone writes only in its own worktree read a command's paths
 The guard now follows the command in order (`hooks/landed.ts`), and reads a python program for the path each writing call is handed (`hooks/program.ts`):
 
 - **The shell's place:** `cd`, `pushd`, `env -C` and `git -C` move it. A subshell, a pipe, `&` and `$(...)` keep their moves to themselves. A function runs where it is called. `if`, `case` and `[ -d x ] && cd x` are read both ways, and a write that lands in the main checkout on either way is refused.
-- **Names:** variables, arrays, `for` lists, `${x:-y}`, `mktemp`, `dirname`, `git rev-parse --show-toplevel`. A part the text does not give stays unknown inside its path, so `/tmp/x/a-$(date +%s)` is known to be outside and `run-$(date +%s).log` to be in the folder the shell stands in.
-- **Programs:** `open(p, "w")`, `Path.write_text`, `shutil.copy`, `os.replace`, `subprocess.run([...])` and their like, with the path worked out from joins, f-strings, loops, functions and `sys.argv`. A path the program only reads, compares or imports from is no write. A script the same command wrote is read when it is run.
-- **What the text does not say** (a path from a file, an unknown argument) is refused only when the command names the main checkout: 13 of 15,693 real commands.
-- **It is still a speed bump, not a sandbox.** A script written by an earlier command is not opened, nor is a program in node, ruby or perl read beyond its quoted paths.
+- **Names:** variables, arrays, `for` lists, `${x:-y}`, `mktemp`, `dirname`, `git rev-parse --show-toplevel`. Also what `read` takes from a here-string or a pipe, and what `xargs` and `find -exec` are given. A part the text does not give stays unknown inside its path, so `/tmp/x/a-$(date +%s)` is known to be outside and `run-$(date +%s).log` to be in the folder the shell stands in.
+- **Programs:** `open(p, "w")`, `Path.write_text`, `shutil.copy`, `os.replace`, `subprocess.run([...])` and their like, with the path worked out from joins, f-strings, loops, functions, classes, `argparse` defaults and `sys.argv`. A path the program only reads, compares or imports from is no write. A script the same command wrote is read when it is run.
+- **What the text does not say** (a path from a file, an unknown argument) is refused only when the command names the main checkout: 3 of the 8,806 real commands run from a worktree in six days.
+- **It is still a speed bump, not a sandbox.** A script written by an earlier command is not opened, and a program in node, ruby or perl is not read beyond its quoted paths. awk's own redirects, `alias`, `git clone` and a link out of the worktree are not followed.
 
 | reading | 1.75.0 | 1.79.0 |
 |---|---|---|
 | random commands run by the real bash in a sandbox, verdict against what was written in the main checkout | 217 of 382 agree (47 missed, 118 false alarms) | 382 of 382 |
 | random python programs run the same way (`scripts/guard-programs.ts 400 --seed 1`) | 311 of 399 (55 missed, 33 false alarms) | 399 of 399 |
 | the 188 real refusals replayed: false ones, and real ones kept | 158, 30 of 30 | 0, 30 of 30 |
-| 60 hostile texts of up to 400 KB, the slowest | 555 ms | 336 ms |
+| 808 commands two reviews wrote to break it (`scripts/guard-cases.ts`) | 463 | 748 |
+| 60 hostile texts of up to 400 KB, the slowest | 555 ms | 545 ms |
 
-The random commands write, copy and move; they never remove, so the rules for `rm` rest on the unit tests alone. The same hand wrote the random commands and the first reading of the shell, and both missed the same shapes. An independent review ran 137 commands of its own in the real bash and found ten kinds of write that 1.75.0 refused and that reading let through. Those shapes are now in `hooks/pure.test.ts`.
+The random commands write, copy and move; they never remove, so the rules for `rm` rest on the unit tests and the reviews' cases. One hand wrote the random commands and the code, and both missed the same shapes, so two independent reviews ran commands of their own in the real bash. The first found ten kinds of write that 1.75.0 refused and the first version let through. The second, on the rewrite, found 44 more commands of that sort and 63 false alarms. `auto-claude/eval/guard-cases.json` keeps every one of them with what bash wrote.
 
 ## A check's time limit (1.76.0)
 

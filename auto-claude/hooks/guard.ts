@@ -218,13 +218,21 @@ export function protectedBashWrite(command: string, ctx: ProtectedContext): stri
 }
 
 // Whether the text names a place in the main checkout, outside the milestone's worktree.
-function namesMain(command: string, ctx: ProtectedContext, home: string | undefined): boolean {
+function namesMain(command: string, ctx: ProtectedContext, cwd: string, home: string | undefined): boolean {
   const ci = ctx.caseInsensitive === true
   const text = home === undefined ? command : command.replace(/(^|[\s'"=:(])(?:~|\$HOME|\$\{HOME\})(?=\/)/g, (_, lead: string) => lead + home)
-  return [...text.matchAll(/\/[^\s'"`;|&()<>=:,]+/g)].some(m => {
-    const p = lexicalPath(m[0], '/')
-    return isInside(p, ctx.repoRoot, ci) && !isInside(p, ctx.worktree, ci)
-  })
+  // `../..` from the worktree is the main checkout; a neighbour of the worktree is not (`../lib/x` in an import).
+  const beside = lexicalPath('..', ctx.worktree)
+  return (
+    [...text.matchAll(/\/[^\s'"`;|&()<>=:,]+/g)].some(m => {
+      const p = lexicalPath(m[0], '/')
+      return isInside(p, ctx.repoRoot, ci) && !isInside(p, ctx.worktree, ci)
+    }) ||
+    [...text.matchAll(/(?<![\w./-])\.\.(?:\/[^\s'"`;|&()<>=:,]*)?/g)].some(m => {
+      const p = lexicalPath(m[0], cwd)
+      return isInside(p, ctx.repoRoot, ci) && (beside === ctx.repoRoot || !isInside(p, beside, ci))
+    })
+  )
 }
 
 // Both write-time rules for a Bash command, judged where each write lands (landed.ts): relative
@@ -236,10 +244,11 @@ function namesMain(command: string, ctx: ProtectedContext, home: string | undefi
 // days (2026-12-26 to 31) 158 went to a scratch folder or to the very worktree the refusal asked for.
 export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCwd: string, home?: string): string | undefined {
   const g: GuardContext = { repoRoot: ctx.repoRoot, worktree: ctx.worktree, extraDeny: [], caseInsensitive: ctx.caseInsensitive }
-  const landed = landedWrites(command, shellCwd.startsWith('/') ? shellCwd : ctx.worktree, home, [ctx.repoRoot, ctx.worktree])
+  const base = shellCwd.startsWith('/') ? shellCwd : ctx.worktree
+  const landed = landedWrites(command, base, home, [ctx.repoRoot, ctx.worktree])
   let names: boolean | undefined
   for (const w of landed) {
-    const why = w.path !== undefined ? checkPath(w.path, g) : (names ??= namesMain(command, ctx, home)) ? checkPath(ctx.repoRoot, g) : undefined
+    const why = w.path !== undefined ? checkPath(w.path, g) : (names ??= namesMain(command, ctx, base, home)) ? checkPath(ctx.repoRoot, g) : undefined
     if (why !== undefined) return `${why} (the command writes ${w.raw}${w.path === undefined ? ', whose place it computes, and names the main checkout' : w.path === w.raw ? '' : `, which is ${w.path.replace(/[\u0001\u0003]/g, '…')}`})`
   }
   return protectedWrite(landed.map(w => w.path ?? w.raw), ctx)

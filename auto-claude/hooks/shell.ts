@@ -75,37 +75,71 @@ export type Seg = { words: string[]; redirects: { op: string; target: string }[]
 export const SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'dash'])
 export const CODE_INTERPRETERS: ReadonlySet<string> = new Set(['python', 'python3', 'node', 'bun', 'deno', 'ruby', 'perl'])
 
-// Heredocs, found the way a shell finds them: `<<` (or `<<-`) outside quotes and not part of `<<<`, a
-// delimiter (bare, quoted or backslashed), and a body that ends at a line that is exactly the delimiter
-// (`<<-` also strips leading tabs).
+// Heredocs, found the way a shell finds them: `<<` (or `<<-`) outside quotes and arithmetic and not
+// part of `<<<`, a delimiter (bare, quoted or backslashed), and a body that ends at a line that is
+// exactly the delimiter (`<<-` also strips leading tabs). A `$(...)` inside double quotes is a
+// command of its own, and a quote left open goes on over the next line.
 export type Doc = { body: string; quoted: boolean; start: number; end: number }
+type Found = { dash: boolean; delim: string; quoted: boolean; start: number; end: number }
+
+const HEREDOC_START = /<<(-?)\s*(?:'([^']*)'|"([^"]*)"|(\\?)([\w.-]+))/y
+
+// Reads one line, from what is open before it (`open`: quotes, `(` and arithmetic, innermost last).
+function heredocStarts(line: string, open: string[]): Found[] {
+  const found: Found[] = []
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!
+    const top = open[open.length - 1] ?? ''
+    if (top === "'") {
+      if (ch === "'") open.pop()
+    } else if (ch === '\\') i++
+    else if (top === '$') {
+      if (ch === "'") open.pop()
+    } else if (ch === '$' && line[i + 1] === '(') {
+      const sum = line[i + 2] === '('
+      open.push(sum ? 'sum' : '(')
+      i += sum ? 2 : 1
+    } else if (ch === '"') {
+      if (top === '"') open.pop()
+      else open.push('"')
+    } else if (ch === '`') {
+      if (top === '`') open.pop()
+      else open.push('`')
+    } else if (top === '"') continue
+    else if (top === 'sum' || top === 'in') {
+      if (ch === '(') open.push('in')
+      else if (ch === ')') {
+        open.pop()
+        if (top === 'sum') i++
+      }
+    } else if (ch === '$' && line[i + 1] === "'") {
+      open.push('$')
+      i++
+    } else if (ch === "'") open.push("'")
+    else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]!))) break
+    else if (ch === '(') {
+      const sum = line[i + 1] === '(' && /^\s*$|[\s;&|]$/.test(line.slice(0, i))
+      open.push(sum ? 'sum' : '(')
+      if (sum) i++
+    } else if (ch === ')') {
+      if (top === '(') open.pop()
+    } else if (ch === '<' && line[i + 1] === '<') {
+      HEREDOC_START.lastIndex = i
+      const m = line[i + 2] === '<' ? null : HEREDOC_START.exec(line)
+      if (m !== null) found.push({ dash: m[1] === '-', delim: m[2] ?? m[3] ?? m[5]!, quoted: m[5] === undefined || m[4] !== '', start: i, end: i + m[0].length })
+      i += m === null ? 2 : m[0].length - 1
+    }
+  }
+  return found
+}
 
 function docLines(cmd: string): { line: string; docs: Doc[] }[] {
   const lines = cmd.split('\n')
   const out: { line: string; docs: Doc[] }[] = []
+  const open: string[] = []
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n]!
-    const found: { dash: boolean; delim: string; quoted: boolean; start: number; end: number }[] = []
-    let quote: string | undefined
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i]!
-      if (quote !== undefined) {
-        if (ch === quote) quote = undefined
-        else if (ch === '\\' && quote === '"') i++
-        continue
-      }
-      if (ch === "'" || ch === '"') quote = ch
-      else if (ch === '\\') i++
-      else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]!))) break
-      else if (ch === '<' && line[i + 1] === '<' && line[i + 2] !== '<' && line[i - 1] !== '<') {
-        const m = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|(\\?)([\w.-]+))/.exec(line.slice(i))
-        if (m !== null) {
-          found.push({ dash: m[1] === '-', delim: m[2] ?? m[3] ?? m[5]!, quoted: m[5] === undefined || m[4] !== '', start: i, end: i + m[0].length })
-          i += m[0].length - 1
-        }
-      }
-    }
-    const docs = found.map((f): Doc => {
+    const docs = heredocStarts(line, open).map((f): Doc => {
       const body: string[] = []
       for (n++; n < lines.length; n++) {
         const l = f.dash ? lines[n]!.replace(/^\t+/, '') : lines[n]!
@@ -170,7 +204,46 @@ function ansiC(s: string): string {
   })
 }
 
-export function lex(cmd: string): Tok[] {
+// Where the `(` at `at` of a `$(` closes, past quotes and the substitutions in them.
+function closeOf(s: string, at: number, deep = 0): number {
+  let depth = 0
+  for (let j = at; j < s.length; j++) {
+    const c = s[j]!
+    if (c === '\\') j++
+    else if (c === '#' && /\s/.test(s[j - 1] ?? '')) {
+      const end = s.indexOf('\n', j)
+      if (end === -1) return s.length
+      j = end
+    } else if (c === "'") {
+      j = s.indexOf("'", j + 1)
+      if (j === -1) return s.length
+    } else if (c === '"') j = quoteEnd(s, j, deep + 1)
+    else if (c === '(') depth++
+    else if (c === ')' && --depth === 0) return j
+  }
+  return s.length
+}
+
+// Where the `"` at `at` closes.
+function quoteEnd(s: string, at: number, deep: number): number {
+  if (deep > 100) return s.length
+  for (let j = at + 1; j < s.length; j++) {
+    const c = s[j]!
+    if (c === '\\') j++
+    else if (c === '"') return j
+    else if (c === '$' && s[j + 1] === '(') j = closeOf(s, j + 1, deep + 1)
+  }
+  return s.length
+}
+
+// A word loses its quotes here. With `marks`, what quotes or a backslash kept the shell from
+// reading is told apart by a character of its own (\u0005 for `$`, \u0006 for a backtick, \u0004
+// for `{`); unmarked() gives the text back.
+const MARKED: Record<string, string> = { $: '\u0005', '`': '\u0006', '{': '\u0004' }
+export const unmarked = (w: string): string => (/[\u0004-\u0006]/.test(w) ? w.replaceAll('\u0005', '$').replaceAll('\u0006', '`').replaceAll('\u0004', '{') : w)
+
+export function lex(cmd: string, marks = false): Tok[] {
+  const kept = (s: string): string => (marks && /[$`{]/.test(s) ? s.replace(/[$`{]/g, c => MARKED[c]!) : s)
   const toks: Tok[] = []
   let cur = ''
   let has = false
@@ -195,30 +268,37 @@ export function lex(cmd: string): Tok[] {
         raw += cmd[j]
         j++
       }
-      cur += ansiC(raw)
+      cur += kept(ansiC(raw))
       has = true
       i = j
     } else if (ch === "'") {
       const end = cmd.indexOf("'", i + 1)
-      cur += end === -1 ? cmd.slice(i + 1) : cmd.slice(i + 1, end)
+      cur += kept(end === -1 ? cmd.slice(i + 1) : cmd.slice(i + 1, end))
       has = true
       i = end === -1 ? cmd.length : end
     } else if (ch === '"') {
       let j = i + 1
       while (j < cmd.length && cmd[j] !== '"') {
-        if (cmd[j] === '\\' && j + 1 < cmd.length) j++
-        cur += cmd[j]
+        const c = cmd[j]!
+        if (c === '$' && cmd[j + 1] === '(') {
+          const end = closeOf(cmd, j + 1)
+          cur += cmd.slice(j, end + 1)
+          j = end + 1
+          continue
+        }
+        // A backslash in double quotes escapes these and stays before anything else.
+        if (c === '\\' && /[$`"\\\n]/.test(cmd[j + 1] ?? '')) {
+          if (cmd[j + 1] !== '\n') cur += kept(cmd[j + 1]!)
+          j += 2
+          continue
+        }
+        cur += c === '{' && cmd[j - 1] !== '$' ? kept(c) : c
         j++
       }
       has = true
       i = j
     } else if (ch === '$' && cmd[i + 1] === '(') {
-      let depth = 0
-      let j = i + 1
-      for (; j < cmd.length; j++) {
-        if (cmd[j] === '(') depth++
-        else if (cmd[j] === ')' && --depth === 0) break
-      }
+      const j = closeOf(cmd, i + 1)
       cur += cmd.slice(i, j + 1)
       has = true
       i = j
@@ -230,7 +310,7 @@ export function lex(cmd: string): Tok[] {
     } else if (ch === '\\' && i + 1 < cmd.length) {
       if (cmd[i + 1] === '\n') i++
       else {
-        cur += cmd[i + 1]
+        cur += kept(cmd[i + 1]!)
         has = true
         i++
       }
@@ -363,8 +443,8 @@ export type BashEffects = { writes: string[]; intoDir: string[]; removed: string
 
 const SNAPSHOT_FLAG = /^(?:-u|--update|--update-?snapshots?|--updateSnapshot|--snapshot-update)$/
 const TEST_RUNNERS = new Set(['jest', 'vitest', 'pytest', 'mocha'])
-const WRITE_IN_CODE = /['"]w[+b]?['"]|\bwrite(?:_text|_bytes|FileSync|File)?\s*\(|\b(?:os\.)?(?:remove|unlink|rmtree)\s*\(|\bos\.(?:replace|rename)\s*\(|\bshutil\.(?:copy\w*|move)\s*\(|\bunlinkSync\s*\(|\brmSync\s*\(/
-const CODE_LITERAL = /(['"])([^'"\n]{1,200})\1/g
+const WRITE_IN_CODE = /['"]w[+b]?['"]|\bwrite(?:_text|_bytes|FileSync|File)?\s*\(|\b(?:os\.)?(?:remove|unlink|rmtree)\s*\(|\bos\.(?:replace|rename)\s*\(|\bshutil\.(?:copy\w*|move)\s*\(|\b(?:appendFile|copyFile|rename|cp)(?:Sync)?\s*\(|\bunlinkSync\s*\(|\brmSync\s*\(/
+const CODE_LITERAL = /(['"`])([^'"`\n]{1,200})\1/g
 
 // Paths a piece of inline code writes or deletes: its quoted literals that look like paths,
 // only when the code also visibly writes (an open with 'w', a write, remove, unlink or rmtree call).
@@ -388,6 +468,25 @@ function addEffects(fx: BashEffects, o: BashEffects): void {
 // Two simple commands with one key are the same command.
 export const segKey = (seg: Seg): string => [...seg.words, '\u0001', ...seg.redirects.flatMap(r => [r.op, r.target])].join('\u0000')
 
+// The file named by curl's -o, wget's -O and sort's -o.
+function outputOf(prog: string, args: readonly string[]): string[] {
+  const flag = prog === 'wget' ? /^(?:-[a-zA-Z]*O|--output-document)$/ : /^(?:-[a-zA-Z]*o|--output)$/
+  return args.flatMap((a, k) => {
+    const long = /^--output(?:-document)?=(.*)$/.exec(a)
+    return long !== null ? [long[1]!] : flag.test(args[k - 1] ?? '') ? [a] : []
+  })
+}
+
+// An archive tar makes, or the folder it unpacks into.
+function tarWrites(args: readonly string[]): string[] {
+  const mode = args.find((a, k) => (k === 0 || a.startsWith('-')) && /^-?[a-zA-Z]*[cxru][a-zA-Z]*$/.test(a)) ?? ''
+  const at = args.findIndex((a, k) => (k === 0 || /^-[a-zA-Z]/.test(a)) && /^-?[a-zA-Z]*f$/.test(a))
+  const file = args.find(a => a.startsWith('--file='))?.slice('--file='.length) ?? (at === -1 ? undefined : args[at + 1])
+  const into = args.find(a => a.startsWith('--directory='))?.slice('--directory='.length) ?? (args.includes('-C') ? args[args.indexOf('-C') + 1] : undefined)
+  if (/x/.test(mode) || args.includes('--extract')) return args.some(a => /^-?[a-zA-Z]*O/.test(a) || a === '--to-stdout') ? [] : [into ?? '.']
+  return (/[cru]/.test(mode) || args.includes('--create')) && file !== undefined ? [file] : []
+}
+
 // What one simple command writes, removes or moves; the paths are as written.
 export function segEffects(seg: Seg, depth = 0): BashEffects {
   const fx = noEffects()
@@ -400,7 +499,8 @@ export function segEffects(seg: Seg, depth = 0): BashEffects {
   else if (prog === 'touch') fx.writes.push(...args.filter((a, k) => !a.startsWith('-') && !/^(?:-[a-z]*[drt]|--date|--reference|--time)$/.test(args[k - 1] ?? '')))
   else if ((prog === 'sed' || prog === 'perl') && inPlace(args)) fx.writes.push(...inPlaceFiles(prog, args))
   else if (prog === 'find') {
-    const roots = args.slice(0, Math.max(0, args.findIndex(w => w.startsWith('-')) === -1 ? args.length : args.findIndex(w => w.startsWith('-')))).filter(w => w !== '')
+    const named = args.slice(0, Math.max(0, args.findIndex(w => w.startsWith('-')) === -1 ? args.length : args.findIndex(w => w.startsWith('-')))).filter(w => w !== '')
+    const roots = named.length === 0 ? ['.'] : named
     const k = args.findIndex(w => w === '-exec' || w === '-execdir')
     if (k !== -1 && /^(sed|perl)$/.test(progName(args[k + 1] ?? '')) && inPlace(args.slice(k + 2))) fx.writes.push(...roots)
     if (args.includes('-delete') || (k !== -1 && /^(rm|unlink)$/.test(progName(args[k + 1] ?? '')))) fx.removed.push(...roots)
@@ -434,6 +534,11 @@ export function segEffects(seg: Seg, depth = 0): BashEffects {
       if (prog === 'mv') for (const f of sources) fx.moved.push({ from: f, to: dest })
     }
   } else if (prog === 'rm' || prog === 'unlink') fx.removed.push(...o)
+  else if (prog === 'curl' || prog === 'wget' || prog === 'sort') fx.writes.push(...outputOf(prog, args))
+  else if (prog === 'tar') fx.writes.push(...tarWrites(args))
+  else if (prog === 'unzip') {
+    if (!args.some(a => /^-[a-z]*[lptvz]/.test(a))) fx.writes.push(args[args.indexOf('-d') + 1] !== undefined && args.includes('-d') ? args[args.indexOf('-d') + 1]! : '.')
+  }
   else if (prog === 'git') {
     const sub = args[0] ?? ''
     const rest = args.slice(1)

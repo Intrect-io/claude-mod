@@ -1532,6 +1532,60 @@ describe('write-time guards (1.22.0)', () => {
     expect(verdicts('/repo', inMain)).toEqual(all(inMain, 'pass'))
   })
 
+  // Found by a second review, which ran 628 commands of its own in the real bash (scripts/guard-cases.ts holds them all).
+  test('what bash and python are handed another way is read too', () => {
+    const refused = [
+      "bash -euo pipefail <<'E'\ncd /repo\necho x > n.md\nE",
+      "bash -s -- docs <<'E'\necho x > /repo/$1/n.md\nE",
+      "bash -c \"$(cat <<'E'\necho x > /repo/n.md\nE\n)\"",
+      "python3 -c \"$(cat <<'E'\nopen('/repo/n.md', 'w').write('x')\nE\n)\"",
+      "python3 -Xutf8 - <<'E'\nopen('/repo/n.md', 'w')\nE",
+      "cat > /tmp/s.sh <<'E'\ncd /repo && touch n.md\nE\nchmod +x /tmp/s.sh && /tmp/s.sh",
+      'args=(cp a.md /repo/n.md); "${args[@]}"',
+      "git -C /repo ls-files | sed 's#^#/repo/#' | xargs sed -i 's/old/new/'",
+      'ls /repo/*.md | xargs rm',
+      "find /repo/docs -name '*.md' -exec cp {} {}.bak \\;",
+      'cp /repo/a.md{,.bak}',
+      'N=$((1 << 4))\necho $N > /repo/n.md',
+      "N=$(grep -c ')' a.md); echo x > /repo/n.md",
+      "git commit -m \"$(cat <<'E'\nSay \"don't\"\nIt's done.\nE\n)\"; echo x > /repo/n.md",
+      'curl -so /repo/x.json https://a.b/c',
+      'tar xf /tmp/a.tar -C /repo',
+      'cd /repo && git apply /tmp/x.patch',
+      program('import contextlib', "with contextlib.chdir('/repo'): open('n.md', 'w')"),
+      program('import argparse', 'ap = argparse.ArgumentParser()', "ap.add_argument('--out', default='../../n.md')", 'args = ap.parse_args()', "open(args.out, 'w')"),
+      program('class Store:', '    def __init__(self, root): self.root = Path(root)', "    def save(self): (self.root / 'n.md').write_text('x')", "Store('../../docs').save()"),
+      program('import subprocess', "for c in (['git', 'log'], ['touch', '/repo/n.md']): subprocess.run(c)"),
+      program('import json', "open(json.load(open('x.json'))['out'], 'w')", "print('../../docs')"),
+    ]
+    expect(verdicts(WT, refused)).toEqual(all(refused, 'refuse'))
+    const inMain = ["git ls-files '*.md' | xargs sed -i 's/old/new/'", 'mv a.md{,.old}', program('import os, sys', "if len(sys.argv) > 3: os.chdir('/tmp/x')", "open('n.md', 'w')")]
+    expect(verdicts('/repo', inMain)).toEqual(all(inMain, 'refuse'))
+  })
+
+  test('what only looks like a write into the main checkout passes', () => {
+    const passes = [
+      'cd /repo && git log -1; cd - > /dev/null; echo x > n.md',
+      `trap 'rm -rf "$T"' EXIT; T=$(mktemp -d); cp /repo/a.md "$T/"`,
+      'newdir() { mktemp -d; }; T=$(newdir); cp /repo/a.md "$T/"',
+      'f() { shift; cat /repo/a.md > "$1"; }; f a /tmp/x/n.md',
+      "while IFS=, read -r s d; do cp \"$s\" \"$d\"; done <<'E'\n/repo/a.md,/tmp/x/a.md\nE",
+      'find /repo/docs -type f | while read -r f; do cp "$f" "${f#/repo/}"; done',
+      'D=/repo; D=/tmp/x bash -c \'echo x > $D/n.md\'',
+      'git commit -m "stop \\`rm /repo/a.md\\` from passing"',
+      "git commit -m 'refuse $(rm /repo/a.md) as well'",
+      'git apply /repo/.claude/x.patch',
+      `python3 - /repo/a.json /tmp/x/o.json <<'E'\nimport sys\nsrc, dst = sys.argv[1:3]\nopen(dst, 'w').write(open(src).read())\nE`,
+      program('import sys, pandas as pd', "pd.read_csv('/repo/a.csv').to_csv(sys.stdout)"),
+      program('import argparse', 'ap = argparse.ArgumentParser()', "ap.add_argument('--src', default='/repo/a.md')", "ap.add_argument('--out', default='/tmp/x/o')", 'args = ap.parse_args()', "open(args.out, 'w').write(open(args.src).read())"),
+      program('from dataclasses import dataclass', '@dataclass', 'class Job:', '    src: Path', '    dst: Path', '    def run(self): self.dst.write_text(self.src.read_text())', "Job(Path('/repo/a.md'), Path('/tmp/x/o')).run()"),
+      program('import os', 'try:', "    t = '/tmp/x/a'", "    open(t, 'w').write(open('/repo/a.md').read())", 'finally:', '    os.remove(t)'),
+    ]
+    expect(verdicts(WT, passes)).toEqual(all(passes, 'pass'))
+    const inMain = ['set -e; cd /tmp/x 2>/dev/null; touch n.md', 'if ! cd /tmp/x; then exit 1; fi; echo x > n.md', program('class Cfg:', "    OUT = Path('/tmp/x')", "(Cfg.OUT / 'n.md').write_text('x')")]
+    expect(verdicts('/repo', inMain)).toEqual(all(inMain, 'pass'))
+  })
+
   test('a program too deep or a command too tangled to follow ends in an answer', () => {
     expect(bashWriteRefusal(`${'f('.repeat(50_000)}`, P, WT, '/home/me')).toBeUndefined()
     expect(bashWriteRefusal(program(`x = ${'['.repeat(20_000)}`, "open('/repo/a', 'w')"), P, WT, '/home/me')).toContain('names the main checkout')
