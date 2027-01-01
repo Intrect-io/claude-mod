@@ -803,13 +803,9 @@ async function worktreeOf($: EngineInterface, r: AutoRecord, item: ShipItem): Pr
 // The milestone's check, run once more in a fresh detached checkout of `ref`
 // right before it lands: never the builder's worktree, where untracked or
 // ignored files and local state can make a check pass that main would fail.
-//
-// It is a job (1.89.0), one at a time for the whole run: a tick watches it for a minute, and the
-// next one goes on watching, in whatever driver that is.
 const CHECK_JOB_LIMIT_MS = 30 * 60_000
-// Tests restored from the base may hang on the new code every time.
 const CHECK_JOB_TRIES = { fresh: 3, restored: 2 }
-const CHECK_JOB_WATCH_MS = 60_000
+const CHECK_JOB_WATCH_PER_TICK_MS = 60_000
 type CheckedJob = { kind: 'ran'; ran: Run } | { kind: 'later' } | { kind: 'cut'; why: string } | { kind: 'no-checkout'; why: string }
 const checkoutOfCheck = (root: string) => `${root}/worktrees/auto-verify`
 const jobOfCheck = (root: string) => `${checkoutOfCheck(root)}.job`
@@ -832,7 +828,7 @@ async function checkInJob($: EngineInterface, r: AutoRecord, item: ShipItem, che
     const started = await startJob($, r.root, job, id, dir, steps)
     if ('err' in started) return { kind: 'no-checkout', why: started.err, item: { ...item, checking: undefined } }
   }
-  const end = await awaitJob($, r.root, job, id, steps, CHECK_JOB_WATCH_MS)
+  const end = await awaitJob($, r.root, job, id, steps, CHECK_JOB_WATCH_PER_TICK_MS)
   if (end.kind === 'running' || end.kind === 'taken') return later()
   await dropCheckJob($, r.root)
   const done = { ...item, checking: undefined }
