@@ -20,7 +20,8 @@ import type { Decision, WaitWhy } from './decide'
 import { CHECK_HEAD, checkOpen, checkText, isCheckMessage, parseCheck } from './check'
 import type { CheckIn } from './check'
 import type { Run } from './io'
-import { edited, planEditError, queueEditError } from './person-edit'
+import { edited, isWord, openedBy, planEditError, queueEditError, wasRead } from './person-edit'
+import type { Said } from './person-edit'
 import { failed, isOutage, outageText, retryDue, tellDue, untakenRetry, workedOn } from './outage'
 import type { Outage } from './outage'
 import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
@@ -34,7 +35,7 @@ import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameSt
 import { judgeDiff } from './evaluator'
 import { drillViewFor } from './drill'
 import { bashWriteRefusal, checkPath, isInside, lexicalPath, protectedWrite } from './guard'
-import { heredocs, lex, progName, shellWrites, stripPrefix } from './shell'
+import { heredocs, lex, progName, stripPrefix } from './shell'
 import { activityDue, activityOf, statsDays, statsText, summarizeStats } from './stats'
 import type { Activity } from './stats'
 import { addStep, bucketOf, bucketTotal, emptyLedger, isEmpty, modelLabel, modelsText, sumBuckets, takeGoal, type StepUsage, type TokenBucket, type TokenLedger } from './tokens'
@@ -3452,37 +3453,39 @@ async function protectedGlobs($: EngineInterface, r: AutoRecord | undefined): Pr
   return globs
 }
 
-// The person's last message, until the turn it was typed in or opens ends: with it the model
-// may write what they decided into the run's plan (person-edit.ts).
-let personText: string | undefined
-let personSpoke = false
+// What the person typed and the model has not had yet, and since when this turn has their word
+// (undefined: it does not; -1: their message opened it): with it the model may write what they decided into the run's plan.
+let said: Said[] = []
+let spokeAt: number | undefined
 
-// A main-thread edit of the plan files while a milestone is built: allowed when the person spoke
-// in this turn and only ## Decisions or pending lines change; undefined for any other call.
+// A main-thread Edit or Write of the plan files while a milestone is built: allowed when the
+// person spoke in this turn and only ## Decisions or pending lines change; undefined for any
+// other call, which the worktree rule judges.
 async function personPlanEdit($: EngineInterface, e: Record<string, unknown>, r: AutoRecord): Promise<{ ok: true } | { ok: false; why: string } | undefined> {
+  if (e.agentId !== undefined || (e.tool !== 'Edit' && e.tool !== 'Write') || typeof e.file_path !== 'string') return undefined
   const f = FILES(r.root)
-  const tool = String(e.tool)
-  if (e.agentId !== undefined || r.phase !== 'run') return undefined
-  if (tool === 'Bash') {
-    // Its effect cannot be checked beforehand: pointed to the tool whose effect can.
-    const files = typeof e.command === 'string' ? shellWrites(e.command) : []
-    if (!files.some(p => p.endsWith('.claude/auto-plan.md') || p.endsWith('.claude/goals.md'))) return undefined
-    return { ok: false, why: `auto-claude run: .claude/auto-plan.md and .claude/goals.md are not written from Bash while a milestone is built. What the person decided in this turn goes there with the Edit tool (${f.plan}: ## Decisions; ${f.queue}: pending lines).` }
-  }
-  if ((tool !== 'Edit' && tool !== 'Write') || typeof e.file_path !== 'string') return undefined
   const path = lexicalPath(e.file_path, r.root)
   if (path !== f.plan && path !== f.queue) return undefined
-  if (!personSpoke && checkIn?.state !== 'told') return { ok: false, why: `auto-claude run: while a milestone is built, ${path} changes only on the person's word, and they said nothing in this turn. Note your own decisions in the commit message; the plan review takes them up.` }
-  const before = (await readText($, path)) ?? ''
-  const after = edited(before, e)
-  if (after === undefined) return { ok: true }
-  const building = (await readLoop($, r.root))?.current?.condition
-  const held = [...(building !== undefined ? [building] : []), ...Object.keys(r.fixes), ...(r.repair !== undefined ? [r.repair] : [])]
-  const wrong = path === f.plan ? planEditError(before, after) : queueEditError(before, after, held)
-  if (wrong !== undefined) return { ok: false, why: `auto-claude run: this edit of ${path} is refused: ${wrong}.` }
+  const no = (why: string) => ({ ok: false as const, why: `auto-claude run: ${why}` })
+  if (spokeAt === undefined && checkIn?.state !== 'told') return no(`while a milestone is built, ${path} changes only on the person's word, and no message of theirs opened this turn or was typed into it since the loop last judged it. Note your own decisions in the commit message; the plan review takes them up.`)
+  const [plan, queue, loop] = await Promise.all([readText($, f.plan), readText($, f.queue), readLoop($, r.root)])
+  const before = (path === f.plan ? plan : queue) ?? ''
+  const results = edited(before, e)
+  // Edit also takes a near match (curly quotes for straight ones), whose result is not known here.
+  if (results.length === 0) return no(`old_string is not in ${path} as written there; read the file and copy the text exactly.`)
+  const building = loop?.current?.condition
+  const held = [...(building !== undefined ? [building] : []), ...Object.keys(r.fixes), ...(r.repair !== undefined ? [r.repair] : []), ...adoptedOpen(r.ships).map(i => i.goal)]
+  for (const after of results) {
+    const wrong = path === f.plan ? planEditError(before, after, queue) : queueEditError(before, after, held, plan)
+    if (wrong !== undefined) return no(`this edit of ${path} is refused: ${wrong}.`)
+  }
   await appendLog($, r.root, { event: 'person-edit', run: r.startedAt, file: path === f.plan ? 'auto-plan.md' : 'goals.md' })
   return { ok: true }
 }
+
+// Bash's effect on these files is not known beforehand, so it is pointed to the tools whose effect is.
+const PLAN_BY_BASH = ' What the person decided in this turn goes into .claude/auto-plan.md (## Decisions) and .claude/goals.md (pending lines) with the Edit tool.'
+const namesPlan = (e: Record<string, unknown>) => e.tool === 'Bash' && /\.claude\/(?:auto-plan|goals)\.md/.test(String(e.command))
 
 async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view: LoopView, line: string, r: AutoRecord | undefined): Promise<string | undefined> {
   const tool = String(e.tool)
@@ -3719,7 +3722,9 @@ export const register: Register = (on, options) => {
       watch.turnSince = await $.clock.now()
       watch.lastTurnStartAt = watch.turnSince
       turnFailed = false
-      personSpoke = personText !== undefined && e.text.includes(personText)
+      const opening = openedBy(e.text, said)
+      spokeAt = opening.length > 0 ? -1 : undefined
+      said = said.filter(m => !opening.includes(m))
       if (checkIn?.state === 'queued' && e.text.includes(CHECK_HEAD)) await setCheck($, { ...checkIn, state: 'told', at: watch.turnSince })
     }
     return next(e)
@@ -3745,8 +3750,8 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       watch.turnActive = false
       watch.turnSince = undefined
-      if (personSpoke) personText = undefined
-      personSpoke = false
+      said = said.filter(m => !wasRead(m, watch.lastMainToolAt))
+      spokeAt = undefined
       watch.lastTurnEndAt = await $.clock.now()
       if (e.reason === 'error') await noteTurnFailure($, 'unknown', '')
       else if (e.reason === 'answer' || watch.outage?.heard !== undefined) await noteTurnAnswered($)
@@ -3775,10 +3780,10 @@ export const register: Register = (on, options) => {
       }
     }
     lastPromptOrigin = e.origin?.kind
-    // Typed into a running turn it is read there; else it opens the next one (turn.start).
-    if (e.origin !== undefined && PERSON_ORIGINS.has(e.origin.kind) && e.text.trim() !== '') {
-      personText = e.text.trim()
-      if (watch.turnActive) personSpoke = true
+    if (e.origin !== undefined && PERSON_ORIGINS.has(e.origin.kind) && isWord(e.text, e.command, COMMAND)) {
+      const at = await $.clock.now()
+      said = [...said, { text: e.text, at }].slice(-10)
+      if (watch.turnActive) spokeAt = at
     }
     if (e.origin?.kind !== 'plugin' || activeRoot === undefined) return next(e)
     const root = activeRoot
@@ -3838,6 +3843,7 @@ export const register: Register = (on, options) => {
     if (e.agent_id !== undefined) return below
     // Before the judge: a Stop it blocks goes on in the same turn, as the unattended run again.
     if (checkIn?.state === 'told') await setCheck($, undefined)
+    if (spokeAt !== undefined && wasRead({ text: '', at: spokeAt }, watch.lastMainToolAt)) spokeAt = undefined
     // A workflow or subagent still running will open the next turn: until then
     // the session is waiting, not idle, and the milestone is not judged.
     const before = watch.backgroundSince
@@ -3986,15 +3992,16 @@ export const register: Register = (on, options) => {
     const input = e as unknown as Record<string, unknown>
     let refusal = loopViewNow === null ? undefined : await landsElsewhere($, input, loopViewNow)
     const planned = runOn && view !== null && drill === null ? await personPlanEdit($, input, r!) : undefined
-    if (planned?.ok === true) return next(e)
-    refusal ??= planned?.why ?? guardRefusal(input, view, runOn, checkOpen(checkIn, watch.lastToolAt))
+    const allowed = planned?.ok === true
+    refusal ??= allowed ? undefined : planned?.why ?? guardRefusal(input, view, runOn, checkOpen(checkIn, watch.lastToolAt))
     const stale = view === null && runOn ? staleTurn(await readLoop($, r!.root)) : undefined
     if (refusal === undefined && stale !== undefined && staleWrite(e.tool, input, r!.root)) {
       refusal = `${stale} Writes are refused here and in that milestone's worktree${kickoffWorktree() !== undefined ? ` ${kickoffWorktree()}` : ''}: a commit made there lands on a branch its PR already has a head for. Tell the person what it would have changed, and why it does not apply now.`
     }
-    if (refusal === undefined && view !== null) {
+    if (refusal === undefined && view !== null && !allowed) {
       const line = drill !== null ? drill.line : ((await readLoop($, view.repoRoot))?.current?.condition ?? '')
       refusal = await writeRefusal($, input, view, line, loopViewNow !== null ? r : undefined)
+      if (refusal !== undefined && runOn && namesPlan(input)) refusal += PLAN_BY_BASH
     }
     if (refusal === undefined) {
       const ran = await next(e)

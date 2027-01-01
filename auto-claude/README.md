@@ -604,9 +604,15 @@ The random commands write, copy and move; they never remove, so the rules for `r
 
 ## The person's word reaches the plan (1.80.0)
 
-A milestone writes only in its worktree, so until now nothing the person said during one could be written to `.claude/auto-plan.md` or `.claude/goals.md`. From 2026-12-26 to 2026-12-31 20 such edits were refused, and five runs reported it. On VocoNet a decision typed at 18:12 KST on 2026-12-31 was refused 26 s later; the plan kept saying the opposite until the person started the run over.
+A milestone writes only in its worktree, so until now nothing the person said during one could be written to `.claude/auto-plan.md` or `.claude/goals.md`. From 2026-12-26 to 2026-12-31 20 such edits were refused, and five runs reported it. One decision was refused 26 s after it was typed; the plan kept saying the opposite until the person started the run over.
 
-In a turn in which the person spoke (they opened it, typed into it, or opened a check-in), the main thread may now edit both files with the Edit or Write tool. The whole result is checked first (`hooks/person-edit.ts`): in the plan only `## Decisions` may change, and in the queue only pending lines, each with its check. Done and blocked lines, the line being built and its fix lines stay word for word. Bash cannot make these edits, because its effect is not known beforehand. Each accepted one is a `person-edit` event in the log.
+In a turn in which the person spoke, the main thread may now change both files with the Edit or Write tool (`hooks/person-edit.ts`).
+
+- **When.** Their message opened the turn or was typed into it, or they opened a check-in. Only what the engine stamps as typed by the person counts: no plugin's or other session's message, no bare command. A message typed while the last answer is on its way opens the next turn, and counts there. Once the loop has judged the turn and sends the model on, the turn is the run's own again.
+- **What.** In the plan only `## Decisions`, and no line there that would be read as the Goal, the Final check or Deploy. In the queue only pending lines, each under the rules a planned line meets. Done and blocked lines, the line being built, its fix lines and any text between the lines stay word for word.
+- **How it is checked.** The whole file the call would leave is judged before it is written. An `old_string` the file does not hold exactly is refused: Edit also takes curly quotes for straight ones, and then the result is not known. So is Bash, whose effect is not known beforehand; its refusal names the Edit tool. Subagents get the worktree rule as before.
+
+Measured with a real `claude` in a terminal, its keys typed by a script and its model played by a fake API (2027-01-01): 4 of 7 cases right on 1.79.0, which refuses all three edits the person asked for, and 7 of 7 on 1.80.0. A live Sonnet 5.6 tries these edits by itself when told a decision, and none when only asked how far it is (6 of 6 on both versions): the refusal was all that stood in the way. Each accepted edit is a `person-edit` event in the log.
 
 ## A check's time limit (1.76.0)
 
