@@ -912,7 +912,9 @@ describe('a run, local CI', () => {
     const composed = JSON.stringify(await compose($))
     expect(composed).toContain('auto-claude:policy')
     expect(composed).toContain('auto-claude:loop')
-    // Its milestone is judged here now.
+    // Its milestone is judged here now, once the prompt queued behind the person's turn is read.
+    await turnEnd($)
+    await $.turn.start({ text: w.prompts.at(-1)!, turnId: 'resumed' } as never)
     await meet($, w)
     await w.clock.advance(TICK)
     expect(w.pushes.some(p => p.includes('HEAD:main'))).toBe(true)
@@ -4072,6 +4074,8 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(queue().find(i => i.condition === 'record the cache')).toMatchObject({ mark: ' ', after: RELAUNCHED, alive: ALIVE2 })
     expect((w.store.get('loop:/repo') as { current?: { condition: string } }).current?.condition).toBe('build the index')
     // The milestone is judged and lands as built: it was not put back to wait on the relaunched job.
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    await $.turn.start({ text: w.prompts.find(p => p.includes('Milestone #2: build the index'))!, turnId: 'index' } as never)
     await meet($, w)
     await w.clock.advance(TICK)
     expect(queue().find(i => i.condition === 'build the index')!.mark).toBe('x')
@@ -4241,11 +4245,10 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(stale.deny).toContain('Milestone #1 is no longer current')
     expect(stale.deny).toContain('#2')
     expect(stale.deny).toContain(WT2)
-    const handed = String((await $.classic.Stop(STOP)).block)
-    expect(handed).toContain('Nothing was judged or counted')
-    expect(handed).toContain('Milestone #2: sub() returns a-b')
+    // #2's own kickoff is queued behind this turn, so its Stop hands nothing over (1.85.0).
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     expect(w.files.get(LOG)).not.toContain('"event":"unmet"')
-    expect(w.files.get(LOG)).toContain('"event":"stale-turn"')
+    expect(w.files.get(LOG)).toContain('"event":"kickoff-unread"')
     expect(parseQueue(w.files.get(GOALS) ?? '')[1]).toMatchObject({ mark: ' ', condition: 'sub() returns a-b' })
     expect(parseQueue(w.files.get(GOALS) ?? '')[1]!.after).toBeUndefined()
     // #2's own kickoff opens the next turn, and the wait it records is #2's.
@@ -4254,6 +4257,76 @@ describe('waits on compute (:: after:, wait_until)', () => {
   })
 
   // defer_goal reads the current milestone the same way wait_until does (goal-loop.log 2026-12-15 05:35:52).
+  const logCount = (w: W, event: string) => (w.files.get(LOG) ?? '').split(`"event":"${event}"`).length - 1
+  const opens = ($: Engine, text: string, turnId: string) => $.turn.start({ text, turnId } as never)
+  // The first milestone starts while the planning turn goes on: its kickoff is queued behind that turn.
+  async function startedBehind($: Engine, w: W): Promise<string> {
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE)
+    await opens($, '[auto-claude] Plan this run.', 'plan')
+    await ready($)
+    await w.clock.advance(1_200)
+    expect(w.prompts.at(-1)).toContain('Milestone #1: add() returns a+b')
+    return w.prompts.at(-1)!
+  }
+
+  test('a milestone started behind a turn that goes on is not judged at its Stop, and its kickoff opens one turn (1.85.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    const kickoff1 = await startedBehind($, w)
+    const checks = () => w.runs.filter(r => r.includes('unittest -q test_add')).length
+    const before = checks()
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    await turnEnd($)
+    expect(checks()).toBe(before)
+    expect(logCount(w, 'unmet') + logCount(w, 'stale-turn')).toBe(0)
+    expect(logCount(w, 'kickoff-unread')).toBe(1)
+    await opens($, kickoff1, 't1')
+    await meet($, w)
+    await turnEnd($)
+    await w.clock.advance(TICK)
+    await opens($, w.prompts.at(-1)!, 't2')
+    await meet($, w)
+    expect(logCount(w, 'met')).toBe(2)
+    expect(w.prompts.filter(p => /Milestone #[12]:/.test(p))).toHaveLength(2)
+    expect(logCount(w, 'unmet') + logCount(w, 'stale-turn')).toBe(0)
+  })
+
+  test('a turn the person opens before the kickoff is read is not judged either; one they open afterwards is (1.85.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    w.checkExit = 1
+    await opens($, 'how is it going?', 'person')
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    await turnEnd($)
+    expect(logCount(w, 'unmet')).toBe(0)
+    await opens($, w.prompts.at(-1)!, 't1')
+    expect(String((await $.classic.Stop(STOP)).block)).toContain('Milestone not met')
+    await turnEnd($)
+    await opens($, 'and now?', 'person2')
+    expect(String((await $.classic.Stop(STOP)).block)).toContain('Milestone not met')
+    expect(logCount(w, 'kickoff-unread')).toBe(1)
+  })
+
+  test('a kickoff that never opens a turn leaves the milestone unjudged for three Stops, no longer (1.85.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await startedBehind($, w)
+    w.checkExit = 1
+    for (let i = 0; i < 3; i++) expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect(String((await $.classic.Stop(STOP)).block)).toContain('Milestone not met (failed check 1 of')
+    expect(logCount(w, 'kickoff-unread')).toBe(3)
+  })
+
+  test('a wait recorded before the kickoff was read is applied at that turn\'s Stop (1.85.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.cmdExit.set('test -f /data/cache', 1)
+    await startedBehind($, w)
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: 'test -f /data/cache', reason: 'the cache' } as never)).result)).toContain('Wait recorded.')
+    await $.classic.Stop(STOP)
+    expect(parseQueue(w.files.get(GOALS) ?? '').find(i => i.condition === 'add() returns a+b')).toMatchObject({ mark: ' ', after: 'test -f /data/cache' })
+  })
+
   test('a turn opened by a milestone that is no longer current cannot defer the current one (1.56.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await planned($, w)
@@ -4266,10 +4339,10 @@ describe('waits on compute (:: after:, wait_until)', () => {
     const stale = (await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision' } as never)) as { deny?: string }
     expect(stale.deny).toContain('Milestone #1 is no longer current')
     expect(stale.deny).toContain('#2')
-    expect((await $.classic.Stop(STOP)).block).toBeDefined()
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     expect(w.files.get(GOALS)).not.toMatch(/- \[!\] sub\(\) returns a-b/)
-    // The Stop handed the turn #2's kickoff, so the turn it continues into is #2's.
-    await $.turn.start({ text: '', turnId: 'cont' } as never)
+    // #2's kickoff, queued behind the late turn, opens the next one (1.85.0).
+    await $.turn.start({ text: kickoff2, turnId: 't2' } as never)
     expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision', persons_rule: 'ask me first' } as never)).deny).toBeUndefined()
   })
 
@@ -4338,13 +4411,14 @@ describe('waits on compute (:: after:, wait_until)', () => {
     w.files.set('/repo/.claude/auto-plan.md', PLAN)
     w.files.set(GOALS, ONE)
     // The milestone starts inside a turn that is no kickoff of its own; its kickoff queues behind
-    // that turn, whose Stops build and meet it.
+    // that turn, whose Stops build and meet it once three of them were passed over (1.85.0).
     await $.turn.start({ text: '[auto-claude] Plan review: 17 h since the plan was last accepted.', turnId: 'review' } as never)
     await ready($)
     await w.clock.advance(1_200)
     const kickoff = w.prompts.at(-1)!
     expect(kickoff).toContain('Milestone #1: add() returns a+b')
     if (protect) w.nameStatus = 'M\t.github/workflows/ci.yml'
+    for (let i = 0; i < 3; i++) expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     await meet($, w)
     return kickoff
   }
