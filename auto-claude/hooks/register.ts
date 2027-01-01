@@ -2699,8 +2699,8 @@ const UNTAKEN_AGAIN_MS = 60 * 60_000
 // A turn ended: in an API error, or not. The kind comes from StopFailure; turn.complete tells
 // only that there was one, before or after it, so one turn counts one failure.
 let turnFailed = false
-// Claude Code 2.1.358 reports a turn the model declined as StopFailure `invalid_request` first and as
-// turn.complete `refusal` after it, so that kind waits for the end of its turn.
+// Claude Code 2.1.358 reports a turn the model declined twice, some ms apart and in either order:
+// as StopFailure `invalid_request` and as turn.complete `refusal`.
 const REFUSAL_SHAPED = 'invalid_request'
 const TURN_END_MS = 10_000
 let heldFailure: { kind: string; detail: string } | undefined
