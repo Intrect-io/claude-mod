@@ -37,8 +37,7 @@ function random(from: number): () => number {
 }
 
 const SLOTS = 24
-// Slots stand three lines apart, so two of them never meet in one hunk.
-const text = (slots: string[]) => slots.map((v, k) => `slot ${k}\n${v}\n\n`).join('')
+const inSeparateHunks = (slots: string[]) => slots.map((v, k) => `slot ${k}\n${v}\n\n`).join('')
 
 async function history(i: number): Promise<string | undefined> {
   const next = random(seed * 1000 + i)
@@ -53,7 +52,7 @@ async function history(i: number): Promise<string | undefined> {
     return r.stdout.trim()
   }
   const commit = async (slots: string[], message: string) => {
-    writeFileSync(file, text(slots))
+    writeFileSync(file, inSeparateHunks(slots))
     await git('add', '-A')
     await git('commit', '-qm', message, '--allow-empty')
   }
@@ -130,7 +129,7 @@ async function history(i: number): Promise<string | undefined> {
 
   await git('checkout', '-q', 'child')
   const tip = await git('rev-parse', 'HEAD')
-  const right = text(main.map((v, k) => mine.get(k) ?? v))
+  const right = inSeparateHunks(main.map((v, k) => mine.get(k) ?? v))
   const clean = async () => (await git('status', '--porcelain')) === '' && (await git('symbolic-ref', '--short', 'HEAD')) === 'child'
   const first = await carry(run, { worktree: dir, ref: 'main', onto })
   if (open !== undefined) {

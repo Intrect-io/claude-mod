@@ -1,7 +1,6 @@
 import type { Run } from './io'
 
 export type Git = (argv: string[], cwd: string) => Promise<Run>
-// `merge`: the commit whose merge into the branch meets the same conflicts, for whoever settles them.
 export type Carried = { ok: true } | { ok: false; why: string; merge?: string }
 
 const SHA = /^[0-9a-f]{40,64}$/
