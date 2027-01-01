@@ -24,8 +24,8 @@ import type { CheckIn } from './check'
 import type { Run } from './io'
 import { edited, isWord, openedBy, planEditError, queueEditError, wasRead } from './person-edit'
 import type { Said } from './person-edit'
-import { failed, isOutage, outageText, retryDue, tellDue, untakenRetry, workedOn } from './outage'
-import type { Outage } from './outage'
+import { declinedText, failed, isOutage, outageText, retryDue, tellDue, untakenRetry, workedOn } from './outage'
+import type { Declined, Outage } from './outage'
 import { agentMoment, agentSync, appendQueueLine, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, noteQueuedDriverLines, ownLines, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
@@ -1632,7 +1632,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
         await tell($, r, `the plan review was not accepted after ${MAX_NUDGES} reminders; the run goes on with the plan it had`)
         return
       }
-      await stopRun($, r, hung ? `no plan was accepted: the planning turn has been open ${openH} h` : `no plan was accepted after ${MAX_NUDGES} reminders`)
+      await stopRun($, r, hung ? `no plan was accepted: the planning turn has been open ${openH} h` : `no plan was accepted after ${MAX_NUDGES} reminders${declined !== undefined && declined.goal === undefined ? `: ${declinedText(declined)}` : ''}`)
       return
     }
     // The first count: at the last one, or when planning began, the turn still counted as work.
@@ -2699,6 +2699,49 @@ const UNTAKEN_AGAIN_MS = 60 * 60_000
 // A turn ended: in an API error, or not. The kind comes from StopFailure; turn.complete tells
 // only that there was one, before or after it, so one turn counts one failure.
 let turnFailed = false
+// Claude Code 2.1.358 reports a turn the model declined as StopFailure `invalid_request` first and as
+// turn.complete `refusal` after it, so that kind waits for the end of its turn.
+const REFUSAL_SHAPED = 'invalid_request'
+const TURN_END_MS = 10_000
+let heldFailure: { kind: string; detail: string } | undefined
+let turnDeclined = false
+let lateDetail = ''
+const oneLineWhy = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
+let declined: Declined | undefined
+
+async function noteStopFailure($: EngineInterface, kind: string, detail: string): Promise<void> {
+  if (turnDeclined) {
+    lateDetail = oneLineWhy(detail)
+    if (declined?.why === '') declined = { ...declined, why: lateDetail }
+    return
+  }
+  if (kind !== REFUSAL_SHAPED || !watch.turnActive) return noteTurnFailure($, kind, detail)
+  const held = { kind, detail }
+  heldFailure = held
+  $.clock.after(TURN_END_MS, () => {
+    if (heldFailure === held) void settleFailure($)
+  })
+}
+
+async function settleFailure($: EngineInterface): Promise<void> {
+  const held = heldFailure
+  heldFailure = undefined
+  if (held !== undefined) await noteTurnFailure($, held.kind, held.detail)
+}
+
+async function noteTurnDeclined($: EngineInterface, refusal: { category?: string | null; explanation?: string | null } | undefined): Promise<void> {
+  const said = refusal?.explanation || refusal?.category || heldFailure?.detail || ''
+  heldFailure = undefined
+  await noteTurnAnswered($)
+  if (activeRoot === undefined) return
+  const r = await readRecord($, activeRoot)
+  if (!owns(r) || r!.sessionId !== (await $.session.id())) return
+  const goal = (await readLoop($, r!.root))?.current?.condition
+  const why = oneLineWhy(said) || lateDetail
+  declined = { goal, turns: declined !== undefined && declined.goal === goal ? declined.turns + 1 : 1, why }
+  await appendLog($, r!.root, { event: 'declined', run: r!.startedAt, ...(goal !== undefined ? { goal } : {}), reason: why, turns: declined.turns })
+}
+
 async function noteTurnFailure($: EngineInterface, kind: string, detail: string): Promise<void> {
   if (activeRoot === undefined) return
   const r = await readRecord($, activeRoot)
@@ -2772,7 +2815,7 @@ async function watchdog($: EngineInterface, r: AutoRecord): Promise<AutoRecord> 
         await writeLoop($, { ...loop, untaken, wakeAt: now })
         await resumeLoop($, r.root, `the session sat idle ${Math.round(quiet / 60_000)} min with this milestone open; the last prompt opened no turn`)
       } else if (wakes >= LOOP_WAKES) {
-        const why = `the session did not work on it after ${wakes} prompts`
+        const why = declined?.goal === current.condition ? `${declinedText(declined)}; put it in other words, or build it yourself` : `the session did not work on it after ${wakes} prompts`
         if ((r.idleBlocks ?? 0) >= 1) {
           await writeLoop($, { ...loop, wakes: 0, untaken: 0, wakeAt: undefined })
           return stopRun($, r, `${why}, and the milestone before it ended the same way: every later one meets the same session. The milestone stays open; /auto-claude resume goes on with it`)
@@ -3715,7 +3758,10 @@ export const register: Register = (on, options) => {
       watch.turnActive = true
       watch.turnSince = await $.clock.now()
       watch.lastTurnStartAt = watch.turnSince
+      await settleFailure($)
       turnFailed = false
+      turnDeclined = false
+      lateDetail = ''
       const opening = openedBy(e.text, said)
       spokeAt = opening.length > 0 ? OPENED_BY_PERSON : undefined
       said = said.filter(m => !opening.includes(m))
@@ -3742,13 +3788,20 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
+      turnDeclined = e.reason === 'refusal'
       watch.turnActive = false
       watch.turnSince = undefined
       said = said.filter(m => !wasRead(m, watch.lastMainToolAt))
       spokeAt = undefined
       watch.lastTurnEndAt = await $.clock.now()
-      if (e.reason === 'error') await noteTurnFailure($, 'unknown', '')
-      else if (e.reason === 'answer' || watch.outage?.heard !== undefined) await noteTurnAnswered($)
+      if (e.reason === 'refusal') await noteTurnDeclined($, e.refusal)
+      else {
+        if (e.reason === 'aborted') heldFailure = undefined
+        else await settleFailure($)
+        if (e.reason === 'error') await noteTurnFailure($, 'unknown', '')
+        else if (e.reason === 'answer' || watch.outage?.heard !== undefined) await noteTurnAnswered($)
+        if (e.reason === 'answer') declined = undefined
+      }
       // The turn ended before a tool result could carry the check-in; an interrupted turn has no Stop to close one.
       if (checkIn?.state === 'waiting' && checkOpen(checkIn, watch.lastTurnEndAt)) await submitCheck($, checkIn)
       else if (checkIn?.state === 'told') await setCheck($, undefined)
@@ -3827,7 +3880,7 @@ export const register: Register = (on, options) => {
   // The turn ended because the API refused it: no Stop follows, and no judgement (outage.ts).
   on('classic.StopFailure', async ($, e, next) => {
     const below = await next(e)
-    if (e.agent_id === undefined) await noteTurnFailure($, String(e.error), String(e.error_details || e.last_assistant_message || ''))
+    if (e.agent_id === undefined) await noteStopFailure($, String(e.error), String(e.error_details || e.last_assistant_message || ''))
     return below
   })
 
