@@ -6,7 +6,8 @@
 // Test Status: run by `claude plugin test auto-claude`
 import { describe, expect, test } from 'claude-code/testing'
 import { markItem, nextPending, parseQueue } from './queue'
-import { carryLine, DENY, drillMergeReply, mergeToolRefusal, renewDeny, unadoptable } from './register'
+import { carryLine } from './plan'
+import { DENY, drillMergeReply, mergeToolRefusal, renewDeny, unadoptable } from './register'
 import { adoptedOpen, inFlight, unfinished } from './ship'
 import { checkBash, onlyReads } from './guard'
 import type { ShipItem } from '../types'

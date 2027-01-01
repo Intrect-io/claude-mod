@@ -7,7 +7,8 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { AgentBridge, AutoRecord, ShipItem } from '../types'
-import { activityFor, agentLine, type AgentEvent, type Candidate, cleanTitle, decomposeTargets, eventLines, type HeldInput, issueCandidates, issuesOf, type Moment, planOf, type RedInput, sha256Hex, tagLine, untagged } from './agent'
+import { activityFor, agentLine, type AgentEvent, type Candidate, cleanTitle, decomposeTargets, eventLines, type HeldInput, issueCandidates, issuesOf, type Moment, planOf, type RedInput, sessionLine, sha256Hex, tagLine, untagged } from './agent'
+import { driverLine } from './driver-line'
 import { FILES, readText, run, tell } from './io'
 import { getIssue, isOpen } from './linear'
 import { appendLog, readLoop } from './loop'
@@ -196,7 +197,27 @@ export async function agentMoment($: EngineInterface, r: AutoRecord, moment: Mom
   return r
 }
 
-async function appendQueueLine($: EngineInterface, root: string, line: string): Promise<void> {
+const OWN_LINES = (root: string) => `own-lines:${root}`
+const OWN_LINES_KEPT = 500
+
+export async function ownLines($: EngineInterface, root: string): Promise<string[] | undefined> {
+  const v = await $.store.get(OWN_LINES(root)).catch(() => undefined)
+  return Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string') : undefined
+}
+
+async function noteOwnLines($: EngineInterface, root: string, conditions: readonly string[]): Promise<void> {
+  const known = (await ownLines($, root)) ?? []
+  await $.store.set(OWN_LINES(root), [...known.filter(c => !conditions.includes(c)), ...new Set(conditions)].slice(-OWN_LINES_KEPT)).catch(() => undefined)
+}
+
+export async function noteQueuedDriverLines($: EngineInterface, root: string): Promise<void> {
+  const queue = (await readText($, FILES(root).queue)) ?? ''
+  await noteOwnLines($, root, parseQueue(queue).map(i => i.condition).filter(driverLine))
+}
+
+export async function appendQueueLine($: EngineInterface, root: string, line: string): Promise<void> {
+  if ((await ownLines($, root)) === undefined) await noteQueuedDriverLines($, root)
+  await noteOwnLines($, root, parseQueue(line).map(i => i.condition))
   const queue = (await readText($, FILES(root).queue)) ?? ''
   await $.fs.write(FILES(root).queue, `${queue}${queue === '' || queue.endsWith('\n') ? '' : '\n'}${line}\n`)
 }
@@ -229,7 +250,7 @@ async function applyPrompt($: EngineInterface, r: AutoRecord, queue: QueueItem[]
   }
   // Built on the issue's branch while its milestone has one (shipping or held), else from the default branch.
   const branch = [...r.ships].reverse().find(s => s.state !== 'merged' && issuesOf(s.goal).includes(p.identifier))?.branch
-  await appendQueueLine($, r.root, `- [ ] [${p.identifier}] what the person asked in the Linear session is done: ${text}${branch !== undefined ? ` :: base: ${branch}` : ''}`)
+  await appendQueueLine($, r.root, sessionLine(p.identifier, text, branch))
   return 'line'
 }
 

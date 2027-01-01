@@ -4641,8 +4641,31 @@ describe('runs that go on by themselves', () => {
     const w = world(on)
     await planned($, w, PLAN, 'start')
     const result = String((await $.tool.call({ tool: 'mcp__auto-claude__auto_run_done', reason: 'x' } as never)).result)
-    expect(result).toContain('Only a run being planned can end this way (phase run, round 1)')
+    expect(result).toContain('Only a run being planned can end this way (phase run)')
     expect((await cmd($, 'status')).text).toContain('auto-claude on · phase run')
+  })
+
+  test('a replan round with nothing honest left to write ends the run as stopped, not done (1.82.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    // The final check fails, so round 2 plans; every line that would pass needs the person.
+    await meet($, w, () => {
+      w.checkExit = 1
+      w.freshExit = 0
+      w.runList = '0'
+    })
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.prompts.some(p => p.includes('Round 2: the queue is done, but the final check still fails'))).toBe(true)
+    const done = (input: Record<string, string>) => $.tool.call({ tool: 'mcp__auto-claude__auto_run_done', ...input } as never)
+    expect(String((await done({})).result)).toContain('reason is required')
+    expect(String((await done({ reason: 'the sealed read is spent, so only the person can record the fail again' })).result)).toContain('The run stopped')
+    const status = (await cmd($, 'status')).text ?? ''
+    // Stopped, never done: its final check still fails.
+    expect(status).toContain('auto-claude off · phase stopped')
+    expect(status).toContain('nothing worth a run is left without the person: the sealed read is spent')
+    expect(w.files.get(LOG)).toContain('"event":"run-stopped"')
   })
 })
 
@@ -6633,6 +6656,43 @@ describe('plan review (1.27.0)', () => {
     w.files.set(PLAN_PATH, PLAN)
     w.files.set(GOALS, done)
     expect(String((await ready($)).result)).toContain('Plan review accepted')
+  })
+
+  const REVIEWS = { timeoutMs: 30_000, options: { planReviewMerges: 1, planReviewHours: 0 } }
+  const FIX = `- [ ] The cause of PR #91's failure ("add") is fixed on this branch: merged to main broke it. auto-claude pushes it and runs CI again once this is met :: check: t :: base: goal/01-add\n`
+  const ISSUE = '- [ ] [AX-1] x: what Linear AX-1 asks is resolved on this branch (read it first: get_issue)\n'
+
+  test('a review with lines auto-claude wrote pending is accepted with them word for word; the planner\'s copy of one, and its own base, are refused (1.82.0)', REVIEWS, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    w.files.set(GOALS, `${w.files.get(GOALS)}${ISSUE}${FIX}`)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    const before = w.files.get(GOALS)!
+    w.files.set(GOALS, `${before}${FIX.replace('#91', '#92').replace(' :: check: t', '')}`)
+    expect(String((await ready($)).result)).toContain('milestone without a check')
+    w.files.set(GOALS, `${before}${ISSUE.replaceAll('AX-1', 'AX-2')}`)
+    expect(String((await ready($)).result)).toContain('milestone without a check')
+    w.files.set(GOALS, `${before}- [ ] mul() :: check: t :: base: goal/01-add\n`)
+    expect(String((await ready($)).result)).toContain('take no ":: base:"')
+    w.files.set(GOALS, before.replace(FIX, ''))
+    expect(String((await ready($)).result)).toContain('a repair line auto-claude wrote')
+    w.files.set(GOALS, before.replace('merged to main broke it', 'the import'))
+    expect(String((await ready($)).result)).toContain('a repair line auto-claude wrote')
+    w.files.set(GOALS, before)
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    expect(w.files.get(GOALS)).toContain(FIX)
+  })
+
+  test('auto_run_done does not end a run under review: it would read as done with its final check never run (1.82.0)', REVIEWS, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__auto_run_done', reason: 'nothing left' } as never)).result)).toContain('A plan review does not end the run')
+    expect((await cmd($, 'status')).text).toContain('auto-claude on')
   })
 
   test('after planReviewHours, the review waits for the milestone being built to end', { options: { planReviewHours: 1, planReviewMerges: 0 }, timeoutMs: 180_000 }, async ($, on) => {

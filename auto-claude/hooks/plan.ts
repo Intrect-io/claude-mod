@@ -3,6 +3,7 @@
 // from shared/queue.ts.
 
 import { OWN_RULE, PLAN_RULES, REVIEW_RULES } from './caution'
+import { driverLine, inLine, repairLine, untaggedCondition } from './driver-line'
 import { parseQueue } from './queue'
 import type { QueueItem } from './queue'
 
@@ -100,7 +101,7 @@ const SHIPPING = /\b(merged|merge[sd]? (in)?to|pushed|push(ed)? to|pull request|
 // and pending milestones that each carry their own runnable check.
 // `deployFixed`: .claude/auto-deploy.json decides what is deployed, so the plan need not.
 // `review`: a plan review may find nothing left to build, so it needs no pending line.
-export function validatePlan(plan: string | undefined, queue: string | undefined, firstRound: boolean, deployFixed = false, review = false): PlanVerdict {
+export function validatePlan(plan: string | undefined, queue: string | undefined, firstRound: boolean, deployFixed = false, review = false, own?: readonly string[]): PlanVerdict {
   const errors: string[] = []
   if (plan === undefined) errors.push('.claude/auto-plan.md is missing.')
   const finalCheck = plan === undefined ? undefined : finalCheckOf(plan)
@@ -109,10 +110,13 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   if (deployed !== undefined) errors.push(...deployed.errors)
   if (queue === undefined) errors.push('.claude/goals.md is missing.')
   const items = queue === undefined ? [] : parseQueue(queue)
+  const known = own === undefined ? undefined : new Set(own.map(untaggedCondition))
+  const drivers = (condition: string) => driverLine(condition) && (known === undefined || known.has(untaggedCondition(condition)))
   const pending = items.filter(i => i.mark === ' ')
   const need = review ? 0 : firstRound ? MIN_MILESTONES : 1
   if (queue !== undefined && pending.length < need) errors.push(`goals.md needs at least ${need} pending milestone line(s) "- [ ] <end state> :: check: <command>"; it has ${pending.length}.`)
   for (const item of pending) {
+    if (drivers(item.condition)) continue
     if (SHIPPING.test(item.condition)) errors.push(`a milestone says what is true on its own branch; merging, pushing, PRs and deploying happen after it is met: "${item.condition.slice(0, 80)}"`)
     if (item.check === undefined) errors.push(`milestone without a check: "${item.condition.slice(0, 80)}"`)
     // A line put back to wait (wait_until) keeps the branch it was built on.
@@ -127,7 +131,7 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   }
   const seen = new Set<string>()
   for (const item of items) {
-    if (seen.has(item.condition)) errors.push(`duplicate milestone: "${item.condition.slice(0, 80)}"`)
+    if (seen.has(item.condition) && !drivers(item.condition)) errors.push(`duplicate milestone: "${item.condition.slice(0, 80)}"`)
     seen.add(item.condition)
   }
   if (errors.length > 0 || finalCheck === undefined) return { ok: false, errors }
@@ -232,6 +236,7 @@ export function replanText(round: number, finalCheck: string, output: string, li
       ? 'Find what makes the check outlast the limit in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are): split the work, make it faster, or raise the limit only where the engine allows it. Do not plan lines that only scrape the output past the check. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).'
       : 'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Do not plan lines that only scrape the failing output past the check: find why the plan fell short, plan each line to clear its gap with margin (the general case, not the one failing case), and hold its check to the Goal\'s top rung. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
     ...PLAN_RULES,
+    `When no line can honestly be written without the person (what is missing needs credentials, a decision, hardware or money), call mcp__auto-claude__${RUN_DONE_TOOL} with what is left and why instead: the run stops with that reason.`,
     ...(advisor ? [ADVISOR_RULE] : []),
     `Then call mcp__auto-claude__${READY_TOOL}; the run continues with them. Decide yourself; nobody is watching.`,
   ].join('\n')
@@ -251,7 +256,7 @@ export function reviewDue(cfg: ReviewCfg, now: number, planAt: number, mergesSin
 }
 
 // What a review may not change: the Goal section, the final check, and the done and blocked lines.
-export type ReviewSnapshot = { goal: string; finalCheck: string; kept: string[] }
+export type ReviewSnapshot = { goal: string; finalCheck: string; kept: string[]; repairs?: string[] }
 
 export function goalSection(plan: string): string {
   const m = plan.match(/^##\s+Goal\b[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m)
@@ -262,7 +267,7 @@ export function goalSection(plan: string): string {
 const keptLines = (queue: string): string[] => parseQueue(queue).filter(i => i.mark !== ' ').map(i => `[${i.mark}] ${i.condition}`)
 
 export function reviewSnapshot(plan: string, queue: string): ReviewSnapshot {
-  return { goal: goalSection(plan), finalCheck: finalCheckOf(plan) ?? '', kept: keptLines(queue) }
+  return { goal: goalSection(plan), finalCheck: finalCheckOf(plan) ?? '', kept: keptLines(queue), repairs: parseQueue(queue).filter(i => i.mark === ' ' && repairLine(i.condition)).map(i => i.condition) }
 }
 
 export function reviewChanges(snap: ReviewSnapshot, plan: string | undefined, queue: string | undefined): string[] {
@@ -271,6 +276,8 @@ export function reviewChanges(snap: ReviewSnapshot, plan: string | undefined, qu
   if (plan !== undefined && (finalCheckOf(plan) ?? '') !== snap.finalCheck) errors.push(`the review changed the Final check line: put back \`${snap.finalCheck}\``)
   const now = new Set(queue === undefined ? [] : keptLines(queue))
   for (const line of snap.kept) if (!now.has(line)) errors.push(`the review changed or removed a done or blocked line in goals.md; put it back: "- ${line.slice(0, 100)}"`)
+  const conditions = new Set(queue === undefined ? [] : parseQueue(queue).map(i => i.condition))
+  for (const condition of snap.repairs ?? []) if (!conditions.has(condition)) errors.push(`the review changed or removed a repair line auto-claude wrote, which a PR or the deploy waits for; put it back: "${condition.slice(0, 100)}"`)
   return errors
 }
 
@@ -319,7 +326,7 @@ export function planNudgeText(nudge: number, max: number, errors: readonly strin
 // check the branch could pass stands for it (the final check passes only once
 // the whole goal is met), so the evaluator judges it from the transcript.
 export function deployFixLine(command: string, smoke: string | undefined, failure: string, base: string): string {
-  const cause = failure.replace(/\s+/g, ' ').slice(0, 200)
+  const cause = inLine(failure).slice(0, 200)
   const proof = smoke !== undefined ? `\`${command}\` and its smoke check \`${smoke}\`` : `\`${command}\``
   return `- [ ] The cause of the failed deploy is found and fixed on this branch, with real command output showing both (auto-claude runs ${proof} again after the merge); it failed with: ${cause} :: base: ${base}`
 }
@@ -327,7 +334,12 @@ export function deployFixLine(command: string, smoke: string | undefined, failur
 // The queue line for repairing a PR whose CI failed or that no longer merges.
 export function fixLine(goal: string, pr: number | undefined, reason: string, check: string | undefined, branch: string): string {
   const what = pr !== undefined ? `PR #${pr}` : `branch ${branch}`
-  const cause = reason.replace(/\s+/g, ' ').slice(0, 160)
+  const cause = inLine(reason).slice(0, 160)
 
-  return `- [ ] The cause of ${what}'s failure ("${goal.slice(0, 60)}") is fixed on this branch: ${cause}. auto-claude pushes it and runs CI again once this is met :: check: ${check ?? 'true'} :: base: ${branch}`
+  return `- [ ] The cause of ${what}'s failure ("${inLine(goal).slice(0, 60)}") is fixed on this branch: ${cause}. auto-claude pushes it and runs CI again once this is met :: check: ${check ?? 'true'} :: base: ${branch}`
+}
+
+export function carryLine(item: { goal: string; pr?: number; check?: string; headRef: string }, why: string, remote: string): string {
+  const cause = inLine(why).slice(0, 160)
+  return `- [ ] Carry PR #${item.pr ?? '?'}'s work onto this branch and make it pass (${cause}): ${inLine(item.goal).slice(0, 200)} :: check: ${item.check ?? 'true'} :: base: ${remote}/${item.headRef}`
 }
