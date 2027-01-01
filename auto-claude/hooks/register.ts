@@ -235,12 +235,9 @@ const MAX_HOLD_STREAK = 2
 // WAIT_PROBE_MS; `:: alive:` failing this many polls in a row means the job
 // it waits for died.
 const WAIT_POLL_MS = 3 * 60_000
-// A run this session drove is looked at this soon after it is opened again or reloaded.
-const FIRST_TICK_MS = 2_000
-// Between two polls a wait's condition alone is asked while nothing is built, a tenth of the time
-// at most. Just under a tick of 30 s, or every second one would come too early.
-const WAIT_LOOK_MIN_MS = 25_000
-const WAIT_LOOK_COSTS = 10
+const FIRST_TICK_AFTER_LOAD_MS = 2_000
+const JUST_UNDER_A_TICK_MS = 25_000
+const LOOK_PAUSE_PER_COST = 10
 const WAIT_LOOKS_AT_ONCE = 4
 const WAIT_PROBE_MS = 30_000
 // A final check that failed while CI still ran on the merged head is not a
@@ -2056,8 +2053,7 @@ function readyOf(r: Pick<AutoRecord, 'waits'>): (item: QueueItem) => boolean {
   return item => item.pr === undefined && (item.after === undefined || r.waits?.[item.condition]?.ok === true)
 }
 
-// Polls the `:: after:` of each waiting line (every WAIT_POLL_MS, and in between
-// as often as it is cheap while nothing is built), and its
+// Polls the `:: after:` of each waiting line (every WAIT_POLL_MS), and its
 // `:: alive:`: the driver, not the model, watches a training run or a cache
 // build, so a run never ends, or sits stopped, while compute it waits for is
 // still running. A wait that looks dead (alive failing) or late (past its
@@ -2082,13 +2078,12 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
     return prior !== undefined && (prior.key === undefined || prior.key === key) ? { ...prior, key } : { since: now, key }
   }
   const due = (item: QueueItem) => now - (priorOf(item).checkedAt ?? 0) >= WAIT_POLL_MS
-  const look = (item: QueueItem) => {
+  const lookDue = (item: QueueItem) => {
     const w = priorOf(item)
-    return building === undefined && (freshLoad || now - (w.lookedAt ?? w.checkedAt ?? 0) >= Math.max(WAIT_LOOK_MIN_MS, WAIT_LOOK_COSTS * (w.lookMs ?? 0)))
+    return building === undefined && (freshLoad || now - (w.lookedAt ?? w.checkedAt ?? 0) >= Math.max(JUST_UNDER_A_TICK_MS, LOOK_PAUSE_PER_COST * (w.lookMs ?? 0)))
   }
-  const asked = items.filter(i => priorOf(i).ok !== true && (due(i) || look(i)))
+  const asked = items.filter(i => priorOf(i).ok !== true && (due(i) || lookDue(i)))
   freshLoad = false
-  // A wait on what reached the remote (`git cat-file -e origin/main:x`) sees it fetched.
   const ofRemote = (item: QueueItem) => r.remote !== LOCAL && item.after!.includes(`${r.remote}/`)
   let fetchMs = 0
   if (asked.some(ofRemote)) {
@@ -3974,7 +3969,7 @@ export const register: Register = (on, options) => {
       void pulse($)
       void tick($, caps, pollMs)
     })
-    if (r?.on === true && r.sessionId === (await $.session.id())) $.clock.after(FIRST_TICK_MS, () => void tick($, caps, pollMs))
+    if (r?.on === true && r.sessionId === (await $.session.id())) $.clock.after(FIRST_TICK_AFTER_LOAD_MS, () => void tick($, caps, pollMs))
     return started
   })
 

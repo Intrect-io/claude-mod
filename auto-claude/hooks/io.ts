@@ -74,7 +74,6 @@ export async function thisProcess($: EngineInterface, root: string): Promise<str
   if (ownProcess === '') ownProcess = await processOf($, root)
   return ownProcess
 }
-// Whether the process `held` names (thisProcess of whoever wrote it) no longer runs; false where that cannot be told.
 export async function processGone($: EngineInterface, root: string, held: string): Promise<boolean> {
   const pid = /^\d+(?= )/.exec(held)?.[0]
   if (pid === undefined || (await thisProcess($, root)) === '') return false
