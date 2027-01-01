@@ -41,6 +41,9 @@ export type ShipItem = {
   mergeWaitAt?: number
   // The head judged before a merge refused for running checks.
   mergeWaitHead?: string
+  // The commit the driver was about to push to the default branch itself (local CI, 1.87.0): one
+  // that died right after is known by it from a branch that had nothing to land.
+  landing?: string
   // The default branch's required checks and when they were read.
   required?: { at: number; names: string[] }
   // When the session model was given this item's repeating error (shipRemedy).
@@ -170,6 +173,10 @@ export type AutoRecord = {
   // A merge happened whose deploy has not passed yet: skipped (the command is
   // not in the default branch yet) or failed; the run is not done until it has.
   deployDue?: boolean
+  // The deploy under way (1.87.0): its command runs as a job that outlives the driver, and the
+  // next one takes it up by `id`. `landed`: what it deploys, for its message. `pid`: unset until
+  // the job has started. `lost`: times a job of it ended without an exit.
+  deployJob?: { id: string; at: number; landed: string; pid?: number; lost?: number }
   // The queue condition of the deploy repair under way: until it lands (or is
   // blocked), stacked milestones are neither started nor shipped, so no merge
   // deploys on top of what is broken.

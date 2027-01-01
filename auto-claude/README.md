@@ -547,7 +547,7 @@ The cause was two Claude Code processes on one session: one started on 11-24, an
 - **One deploy, and one final check, at a time.** `deployMerged` takes `.git/auto-claude/deploy.lock` before it touches `worktrees/auto-deploy`. The final check takes `final.lock` before it touches `worktrees/auto-final`.
   - A deploy waits up to 5 min for another one to finish. After that it is skipped as busy and stays due.
   - A final check, or a final deploy, that finds its lock held runs again on a later tick. The run does not stop.
-  - A lock older than 90 min (deploy) or 30 min (final check) was left by a process that died or hung. It is moved aside with `mv`, which is atomic, and claimed anew. Each lock holds its holder's token (`owner`), so the holder it was taken from, when it ends, leaves the new lock alone.
+  - A lock whose process is gone is free at once (1.87.0, below). One older than 90 min (deploy) or 30 min (final check) was left by a process that hung. Either is moved aside with `mv`, which is atomic, and claimed anew. Each lock holds its holder's token (`owner`), so the holder it was taken from, when it ends, leaves the new lock alone.
 - **When a claim or lock cannot be made** (no `.git` directory, a permission), the run goes on as before 1.20.4 and says so once.
 - **Every process needs 1.20.4 for this.** A process still on 1.20.3 ignores the beat and the locks. Reload every session of the repository (`/reload-plugins`), or close the extra process.
 
@@ -586,6 +586,19 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 - **A turn a person interrupted** is neither: it begins no outage, ends none that no tool call spoke against, and is not counted as declined.
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
+
+## A deploy outlives its driver (1.87.0)
+
+A deploy may replace or end the session that started it. The deploy script of this repository types `/reload-plugins` into every idle session, the one waiting for that very deploy included. The reload killed the command, nobody booked a result, and the lock it left held every later deploy off for 90 min. On 2027-01-01 that happened twice in a row, and the last merge of a run went live 2 h 33 min after it landed.
+
+- **The command and its smoke check are a job.** They run in a process group of their own, in the same fresh checkout. Their pid, output and exits are files in `worktrees/auto-deploy.job`, and the run's record names the job (`deployJob`).
+- **The next driver takes it up.** One that loads, or opens the session again, finds the job on the record. It waits for it, or reads the result it left, and books it once. Nothing is run again, and no other milestone lands before that. A time limit counts from the start of the command, whoever watches it.
+- **A job that was killed** (no exit, nothing of it alive) is made again once. A second loss counts as a failed deploy.
+- **A lock names its holder:** the Claude Code process, when that process began, and which load of the plugin it was. Once that is gone the lock is free at once, but never while the job or any process in the deploy checkout is alive. A lock an earlier version left names nobody. It is free once it is 2 min old and three looks, 10 s apart, find nothing at work in the checkout. A host that cannot tell (neither `/proc` nor `lsof`) keeps the 90 min.
+- **A landing nobody booked is found.** With local CI the record names the commit before it is pushed to the default branch. A driver that died right after the push left a branch that adds nothing, which the next one took for a milestone with nothing to land, and did not deploy.
+- **A plan that was accepted stays accepted.** A tick that had read the run while it was still being planned wrote the plan phase back over the acceptance, and the run waited for a plan it had.
+
+Measured with real sessions in a terminal against a fake API. The driver is replaced, or the session killed, in the middle of a deploy, a milestone's check, the final check and the push that lands a milestone: 1.86.0 gets 4 of 8 right, 1.87.0 all 8. Of eight runs cut at seeded moments, 1.86.0 never finished 3; 1.87.0 finished every one that was still going when its moment came. No two deploys ran at the same time.
 
 ## A stacked branch lands as it was built (1.86.0)
 
