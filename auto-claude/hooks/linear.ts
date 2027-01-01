@@ -104,7 +104,7 @@ export function planSync(
 
 // A queue line that stays one line and parses back to the same condition.
 function clean(text: string, max: number): string {
-  return text.replace(/<!--|-->/g, ' ').replace(/::/g, ':').replace(/\s+/g, ' ').trim().slice(0, max)
+  return text.replace(/<!--|-->/g, ' ').replace(/:(\s*:)+/g, ':').replace(/\s+/g, ' ').trim().slice(0, max)
 }
 
 export function issueLine(issue: Pick<LinearIssue, 'id' | 'title'>, followUp: boolean, since?: string): string {

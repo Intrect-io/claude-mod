@@ -1,7 +1,7 @@
 import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
 import type { AutoPhase, AutoRecord, GraphDrawn, LoopView, ShipItem, WaitState } from '../types'
-import { deployFixLine, finalCheckOf, setAdvisor, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
+import { carryLine, deployFixLine, finalCheckOf, setAdvisor, fixLine, kickoffText, parseQueue, planNudgeText, POLICY, READY_TOOL, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, RUN_DONE_TOOL, validatePlan, WORKTREE_WAIT_HINT, worktreeRefs } from './plan'
 import type { PlanDeploy, ReviewCfg } from './plan'
 import { buildGraph, commandWidth, doneWord, finalStateOf, graphText, progressOf, shipWord } from './graph'
 import type { GraphNode, NodeCost } from './graph'
@@ -26,7 +26,7 @@ import { edited, isWord, openedBy, planEditError, queueEditError, wasRead } from
 import type { Said } from './person-edit'
 import { failed, isOutage, outageText, retryDue, tellDue, untakenRetry, workedOn } from './outage'
 import type { Outage } from './outage'
-import { agentMoment, agentSync, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
+import { agentMoment, agentSync, appendQueueLine, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, noteQueuedDriverLines, ownLines, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
@@ -371,7 +371,7 @@ async function linearSync($: EngineInterface, r: AutoRecord, force = false): Pro
       }
     }
   }
-  for (const line of got.lines) await appendQueue($, r.root, line)
+  for (const line of got.lines) await appendQueueLine($, r.root, line)
   if (got.lines.length > 0) await tell($, r, `Linear: ${got.lines.length} changed issue(s) queued as milestones`)
   // A failing sync is told once, when it starts failing.
   if (got.sync.error !== undefined && r.linear.error === undefined) await tell($, r, `Linear sync failed: ${got.sync.error}; retried every ${SYNC_MS / 60_000} min`)
@@ -926,14 +926,9 @@ async function hold($: EngineInterface, r: AutoRecord, item: ShipItem, note: str
 // its branch, so it is let go. A planned one (`:: pr:`) has its work carried onto a goal
 // branch built from the PR's head, as before 1.25.0; one the person asked for is told back.
 // Not a hold: it neither counts toward the circuit breaker nor stops the run.
-export function carryLine(item: Pick<ShipItem, 'goal' | 'pr' | 'check' | 'headRef'>, why: string, remote: string): string {
-  const cause = why.replace(/\s+/g, ' ').slice(0, 160)
-  return `- [ ] Carry PR #${item.pr ?? '?'}'s work onto this branch and make it pass (${cause}): ${item.goal.slice(0, 200)} :: check: ${item.check ?? 'true'} :: base: ${remote}/${item.headRef}`
-}
-
 async function dropAdopted($: EngineInterface, r: AutoRecord, item: ShipItem, why: string, repo: string[]): Promise<{ r: AutoRecord; item: ShipItem }> {
   const planned = item.adopted === 'plan' && r.remote !== LOCAL
-  if (planned) await appendQueue($, r.root, carryLine(item, why, r.remote))
+  if (planned) await appendQueueLine($, r.root, carryLine(item, why, r.remote))
   const body = planned
     ? `[auto-claude] This PR was adopted by an auto-claude run but cannot land as it is: ${why.slice(0, 400)}\n\nauto-claude does not push to branches it did not create, so its work is carried onto a new goal/* branch, which opens a PR of its own.`
     : `[auto-claude] Asked to merge this PR, but it cannot land as it is: ${why.slice(0, 400)}`
@@ -1341,7 +1336,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       const agentOwned = agentOwnedIn(next, ids)
       const evidence = noChange ? `Already met on ${r.defaultBranch}${sha !== '' ? ` (at ${sha})` : ''}, so no PR was opened and nothing was deployed: ${item.goal.slice(0, 160)}` : `Merged ${landed}${sha !== '' ? ` (${r.defaultBranch} at ${sha})` : ''}: ${item.goal.slice(0, 160)}`
       const done = await onMerged($, next.linear, ids, evidence, { remaining, agentOwned })
-      for (const line of done.lines) await appendQueue($, r.root, line)
+      for (const line of done.lines) await appendQueueLine($, r.root, line)
       next = { ...next, linear: done.sync }
     }
     const merged = update({ state: 'merged', note: undefined })
@@ -1363,13 +1358,8 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   // A fix goal on top of the milestone's branch; the loop picks it up next.
   const line = fixLine(item.goal, item.pr, failure, item.check, item.branch)
   const condition = parseQueue(line)[0]!.condition
-  await appendQueue($, r.root, line)
+  await appendQueueLine($, r.root, line)
   return { r: { ...r, fixes: { ...r.fixes, [condition]: item.headRef } }, item: update({ state: 'fixing', red, note: failure }) }
-}
-
-async function appendQueue($: EngineInterface, root: string, line: string): Promise<void> {
-  const queue = (await readText($, FILES(root).queue)) ?? ''
-  await $.fs.write(FILES(root).queue, `${queue}${queue === '' || queue.endsWith('\n') ? '' : '\n'}${line}\n`)
 }
 
 async function deployAfter($: EngineInterface, r: AutoRecord, spec: DeploySpec, landed: string): Promise<AutoRecord> {
@@ -1391,7 +1381,7 @@ async function deployFailed($: EngineInterface, r: AutoRecord, spec: DeploySpec,
   const next: AutoRecord = { ...r, deployFails: fails, deployDue: true }
   if (fails >= MAX_DEPLOY_FAILS) return stopRun($, next, `${why}; ${fails} deploys failed in a row, so nothing more is merged on top of what is live`)
   const line = deployFixLine(spec.command, spec.smoke, why, refOf(r))
-  await appendQueue($, r.root, line)
+  await appendQueueLine($, r.root, line)
   await tell($, next, `${why}; a milestone that repairs the deploy goes first (deploy failure ${fails}/${MAX_DEPLOY_FAILS})`, 'attention')
   return { ...next, repair: parseQueue(line)[0]!.condition }
 }
@@ -1563,6 +1553,7 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
   const kick = r.linear === undefined ? {} : await linearKickoff($, r.root)
   // Changes a replan sees in the brief are covered by the lines it writes.
   if (kick.linear !== undefined && r.linear !== undefined) next = { ...next, linear: { ...kick.linear, followUps: r.linear.followUps } }
+  await noteQueuedDriverLines($, r.root)
   await writeRecord($, next)
   const text = replanText(next.round, check, `${ran.stdout}\n${ran.stderr}`, kick.brief, undefined, cutOff)
   $.clock.after(100, () => {
@@ -1622,7 +1613,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
   if (watch.outage !== undefined && !watch.turnActive && !untakenRetry(watch.outage, tookAt())) {
     if (retryDue(watch.outage, now)) {
       await setOutage($, { ...watch.outage, asked: now })
-      const verdict = validatePlan(await readText($, FILES(r.root).plan), await readText($, FILES(r.root).queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined)
+      const verdict = validatePlan(await readText($, FILES(r.root).plan), await readText($, FILES(r.root).queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined, await ownLines($, r.root))
       $.prompt.submit({ text: planNudgeText(Math.max(1, r.nudges ?? 0), MAX_NUDGES, verdict.ok ? [] : verdict.errors) }).catch(() => {})
     }
     await writeRecord($, { ...r, phaseAt: now })
@@ -1651,7 +1642,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
       if (first) await tell($, r, `the planning turn has been open ${openH} h with no plan accepted; the run stops in ${Math.round(((MAX_NUDGES - nudges + 1) * PLAN_NUDGE_MS) / 60_000)} min unless it ends or accepts one`, 'attention')
     } else if (nudges > 0) {
       const f = FILES(r.root)
-      const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined)
+      const verdict = validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined, await ownLines($, r.root))
       $.prompt.submit({ text: planNudgeText(nudges, MAX_NUDGES, verdict.ok ? [] : verdict.errors) }).catch(() => {})
     }
   }
@@ -1723,7 +1714,7 @@ async function unstack($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   const how = onto !== undefined ? `git rebase --onto ${refOf(r)} ${onto}` : `git rebase ${refOf(r)}`
   const failure = `it was built on a milestone that has since landed or been held, and does not rebase onto ${r.defaultBranch}; run ${how} and resolve the conflicts: ${out(rebased).slice(0, 120)}`
   const line = fixLine(item.goal, undefined, failure, item.check, item.branch)
-  await appendQueue($, r.root, line)
+  await appendQueueLine($, r.root, line)
   return { r: { ...r, fixes: { ...r.fixes, [parseQueue(line)[0]!.condition]: item.headRef } }, item: { ...rest, state: 'fixing', red: item.red + 1, note: failure, since: now } }
 }
 
@@ -1759,6 +1750,7 @@ async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> 
   if (plan === undefined || queue === undefined) return false
   const merged = r.ships.filter(s => s.state === 'merged').slice(-Math.max(mergesSince, 0)).map(s => s.goal.slice(0, 80))
   const next: AutoRecord = { ...r, phase: 'plan', review: { why, ...reviewSnapshot(plan, queue) }, kickoff: reviewText(why, mergesSince > 0 ? merged : [], refOf(r)), phaseAt: now, nudges: 0 }
+  await noteQueuedDriverLines($, r.root)
   await writeRecord($, next)
   await appendLog($, r.root, { event: 'plan-review', run: r.startedAt, why })
   await tell($, next, `plan review: ${why}; the next milestone starts once the plan is accepted again`)
@@ -2374,7 +2366,7 @@ async function standbyTick($: EngineInterface, r: AutoRecord): Promise<void> {
   if (due.includes('github')) {
     const g = await pollGithub($, r, standbyCfg.issueLabel)
     const got = eventLines(g.events, r.seen ?? {}, r.followUps ?? {})
-    for (const line of got.lines) await appendQueue($, r.root, line)
+    for (const line of got.lines) await appendQueueLine($, r.root, line)
     if (got.lines.length > 0 || g.error !== undefined) await appendLog($, r.root, { event: 'poll', source: 'github', queued: got.lines.length, ...(g.error !== undefined ? { error: g.error } : {}) })
     // A failing poll is told once, when it starts failing.
     if (g.error !== undefined && r.githubError === undefined) await tell($, r, `GitHub poll failed: ${g.error}; retried every ${standbyCfg.githubMs / 60_000} min`)
@@ -2946,6 +2938,7 @@ async function startCommand($: EngineInterface, hint: string, ciMode: string, bu
     $.clock.after(100, () => void tickNow?.())
     return `${replaced ?? ''}auto-claude building the queue in ${root}: one worktree per pending line, judged by its check; nothing is pushed, merged or deployed.${clearedNote(stop)}`
   }
+  await noteQueuedDriverLines($, root)
   const text = kickoffText(hint, refOf({ remote, defaultBranch }), remote === LOCAL, deploy?.command, kick.brief)
   $.clock.after(100, async () => {
     await ensureUltracode($, r)
@@ -2962,7 +2955,7 @@ async function startCommand($: EngineInterface, hint: string, ciMode: string, bu
 
 async function stallFacts($: EngineInterface, r: AutoRecord): Promise<StallFacts> {
   const f = FILES(r.root)
-  const planErrors = r.phase === 'plan' ? ((v => (v.ok ? [] : v.errors))(validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined))) : []
+  const planErrors = r.phase === 'plan' ? ((v => (v.ok ? [] : v.errors))(validatePlan(await readText($, f.plan), await readText($, f.queue), firstPlan(r), r.deploy?.source === 'file', r.review !== undefined, await ownLines($, r.root)))) : []
   const now = await $.clock.now()
   const current = (await readLoop($, r.root))?.current
   const quietMs = current === undefined ? undefined : quietFor(now, current.startedAt)
@@ -3930,7 +3923,7 @@ export const register: Register = (on, options) => {
     const fixed = r.deploy?.source === 'file'
     const planNow = await readText($, f.plan)
     const queueNow = await readText($, f.queue)
-    const verdict = validatePlan(planNow, queueNow, firstPlan(r), fixed, r.review !== undefined)
+    const verdict = validatePlan(planNow, queueNow, firstPlan(r), fixed, r.review !== undefined, await ownLines($, r.root))
     const changed = r.review === undefined ? [] : reviewChanges(r.review, planNow, queueNow)
     const errors = [...(verdict.ok ? [] : verdict.errors), ...changed]
     if (!verdict.ok || errors.length > 0) return { result: `Not ready; fix and call ${READY_TOOL} again:\n- ${errors.join('\n- ')}` }
@@ -3976,9 +3969,15 @@ export const register: Register = (on, options) => {
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
     if (r === undefined || !r.on) return { result: `No auto-claude run is on; /${COMMAND} start first.` }
     // Only a run still being planned: one under way finishes through its final check.
-    if (r.phase !== 'plan' || r.round !== 1) return { result: `Only a run being planned can end this way (phase ${r.phase}, round ${r.round}).` }
+    if (r.phase !== 'plan') return { result: `Only a run being planned can end this way (phase ${r.phase}).` }
+    if (r.review !== undefined) return { result: `A plan review does not end the run: remove the pending lines that are not worth building, then call ${READY_TOOL}; the final check decides whether the run is done.` }
     if (reason === '') return { result: 'reason is required: what is left and why it needs the person.' }
-    await stopRun($, r, `nothing worth a run is left without the person: ${reason}`, 'done')
+    const why = `nothing worth a run is left without the person: ${reason}`
+    if (r.round > 1) {
+      await stopRun($, r, why)
+      return { result: 'The run stopped: its final check still fails and nothing is left to build without the person. Tell the person in two or three lines what is left for them and why, then end the turn.' }
+    }
+    await stopRun($, r, why, 'done')
     return { result: 'The run ended as done. Tell the person in two or three lines what is left for them and why, then end the turn.' }
   })
 

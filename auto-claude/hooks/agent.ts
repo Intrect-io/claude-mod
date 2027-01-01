@@ -66,6 +66,10 @@ export function untagged(text: string): string {
   return text.replace(/\[/g, '(').replace(/\]/g, ')')
 }
 
+export function sessionLine(identifier: string, text: string, branch?: string): string {
+  return `- [ ] [${identifier}] what the person asked in the Linear session is done: ${text}${branch !== undefined ? ` :: base: ${branch}` : ''}`
+}
+
 export function agentLine(identifier: string, title: string, again = false): string {
   return `- [ ] [${identifier}] ${cleanTitle(untagged(title), 90)}: what Linear ${identifier} asks (delegated to auto-claude${again ? ' again' : ''}) is resolved on this branch`
 }
