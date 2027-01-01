@@ -75,7 +75,10 @@ async function self($: EngineInterface, root: string): Promise<string> {
   return me === '' ? '' : `${me}\n${loadId}`
 }
 async function holderOf($: EngineInterface, root: string, dir: string): Promise<Holder> {
-  const [, held = '', load = ''] = ((await readText($, `${dir}/owner`)) ?? '').split('\n')
+  const owner = await readText($, `${dir}/owner`)
+  const beingMade = owner === undefined
+  if (beingMade) return 'alive'
+  const [, held = '', load = ''] = owner.split('\n')
   const pid = /^\d+(?= )/.exec(held)?.[0]
   if (pid === undefined) return 'unknown'
   const me = await self($, root)
@@ -88,6 +91,7 @@ export type Lock = { claim: Claim; token?: string }
 export async function lockDir($: EngineInterface, root: string, name: string, staleMin: number, waitMs = 0, free: (holder: Holder) => Promise<boolean> = async holder => holder === 'gone'): Promise<Lock> {
   const dir = lockPath(root, name)
   const until = (await $.clock.now()) + waitMs
+  const me = await self($, root)
   for (;;) {
     let got = await claimDir($, root, dir)
     if (got === 'held') {
@@ -101,7 +105,7 @@ export async function lockDir($: EngineInterface, root: string, name: string, st
     if (got === 'got') {
       const token = `${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
       // Without its token the lock is still held; its unlock then removes it unchecked.
-      const kept = await $.fs.write(`${dir}/owner`, `${token}\n${await self($, root)}\n`).then(() => true, () => false)
+      const kept = await $.fs.write(`${dir}/owner`, `${token}\n${me}\n`).then(() => true, () => false)
       return kept ? { claim: 'got', token } : { claim: 'got' }
     }
     if (got === 'error' || (await $.clock.now()) + LOCK_POLL_MS > until) return { claim: got }

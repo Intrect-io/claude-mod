@@ -55,23 +55,14 @@ const checkoutOf = (r: Pick<AutoRecord, 'root'>) => `${r.root}/worktrees/auto-de
 const jobOf = (r: Pick<AutoRecord, 'root'>) => `${r.root}/worktrees/auto-deploy.job`
 
 const EXITS_0_IF_A_PROCESS_WORKS_IN = 'd=$(cd "$1" 2> /dev/null && pwd -P) || d=$1; if [ -e /proc/self/cwd ]; then ls -l /proc/[0-9]*/cwd 2> /dev/null | grep -qF -- " -> $d"; elif command -v lsof > /dev/null; then lsof -a -d cwd -Fn 2> /dev/null | grep -qF -- "n$d"; else exit 2; fi; [ $? -eq 0 ] && exit 0 || exit 1'
-const LOOKS_WITHOUT_A_HOLDER = 3
-const LOCK_AGE_WITHOUT_A_HOLDER_MIN = 2
 
 function lockFree($: EngineInterface, r: AutoRecord): (holder: Holder) => Promise<boolean> {
-  let quiet = 0
   return async holder => {
     if (holder === 'alive') return false
     const job = jobOf(r)
     if (r.deployJob !== undefined && (await jobId($, job)) === r.deployJob.id) return true
     const works = (await run($, ['bash', '-c', EXITS_0_IF_A_PROCESS_WORKS_IN, '_', checkoutOf(r)], r.root, 30_000)).exitCode
-    if (works !== 1 || (await jobAlive($, r.root, job))) {
-      quiet = 0
-      return false
-    }
-    if (holder === 'gone') return true
-    const settled = await run($, ['find', lockPath(r.root, 'deploy'), '-maxdepth', '0', '-mmin', `+${LOCK_AGE_WITHOUT_A_HOLDER_MIN}`], r.root, 15_000)
-    return settled.stdout.trim() !== '' && ++quiet >= LOOKS_WITHOUT_A_HOLDER
+    return works === 1 && !(await jobAlive($, r.root, job))
   }
 }
 

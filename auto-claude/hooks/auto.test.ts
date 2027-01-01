@@ -6219,7 +6219,7 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
   // deployMerged on a host of its own: atomic mkdir, a deploy command that answers when let
   // go, and a clock whose sleeps resolve only when the test moves it.
   function host() {
-    const h = { now: 0, runs: [] as string[], dirs: new Set<string>(), stale: new Set<string>(), files: new Map<string, string>(), sleeps: [] as Array<{ at: number; go: () => void }>, release: () => {}, jobs: new Set<string>(), me: '100 began', processes: new Set(['100']), working: false, settled: new Set<string>(), nowS: () => String(Math.floor(h.now / 1000)) }
+    const h = { now: 0, runs: [] as string[], dirs: new Set<string>(), stale: new Set<string>(), files: new Map<string, string>(), sleeps: [] as Array<{ at: number; go: () => void }>, release: () => {}, jobs: new Set<string>(), me: '100 began', processes: new Set(['100']), working: false, nowS: () => String(Math.floor(h.now / 1000)) }
     const hold = new Promise<void>(resolve => {
       h.release = resolve
     })
@@ -6256,7 +6256,7 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
             h.stale.delete(from)
             for (const f of [...h.files.keys()]) if (f.startsWith(`${from}/`)) h.files.delete(f)
           }
-          if (cmd === 'find') return { ...res(0), stdout: (argv.at(-1) === '+2' ? h.settled : h.stale).has(String(arg)) ? `${arg}\n` : '' }
+          if (cmd === 'find') return { ...res(0), stdout: h.stale.has(String(arg)) ? `${arg}\n` : '' }
           if (cmd === 'test' && arg === '-d') return res(h.dirs.has(String(argv[2])) ? 0 : 1)
           const script = String(argv[2])
           if (cmd === 'bash' && script.includes('nohup bash')) {
@@ -6427,20 +6427,24 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     expect(h.dirs.has(LOCK_DIR)).toBe(true)
   })
 
-  test('a lock an earlier version left names nobody: it is free once nothing has run in its checkout for three looks (1.87.0)', async () => {
+  test('a lock an earlier version left names nobody: it is free at once when nothing runs in its checkout, and not before (1.87.0)', async () => {
     const { h, $, advance } = host()
     left(h, '1798830000000-123')
     h.release()
-    h.settled.add(LOCK_DIR)
-    h.working = true
     const got = deployMerged($, R, SPEC)
-    await advance(30_000)
-    h.working = false
-    await advance(20_000)
-    expect(commands(h)).toBe(0)
-    await advance(12_000)
-    expect((await got).kind).toBe('ok')
+    await advance(0)
     expect(commands(h)).toBe(1)
+    await advance(2_000)
+    expect((await got).kind).toBe('ok')
+    left(h, '1798830000000-456')
+    h.working = true
+    const second = deployMerged($, R, SPEC)
+    await advance(30_000)
+    expect(commands(h)).toBe(1)
+    h.working = false
+    await advance(12_000)
+    expect((await second).kind).toBe('ok')
+    expect(commands(h)).toBe(2)
   })
 
   test('a deploy that was killed is made again once, then counts as failed (1.87.0)', async () => {
