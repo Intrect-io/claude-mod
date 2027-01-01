@@ -22,9 +22,11 @@ export function installedOf(json: string, name: string): Installed | undefined {
   return undefined
 }
 
-export function reloadDue(loaded: Loaded, installed: Installed | undefined): string | undefined {
-  if (installed === undefined) return undefined
-  if (trim(loaded.root) === installed.installPath || loaded.version === installed.version) return undefined
+// Claude Code loads a plugin of a folder marketplace from that folder, not from the installPath it records.
+export function reloadDue(loaded: Loaded, installed: Installed | undefined, inOwnFolder?: string): string | undefined {
+  if (installed === undefined || loaded.version === installed.version) return undefined
+  if (inOwnFolder === installed.version) return installed.version
+  if (trim(loaded.root) === installed.installPath) return undefined
   if (parent(loaded.root) !== parent(installed.installPath)) return undefined
   return installed.version
 }

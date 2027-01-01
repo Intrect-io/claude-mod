@@ -1879,6 +1879,16 @@ describe('the driving session reloads itself (1.60.0)', () => {
     expect(reloadDue({ version: '1.61.0', root: '/u/dev/claude-mod/auto-claude' }, installedOf(json('1.60.0'), 'auto-claude'))).toBeUndefined()
     expect(reloadDue({ version: '1.58.0', root: `${CACHE}/1.58.0` }, undefined)).toBeUndefined()
   })
+  test('a copy loaded in place is due when its own folder holds the installed version, not before (1.84.0)', () => {
+    const inPlace = { version: '1.58.0', root: '/u/dev/claude-mod/auto-claude' }
+    const at = installedOf(json('1.60.0'), 'auto-claude')
+    expect(reloadDue(inPlace, at, '1.60.0')).toBe('1.60.0')
+    expect(reloadDue(inPlace, at, '1.58.0')).toBeUndefined()
+    expect(reloadDue(inPlace, at, '1.61.0')).toBeUndefined()
+    expect(reloadDue(inPlace, at, undefined)).toBeUndefined()
+    expect(reloadDue(inPlace, installedOf(json('1.58.0'), 'auto-claude'), '1.60.0')).toBeUndefined()
+    expect(reloadDue({ version: '1.58.0', root: `${CACHE}/1.58.0` }, at, '1.58.0')).toBe('1.60.0')
+  })
 })
 
 describe('the builder can pace itself and report (1.51.0)', () => {

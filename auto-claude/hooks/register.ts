@@ -28,7 +28,7 @@ import { declinedText, failed, isOutage, outageText, retryDue, tellDue, untakenR
 import type { Declined, Outage } from './outage'
 import { agentMoment, agentSync, appendQueueLine, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, noteQueuedDriverLines, ownLines, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
-import type { Loaded } from './self'
+import type { Installed, Loaded } from './self'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
@@ -1768,6 +1768,7 @@ async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Prom
   const adopting = items.some(i => i.mark === ' ' && i.pr !== undefined)
   const next = nextPending(items, readyOf(r))
   if (next !== undefined) {
+    if (await updateWaits($, r)) return
     if (await startReview($, r)) return
     const at = startBase(r, next, refOf(r))
     if (at !== undefined) await startWanted($, r, at.base, at.stacked)
@@ -3557,15 +3558,40 @@ async function noteReloadSkipped($: EngineInterface, r: AutoRecord, from: string
   await appendLog($, r.root, { event: 'self-reload-skipped', from, to, why })
 }
 
+type Update = { to: string; installed: Installed; onDisk: string | undefined; due: string | undefined }
+async function selfUpdate($: EngineInterface): Promise<Update | undefined> {
+  if (loadedSelf === undefined) return undefined
+  const json = await $.fs.read(`${(await $.env.get('HOME')) ?? ''}/.claude/plugins/installed_plugins.json`).catch(() => undefined)
+  const installed = typeof json === 'string' ? installedOf(json, $.plugin.name) : undefined
+  if (installed === undefined || installed.version === loadedSelf.version) return undefined
+  const own = await $.fs.read(`${loadedSelf.root}/.claude-plugin/plugin.json`).catch(() => undefined)
+  const onDisk = typeof own === 'string' ? manifestVersion(own) : undefined
+  return { to: installed.version, installed, onDisk, due: reloadDue(loadedSelf, installed, onDisk) }
+}
+
+const UPDATE_MAX_POLLS = 4
+let updateHeld: { key: string; at: number } | undefined
+async function updateWaits($: EngineInterface, r: AutoRecord): Promise<boolean> {
+  const now = await $.clock.now()
+  if (r.started > r.finished || backgroundBusy(now) || (await readLoop($, r.root))?.current !== undefined) return false
+  const due = (await selfUpdate($))?.due
+  if (due === undefined || (await $.store.get(RELOAD_ASKED(await $.session.id())).catch(() => undefined)) === due) return false
+  const key = `${due}:${r.started}`
+  if (updateHeld?.key !== key) {
+    updateHeld = { key, at: now }
+    await appendLog($, r.root, { event: 'update-waits', from: loadedSelf?.version, to: due })
+  }
+  return now - updateHeld.at < UPDATE_MAX_POLLS * pollEvery
+}
+
 // The engine cancels a plugin's pending timers when it reloads (measured: eval/reload-probe.json).
 async function selfReload($: EngineInterface, r: AutoRecord, pollMs: number): Promise<boolean> {
   if (loadedSelf === undefined) return false
   const quiet = quietFor(await $.clock.now(), 0)
-  const json = await $.fs.read(`${(await $.env.get('HOME')) ?? ''}/.claude/plugins/installed_plugins.json`).catch(() => undefined)
-  const installed = typeof json === 'string' ? installedOf(json, $.plugin.name) : undefined
-  if (installed === undefined || installed.version === loadedSelf.version) return false
+  const update = await selfUpdate($)
+  if (update === undefined) return false
+  const { to, installed, due } = update
   const from = loadedSelf.version
-  const to = installed.version
   if (quiet === undefined) {
     await noteReloadSkipped($, r, from, to, 'busy', 'the session is busy (a turn, judge, background job or commit is in flight)')
     return false
@@ -3574,7 +3600,6 @@ async function selfReload($: EngineInterface, r: AutoRecord, pollMs: number): Pr
     await noteReloadSkipped($, r, from, to, 'quiet', `the session has not been quiet for a whole poll (${pollMs} ms)`)
     return false
   }
-  const due = reloadDue(loadedSelf, installed)
   if (due === undefined) {
     const root = loadedSelf.root.replace(/\/+$/, '')
     const path = installed.installPath.replace(/\/+$/, '')
@@ -3582,7 +3607,7 @@ async function selfReload($: EngineInterface, r: AutoRecord, pollMs: number): Pr
     const [reason, why] = root === path
       ? ['same-path', 'the installed plugin is the one already loaded']
       : parent(root) !== parent(path)
-        ? ['other-cache', 'the installed plugin is in another cache directory']
+        ? ['other-copy', `this copy is loaded from ${root}, which holds ${update.onDisk ?? 'no version'}, not the installed one`]
         : ['not-due', 'the installed plugin is not a reload of the loaded one']
     await noteReloadSkipped($, r, from, to, reason, why)
     return false
@@ -3715,6 +3740,7 @@ export const register: Register = (on, options) => {
     })
     // A fresh load knows nothing of the turns before it: quiet counts from now.
     planSeen = undefined
+    updateHeld = undefined
     checkIn = parseCheck(await $.store.get(CHECK(await $.session.id())).catch(() => undefined))
     Object.assign(watch, { outage: await keptOutage($), lastTurnStartAt: undefined, turnActive: false, turnSince: undefined, lastToolAt: undefined, lastMainToolAt: undefined, lastTurnEndAt: undefined, judging: false, retryUntil: 0, backgroundSince: undefined, loadedAt: await $.clock.now() })
     // A reload while a workflow runs: the session still waits on it.
