@@ -381,5 +381,180 @@
     "detail": "The critical path now waits on the person: #1270's fix (goal/190, aa7e87a3) changes .github/workflows/ci.yml (suite reserve 25→35, job cap 58→68, step timeout 30→40), a built-in protected path, so it ",
     "disposition": "outside",
     "reason": "The wait is the protected path rule doing its work: goal/190 changes .github/workflows/ci.yml, which never merges unattended, so PR #1270 was labelled for the person at 2026-12-17T01:45:19Z and merged at 03:40:29Z after the person approved it. The cause it corrects to, load on vela that was not CI, is that host's."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-17T02:44:36Z",
+    "kind": "harness",
+    "detail": "The driver opened PR #1271 without the version:skip label that its plan line (goals.md line 17) names, and the issue events show it was never labelled. It then issued milestone #192 (\"the cause is fix",
+    "disposition": "open",
+    "reason": "Still open: register.ts still runs `gh pr create` with no --label (the merged 1.72.0, line 1060), so a fix-line PR can never carry the `version:skip` its plan line names, and the driver still issues a fix milestone (\"the cause is fixed on this branch\") for a label failure no branch can fix. A fix would pass the plan's version token (or version:skip for fix lines) to `gh pr create`, and treat a required label check that fails for lack of a label as the driver's to set."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-17T02:44:38Z",
+    "kind": "harness",
+    "detail": "PR #1270 (M4) got the auto-claude:needs-human label at 2026-12-17T01:45:17Z, after the person's approve attempt answered \"No PR waits for a person in this run\". It is OPEN CLEAN with green CI, so it n",
+    "disposition": "open",
+    "reason": "Still open: approveCommand asks awaitingHuman, which holds only the awaiting-human state, so a PR the diff judge held (state held, the needs-human label) makes the approve command answer that no PR waits for a person. A fix would count a held PR the run built as waiting for the person when the reason is a diff-judge hold, so the person's word can land it."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-17T04:00:21Z",
+    "kind": "harness",
+    "detail": "The plan review's auto_plan_ready refuses goals.md line 21 (\"The cause of PR #1272's failure …\"), a fix line auto-claude wrote itself, because it carries \":: base: goal/190-the-cause-of-pr-1270-s-fail",
+    "disposition": "open",
+    "reason": "Still open: validatePlan refuses every pending line with `:: base:` and no `:: after:` (plan.ts line 118), and fixLine and deployFixLine always write `:: base:`, so a plan review that leaves them word for word cannot pass auto_plan_ready. A fix would exempt a driver-written fix line, found by its own wording or by the run's record of the lines the driver appended, from that rule."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T04:54:20Z",
+    "kind": "harness",
+    "detail": "claude-mod run 3: planning \"Reminder 2/3 ... auto-plan.md is missing\" was enqueued at 2026-12-17T04:40:14Z while the planning turn was open (04:24:44Z to 04:48Z, tool calls throughout) and delivered a",
+    "disposition": "fixed",
+    "tests": [
+      "a planner still working for 88 min is neither reminded nor stopped; once its turn ends without a plan it is reminded (1.69.0)",
+      "a planning workflow that runs 148 min with no turn open draws no reminder; one that never returns stops the run within 7 h however often a Stop reports it (1.69.0)"
+    ],
+    "note": "Both halves: planNudgeDue counts an open turn, and a planning workflow whose background guard lapsed (the 148 min case) draws no reminder either. Evidence: transcript 37fdd447's queue operations and .claude/goal-loop.log line 876."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T06:01:12Z",
+    "kind": "environment",
+    "detail": "Milestone #152's check could not run: \"$.process.run(bash) aborted: still running after 600000ms\" (goal-loop.log retry 05:48:32Z). The host (10 cores) had load averages 72 to 123 from 05:51Z to 06:00Z",
+    "disposition": "open",
+    "reason": "Still open: the load is the host's, but the harness half is not fixed. loop.ts still reports a check cut at CHECK_TIMEOUT_MS to the builder as a failed attempt whose premise was refuted, and counts it as retry 1/2. A fix (loop.ts, a protected path) would name a timeout as a timeout and not count it as an attempt."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T06:01:13Z",
+    "kind": "task",
+    "detail": "Run 3's milestone checks and Final check run the auto-claude plugin suite twice (once for the (pass) count, once inside scripts/ci.sh, which also tests the other mods): about 6 min on a quiet host aga",
+    "disposition": "outside",
+    "reason": "A line a plan wrote wrong: this run's own Final check runs the auto-claude suite twice, once for the (pass) lines and once inside scripts/ci.sh, so it takes about 15 min at any load. 1.72.0 raised each attempt to 30 min, which makes that shape survive; one captured suite run for both clauses is a plan review's to write."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-17T06:09:26Z",
+    "kind": "harness",
+    "detail": "goals.md line 5 (M5, the UX scorecard) is marked [x], but its files are not on origin/main and no PR was ever opened for it. `gh pr list --state all --head goal/194-scripts-ux-scorecard-py-and-ev` and",
+    "disposition": "outside",
+    "reason": "vega-agent's own plan wrote the frozen-file clause that assumed line 5's files were on the default branch, while the driver's [x] means met on its branch and names that branch in its note. The run's state is the plan's, and whether [x] should mean landed is a design the person has not asked for."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-17T06:13:05Z",
+    "kind": "harness",
+    "detail": "PR #1272's only failed required check is `version-label` (\"This PR has no version:* label\"), and its label list is []. register.ts:1044 runs `gh pr create` with no --label, and fix lines (goals.md 18-",
+    "disposition": "open",
+    "reason": "Still open, both halves read whole from the session transcript: register.ts:1060 still creates PRs with no --label, and a fix line's `:: base:` is the milestone's goal branch, not the PR's headRef, so a fix built on another base is force-pushed onto the PR's head. A fix would label fix-line PRs version:skip and cut the fix worktree from the PR's headRef."
+  },
+  {
+    "repo": "vendy-kr",
+    "ts": "2026-12-17T07:49:33Z",
+    "kind": "environment",
+    "detail": "test/perf-bench.test.js hung once during `npm run verify` in worktrees/goal-57-the-company-host-dispatcher-no. Its esbuild child (--minify, reading stdin) sat at 0% CPU for 4+ minutes while load avera",
+    "disposition": "outside",
+    "reason": "An environment flake in vendy-kr's own verify: an esbuild child idled at 0% CPU under another session's load, and the rerun passed 1530/1530 in 82 s. Nothing in auto-claude runs that suite, and a step timeout for esbuild is vendy-kr's to add."
+  },
+  {
+    "repo": "de-artifact",
+    "ts": "2026-12-17T07:51:58Z",
+    "kind": "harness",
+    "detail": "The \"wait looks late\" prompt asks for a note under ## Decisions in .claude/auto-plan.md, but during a milestone both routes are refused: a shell append by the doc-budget rule (\"Edit the file instead\")",
+    "disposition": "open",
+    "reason": "Still open, and met again in claude-mod on 2026-12-18: both prompt texts (register.ts:1995 and loop.ts:749) still send the reader to ## Decisions in .claude/auto-plan.md, while the doc-budget rule refuses a shell append and the worktree rule refuses Edit during a milestone. A fix would say \"in your report\" during a milestone, or name the repository root as the place."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T07:59:54Z",
+    "kind": "environment",
+    "detail": "The machine is under load from another project's build (uptime load average 32.7 at 16:59 KST; `ps -Ao pcpu,comm -r` shows several rustc processes and a Virtualization.framework VM at 139% CPU). Miles",
+    "disposition": "outside",
+    "reason": "The host's load, from another project's rustc builds and a Virtualization.framework VM, is the person's machine and not auto-claude's. The check took 243 to 252 s at load 10 to 16, and 1.72.0 raised each attempt to 30 min, so this load no longer decides a round."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T08:07:33Z",
+    "kind": "harness",
+    "detail": "The kickoff of milestone #155 (\"this milestone has run 0.0 h\", so composed at its start, 07:03:23Z) opened a turn at about 08:07Z, right after .claude/goal-loop.log recorded #155 as met (08:07:06Z) an",
+    "disposition": "fixed",
+    "tests": [
+      "a kickoff that reaches the session after its milestone was met, with nothing current, is told so and writes nothing in its worktree (1.67.0)"
+    ],
+    "note": "1.67.0 landed before this event was read: the kickoff that opened a turn and changed nothing is the case its test pins, and goal/155 stayed at 0d9a2bf with a clean tree."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T08:32:33Z",
+    "kind": "harness",
+    "detail": "The comment pass of fix milestone #156 listed two comment lines of auto-claude/types/index.d.ts as added by this branch; they came with main's 40fa596 (#144, 1.70.0), which the rebase onto origin/main",
+    "disposition": "fixed",
+    "tests": [
+      "a branch rebased off the commit it started at lists only what it adds over the default ref (1.68.0)",
+      "a branch that merged the default ref in lists only its own lines too (1.68.0)"
+    ],
+    "note": "The comment pass reads from branchStart, which falls back to HEAD's merge-base with the default ref when the recorded base is no longer an ancestor (1.68.0), so main's 40fa596 lines are not listed as the branch's."
+  },
+  {
+    "repo": "vendy-kr",
+    "ts": "2026-12-17T08:49:57Z",
+    "kind": "environment",
+    "detail": "goal/59 branch is based on goal/57 and lacks goal/58's fix, so test/vendy-period-index.test.js \"a collected row stores its month tag\" fails ~3% of verify runs (random HMAC tag containing \"2026\"). It f",
+    "disposition": "outside",
+    "reason": "vendy-kr's own goal/59 branch is based on goal/57 and lacks goal/58's fix, and the roughly 3% failure is a random HMAC tag holding 2026 in that repository's test. Rebuilding or rebasing that branch is that run's to do, not this driver's."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T09:09:33Z",
+    "kind": "environment",
+    "detail": "Milestone #157's check overran the driver's 600 s limit under load from another project: bash /tmp/run3-plan/m157-check.sh took 867 s and exited 1 with the load average at 52 rising to 175 (uptime 17:",
+    "disposition": "open",
+    "reason": "Still open for the same harness half as 06:01:12Z: loop.ts counts a check cut at its 600 s as a failed attempt, and ci.sh's four Linear sync tests failed at 5.0 to 5.4 s under the load, which is the host's, not the branch's. A fix in loop.ts would name a timeout as the host's load and not spend an attempt."
+  },
+  {
+    "repo": "vega-agent",
+    "ts": "2026-12-17T10:36:51Z",
+    "kind": "harness",
+    "detail": "auto_plan_ready refuses the plan review with 'milestones take no \":: base:\"' for the driver-written fix line \"The cause of PR #1275's failure ...\" (.claude/goals.md line 25, ':: base: goal/200-web-sta",
+    "disposition": "open",
+    "reason": "Still open: the same validatePlan rule (plan.ts line 118) refuses the plan review over a driver-written fix line that carries `:: base:`, which the review instructions require to be left word for word. A fix would let the review pass when the only offending lines are ones the driver appended, which the run's record of fixes already names."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T11:41:10Z",
+    "kind": "harness",
+    "detail": "Run 3's Final check was cut off at the driver's 600 s limit (\"$.process.run(bash) aborted: still running after 600000ms\", register.ts finalRun) and counted as a failed check: round 1 ended as \"the fin",
+    "disposition": "fixed",
+    "tests": [
+      "the final check runs as a job of its own and its output reaches the replan (1.72.0)",
+      "a final-check job cut at its limit is restarted with no round spent (1.72.0)"
+    ],
+    "note": "1.72.0 starts the Final check as a detached job with its output and exit in files, stops it whole at its 30 min limit, restarts it up to three times with no round spent, and says \"cut off at its limit\" in the notice and the replan prompt."
+  },
+  {
+    "repo": "de-artifact",
+    "ts": "2026-12-17T12:18:08Z",
+    "kind": "task",
+    "detail": "This kickoff asks me to fix the cause of PR #664's CI failure on worktree 399, but #664's head is goal/397's branch (00625b39), not 399's. 399's branch is checked out here but was never pushed, so #66",
+    "disposition": "open",
+    "reason": "Still open: the kickoff and the fix line name a milestone's own branch as `:: base:`, while the PR being repaired has another branch as its head, so the builder is placed in a worktree whose commits are not the PR's. A fix would carry the PR's headRef into the fix line's base and the kickoff's worktree."
+  },
+  {
+    "repo": "de-artifact",
+    "ts": "2026-12-17T12:18:33Z",
+    "kind": "harness",
+    "detail": "The advisor tool this milestone's kickoff requires (\"call it twice\") is not available in this session: calling it returns \"No such tool available: advisor\". Earlier turns of this session used it. Proc",
+    "disposition": "open",
+    "reason": "Known limitation, not fixed: plan.ts reads the advisor from the advisorModel setting and from a step that called it, so a session whose engine serves no advisor still gets the \"call it twice\" rule, as happened again in claude-mod on 2026-12-18. A fix would include the rule only after a step shows the tool, or when the settings name a model the engine serves."
+  },
+  {
+    "repo": "claude-mod",
+    "ts": "2026-12-17T12:31:59Z",
+    "kind": "harness",
+    "detail": "Run 3 was stopped at 2026-12-17T12:03:47Z (\"no plan was accepted after 3 reminders\") while its round 2 planning turn was open and at work since 11:03:28Z: reminders were queued at 11:18:46Z, 11:33:46Z",
+    "disposition": "open",
+    "reason": "Not fixed by 1.69.0 alone, because the code that sent those reminders was from before it: the run needs a reload to happen. 1.72.0 makes the next occurrence readable, since .claude/auto-claude.on names the loaded version and a skipped reload logs one self-reload-skipped event with from, to and why; the cause of a reload that never happens is still unknown."
   }
 ]

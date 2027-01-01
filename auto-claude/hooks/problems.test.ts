@@ -107,4 +107,32 @@ describe('the problems scan (problems)', () => {
     expect(said.every(s => s.length >= 40)).toBe(true)
     expect(new Set(said).size).toBe(20)
   })
+  test('the ledger holds the 20 problems reported after that up to 2026-12-17T12:33:00Z: the Final check cut fixed by (1.72.0) tests, the earlier fixes left to their own versions, the harness halves still open and each with what would fix it (problems)', () => {
+    const inRound2 = LEDGER.filter(p => Date.parse(p.ts) > Date.parse('2026-12-17T02:17:00Z') && Date.parse(p.ts) <= Date.parse('2026-12-17T12:33:00Z'))
+    expect(inRound2).toHaveLength(20)
+    const at = (repo: string, ts: string) => inRound2.find(p => p.repo === repo && p.ts === ts)
+    const cut = at('claude-mod', '2026-12-17T11:41:10Z')
+    expect(cut?.disposition).toBe('fixed')
+    expect(cut?.tests?.length).toBeGreaterThan(0)
+    expect(cut?.tests?.every(t => t.endsWith('(1.72.0)'))).toBe(true)
+    // The planning reminder of 04:54:20Z: only what its own case reports (a turn that is open, and
+    // the workflow whose background guard lapsed), so 1.69.0's tests are named and no other.
+    const reminder = at('claude-mod', '2026-12-17T04:54:20Z')
+    expect(reminder?.disposition).toBe('fixed')
+    expect(reminder?.tests?.every(t => t.endsWith('(1.69.0)'))).toBe(true)
+    // The run stopped while its planner worked is not fixed by a test: it needs the reload itself.
+    expect(at('claude-mod', '2026-12-17T12:31:59Z')?.disposition).toBe('open')
+    expect(at('claude-mod', '2026-12-17T12:31:59Z')?.reason).toContain('self-reload-skipped')
+    // A milestone check cut at loop.ts's 600 s is not 1.72.0's to fix: its harness half stays open.
+    for (const ts of ['2026-12-17T06:01:12Z', '2026-12-17T09:09:33Z']) {
+      expect(at('claude-mod', ts)?.disposition).toBe('open')
+      expect(at('claude-mod', ts)?.reason).toContain('loop.ts')
+    }
+    // The two earlier fixes name their own version's passing tests.
+    expect(at('claude-mod', '2026-12-17T08:07:33Z')?.tests?.every(t => t.endsWith('(1.67.0)'))).toBe(true)
+    expect(at('claude-mod', '2026-12-17T08:32:33Z')?.tests?.every(t => t.endsWith('(1.68.0)'))).toBe(true)
+    const said = inRound2.map(p => p.reason ?? p.note ?? '')
+    expect(said.every(s => s.length >= 40)).toBe(true)
+    expect(new Set(said).size).toBe(20)
+  })
 })
