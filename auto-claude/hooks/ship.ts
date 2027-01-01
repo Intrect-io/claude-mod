@@ -545,7 +545,7 @@ function ciBlind(item: Pick<ShipItem, 'since' | 'rerunAt' | 'ciBlindAt'>, now: n
 // undefined.
 export function ciStuck(r: Pick<AutoRecord, 'ships'>, now: number): { pr?: number; minutes: number } | undefined {
   const item = inFlight(r.ships)
-  if (item?.state !== 'ci' || item.note !== undefined) return undefined
+  if (item?.state !== 'ci' || item.note !== undefined || item.checking !== undefined) return undefined
   const from = item.rerunAt ?? item.since
   if (now - item.since < CI_MAX_MS && (now - from < CI_STUCK_MS || ciMoving(item, now) || ciBlind(item, now))) return undefined
   return { pr: item.pr, minutes: Math.round((now - item.since) / 60_000) }

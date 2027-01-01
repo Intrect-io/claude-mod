@@ -87,8 +87,9 @@ async function deployLocked($: EngineInterface, r: AutoRecord, spec: DeploySpec,
     if (end.kind === 'lost') return 'lost'
     taken = end.kind === 'taken'
     if (end.kind === 'taken') return { kind: 'skipped', why: 'another driver has taken the deploy over', busy: true }
-    if (end.kind === 'done') return withKnown({ kind: 'ok' })
-    return withKnown({ kind: 'failed', why: `${end.step === 'smoke' ? `the smoke check \`${spec.smoke}\`` : `\`${spec.command}\``} ${end.why}` })
+    if (end.kind !== 'failed' && end.kind !== 'cut') return withKnown({ kind: 'ok' })
+    const how = end.kind === 'failed' ? `exited ${end.ran.exitCode}` : `did not finish in ${end.afterMin} min and was stopped`
+    return withKnown({ kind: 'failed', why: `${end.step === 'smoke' ? `the smoke check \`${spec.smoke}\`` : `\`${spec.command}\``} ${how}: ${out(end.ran)}` })
   }
   const had = r.deployJob
   let lost = had?.lost ?? 0

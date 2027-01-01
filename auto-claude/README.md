@@ -587,6 +587,18 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## A check that was cut did not fail (1.89.0)
+
+Before a milestone lands, its check runs once more in a fresh checkout. That run had the 10 minutes one process may take, and a cut counted as a failure: a fix milestone opened for work that had nothing to fix, and a third cut held it. It happened three times in the runs of one machine, each on a loaded host, with a check that had passed in the builder's worktree minutes before.
+
+- **The check is a job** (`worktrees/auto-verify.job`), like the final check and the deploy. It may take 30 minutes. A tick watches it for a minute and leaves it; the next tick, in whatever driver, goes on watching. Other PRs and waits are looked at meanwhile. One check runs at a time.
+- **Cut off or killed is no verdict.** One that reached its limit, lost its process, or ended by SIGKILL or SIGTERM (exit 137 or 143, as the out-of-memory killer leaves it) runs again, and the person is told. No fix milestone opens and nothing counts against the work. After the third time the milestone is held with that reason.
+- **The diff judge's second run**, with the tests restored from the base, is the same kind of job with two tries, since old tests may hang on new code every time. If it never finishes, the judge reads that it gave no result.
+- **An error is still an error.** A check that exits with one opens a fix milestone as before.
+- A run that is stopped stops its check.
+
+Measured with real sessions where the limit is cut to 12 s and the check needs 20 s in the fresh checkout, once or every time: before, 3 of 4 milestones landed after 3 fix milestones for nothing. 1.89.0: 4 of 4, and none.
+
 ## A PR is judged at its newest head (1.88.0)
 
 For some seconds after a push GitHub still answers for the head before it. A fix was pushed, the driver asked for the checks at once, and read the old head's failure as the new one's. Of 20 fix milestones that opened a second time for the same PR in the runs of one machine, 13 opened within 0.2 min of the fix before, which no CI can do. Each such failure also counted toward the three after which a milestone is held, so finished work was dropped.
@@ -709,7 +721,7 @@ Measured with live builders (Sonnet 5.6, a real `claude -p` session per case, 20
 
 ## A check's time limit (1.76.0)
 
-A milestone's check runs the real thing, and a real suite is slow: one takes about 540 s with the machine to itself (2026-12-24), so any load pushes it past the 10-minute limit and the milestone loses a turn. The limit cannot simply be raised: the engine refuses a `process.run` longer than 10 minutes (`init.timeoutMs is a whole number of ms, 1 to …`), which is why the final check runs as a job of its own instead (1.72.0). Since 1.76.0 the loop, the fresh checkout before a landing and the diff judge's base re-run take their ceiling from one constant, `CHECK_MS`, and a check that still cannot finish is recorded as `the check could not run (…)`. The retry prompt now says that instead of telling the model its premise had been refuted: a timeout refutes nothing, and the way out is to make the run fit the time, not to change what it proves. A milestone whose check cannot fit the limit needs the job-of-its-own path the final check has.
+A milestone's check runs the real thing, and a real suite is slow: one takes about 540 s with the machine to itself (2026-12-24), so any load pushes it past the 10-minute limit and the milestone loses a turn. The limit cannot simply be raised: the engine refuses a `process.run` longer than 10 minutes (`init.timeoutMs is a whole number of ms, 1 to …`), which is why the final check runs as a job of its own instead (1.72.0). Since 1.76.0 the loop, the fresh checkout before a landing and the diff judge's base re-run take their ceiling from one constant, `CHECK_MS`, and a check that still cannot finish is recorded as `the check could not run (…)`. The retry prompt now says that instead of telling the model its premise had been refuted: a timeout refutes nothing, and the way out is to make the run fit the time, not to change what it proves. Since 1.89.0 only the check at the builder's Stop has that limit; the one in the fresh checkout is a job of its own (below).
 
 ## Linear
 
