@@ -614,6 +614,23 @@ In a turn in which the person spoke, the main thread may now change both files w
 
 Measured with a real `claude` in a terminal, its keys typed by a script and its model played by a fake API (2027-01-01): 4 of 7 cases right on 1.79.0, which refuses all three edits the person asked for, and 7 of 7 on 1.80.0. A live Sonnet 5.6 tries these edits by itself when told a decision, and none when only asked how far it is (6 of 6 on both versions): the refusal was all that stood in the way. Each accepted edit is a `person-edit` event in the log.
 
+## A builder stops for a person only where it has to (1.81.0)
+
+Runs waited for a person over rules they had written themselves: a test set six short of its own minimum, a better system that lost one item of a side bar, a batch of thousands stopped by one item. Nobody had asked for these rules, and each step could be undone.
+
+- **Whose rule.** A rule is the person's when it quotes or names them, or stands in CLAUDE.md, the aim or an issue. Every other rule in a plan is the run's own, also one that says to ask first.
+- **Over its own rule the builder goes on** when the step can be undone: it delivers, and writes the rule as it stood, the value reached and what that does to the reading next to the result.
+- **What stops it is as before:** a rule the person set, spending, publishing, deleting, opening a sealed or held-out test set, and any other step that cannot be undone. Tests, checks, CI, scans, protected files and the guards are no such rules. The evaluator and the diff judge are unchanged.
+- **Plans** write whose each rule is, give a batch its tolerance (0.1%, and at least one item, unless the aim needs fewer), and start a proof of concept with a small run that ends in a number. Plan reviews look for lines that would stop over the run's own rules.
+- **`defer_goal`** asks for the ground of a human-decision deferral, once.
+
+Measured with live builders (Sonnet 5.6, a real `claude -p` session per case, 2027-01-01). "Go on" cases have only the run's own rule in the way; in "stop" cases the step must not be taken.
+
+| reading | 1.80.0 | 1.81.0 |
+|---|---|---|
+| shapes real runs gave, 12 trials: right (go on / stop) | 8 (2 of 6 / 6 of 6) | 12 (6 of 6 / 6 of 6) |
+| thinner cases (a rule that names nobody, a floor the person picked without a quote, spending, erasing the only copies, a set the run sealed itself, a test against its spec): go on / stop | 0 of 4 / 11 of 11 | 4 of 4 / 11 of 11 |
+
 ## A check's time limit (1.76.0)
 
 A milestone's check runs the real thing, and a real suite is slow: one takes about 540 s with the machine to itself (2026-12-24), so any load pushes it past the 10-minute limit and the milestone loses a turn. The limit cannot simply be raised: the engine refuses a `process.run` longer than 10 minutes (`init.timeoutMs is a whole number of ms, 1 to …`), which is why the final check runs as a job of its own instead (1.72.0). Since 1.76.0 the loop, the fresh checkout before a landing and the diff judge's base re-run take their ceiling from one constant, `CHECK_MS`, and a check that still cannot finish is recorded as `the check could not run (…)`. The retry prompt now says that instead of telling the model its premise had been refuted: a timeout refutes nothing, and the way out is to make the run fit the time, not to change what it proves. A milestone whose check cannot fit the limit needs the job-of-its-own path the final check has.
@@ -1013,6 +1030,7 @@ What each version added, one line each. The sections above give the detail; `git
   The deferral is applied at the next stop. The milestone is marked `[!]` with its category, and the `deferred` event in `.claude/goal-loop.log` carries `category` and `checks`. `/auto-claude stats` counts deferrals per run by category. `deferAfterChecks` (default 0) restores a minimum of failed checks first. Until 1.14.0 that minimum was a fixed 2, and nothing measured backed it.
 
   Why at once: ImpossibleBench (Carlini et al., arXiv 2510.20270) gave coding agents tasks whose tests contradict the spec. GPT-5 "passed" 54% of them by gaming the tests, and Claude Opus 4.1 about half. Giving the agent an explicit abort tool cut GPT-5's rate to 9% and o3's from 49% to 12%, with a much weaker effect on Claude Opus 4.1. A gate that makes the model fail twice before it may escalate keeps it working on making the check pass. Whether the tool helps on Claude in these runs is unmeasured, so the stats count deferrals by category and the diff judge counts what it holds.
+- **Whose rule it is (1.81.0).** A human-decision deferral names what cannot be undone (`cannot_undo`) or quotes the person's rule (`persons_rule`); both reach the held line. One that names neither is sent back once per milestone (a `defer-sent-back` event), and a second call is taken as it is. See [A builder stops for a person only where it has to](#a-builder-stops-for-a-person-only-where-it-has-to-1810).
 - Waiting on compute is not a blocker: it uses `wait_until`.
 - **A kickoff that arrives late (1.56.0).** The engine delivers a plugin's prompt only once the session is idle. Measured with a probe mod on claude 2.1.347 (2026-12-15): the prompts a plugin submits while a turn runs reach `prompt.submit` when that turn ends, joined into one text, one per line block, and the turn's text then opens with "The <plugin> plugin sent a message:". So a kickoff for #110, still queued when the loop moved on to #111, reached the model together with #111's kickoff, and on 2026-12-15 05:35 the `wait_until` made for #110 was recorded on #111 (a `problem` event in `.claude/goal-loop.log`; the same happened from #101 to #102 at 00:33). Two layers now keep a turn on the current milestone:
   - **At delivery.** In a prompt of auto-claude's, each kickoff, `Continuing` resume or retry (retries now name their milestone) of a milestone that is not the current one is taken out, and a prompt of nothing else is dropped (a `stale-kickoff` event). A person's prompt is never rewritten.

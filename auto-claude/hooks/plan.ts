@@ -2,6 +2,7 @@
 // start a run and replan it. The queue grammar is generated into ./queue.ts
 // from shared/queue.ts.
 
+import { OWN_RULE, PLAN_RULES, REVIEW_RULES } from './caution'
 import { parseQueue } from './queue'
 import type { QueueItem } from './queue'
 
@@ -210,6 +211,7 @@ export function kickoffText(hint: string, base: string, noRemote = false, fixedD
     ...deployRules(fixedDeploy),
     ...(linearBrief !== undefined ? [linearBrief] : []),
     `Then call mcp__auto-claude__${READY_TOOL}. It checks the files and starts the run: auto-claude builds each milestone in a worktree, pushes it, opens a PR, waits for CI, merges when green and deploys.`,
+    ...PLAN_RULES,
     'Nobody is watching: decide every choice yourself (the recommended or safest option), write each decision with its reason under ## Decisions, and ask only for credentials, payment or an irreversible step.',
     ...(noRemote ? [`This repository has no remote: each milestone lands in ${base} in this checkout, judged by its own check, with no PR and no CI. If the repository is empty or nearly so, make the first milestone its scaffold (README, manifest, test setup, one passing test) with a check that proves it runs.`] : []),
   ].join('\n')
@@ -229,6 +231,7 @@ export function replanText(round: number, finalCheck: string, output: string, li
     cutOff
       ? 'Find what makes the check outlast the limit in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are): split the work, make it faster, or raise the limit only where the engine allows it. Do not plan lines that only scrape the output past the check. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).'
       : 'Find what is still missing for the goal in .claude/auto-plan.md and append new milestone lines to .claude/goals.md (leave done and blocked lines as they are). Do not plan lines that only scrape the failing output past the check: find why the plan fell short, plan each line to clear its gap with margin (the general case, not the one failing case), and hold its check to the Goal\'s top rung. Note the reason under ## Decisions. Keep the Deploy, Smoke check and CodeQL lines (change them only with a decision that says why).',
+    ...PLAN_RULES,
     ...(advisor ? [ADVISOR_RULE] : []),
     `Then call mcp__auto-claude__${READY_TOOL}; the run continues with them. Decide yourself; nobody is watching.`,
   ].join('\n')
@@ -278,6 +281,7 @@ export function reviewText(why: string, merged: readonly string[], defaultRef: s
     ...(merged.length > 0 ? [`   Merged since the last plan: ${merged.slice(-10).join('; ')}`] : []),
     '2. Attack the premise of the pending lines: do they still lead to the Goal? Did what merged change what the rest needs? Is a line drifting from the aim, now unneeded, or missing something the Goal needs?',
     '   Then climb: is a pending line aimed lower than the Goal\'s top rung, or below what the merged work showed is possible (read the "next rung" notes in the commit messages)? Raise it the way the plan climbed: name a case the Goal\'s own words imply and the command that runs it against the real thing, run that command on the default branch first, and raise the line\'s end state and check only for a case it fails (one the default branch already survives is no raise). Ask the same of the raised line, and stop only where the next rise needs the person, or after 3 candidates in a row failed. Higher means further toward the Goal, never features it did not ask for: those you remove as drift.',
+    REVIEW_RULES,
     '3. Change only the pending lines in goals.md (edit, reorder, remove, add). Leave ## Goal where it stands, the Final check, Deploy, Smoke check and CodeQL lines, every done or blocked line, and every line auto-claude wrote (a fix line for a PR or a deploy) word for word and in its place; auto_plan_ready refuses a review that changes them.',
     '4. Under ## Decisions write one dated line: what you checked and what you changed, or "no change" and why; for a raised line, the command and what it printed on the default branch.',
     ...(advisor ? [ADVISOR_RULE] : []),
@@ -295,7 +299,7 @@ export const POLICY = [
   '- When you are waiting on something (CI, the next milestone, a merge), just end the turn: auto-claude carries on by itself and prompts you when there is work. Never end a turn asking the person to check status.',
   '- Waiting on compute (training, a cache build, a job you launched) is not a blocker and never a reason to defer: inside a milestone call mcp__auto-claude__wait_until with a shell command that exits 0 once it is done; in goals.md write `:: after: <command>` on the line. auto-claude polls it and resumes the work itself.',
   '- auto-claude sets each milestone as the goal itself: never call ProposeGoal or /goal during the run (a session goal would hold the loop).',
-  '- An irreversible step (deleting data, credentials, payment, a new public release) is never taken: call mcp__auto-claude__defer_goal with the reason instead.',
+  OWN_RULE,
   '- Linear issues named at the start of a milestone ("[AX-12] ...") are the driver\'s to move and comment on: read them, never change their state or comment on them, and never create Linear issues during a run (a new issue in the project becomes a milestone of this run).',
 ].join('\n')
 
