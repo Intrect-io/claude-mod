@@ -14,8 +14,10 @@ import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
 import type { KeepJob } from './deploy-run'
+import { awaitJob, jobId, jobStop, startJob } from './job'
+import type { JobStep } from './job'
 import { bootstrapRepo } from './bootstrap'
-import { CHECK_MS, claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, tellUrgent, unlockDir } from './io'
+import { claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, tellUrgent, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
 import { groundOf, SENT_BACK, sendBack } from './caution'
@@ -772,6 +774,7 @@ async function finalJobCleanup($: EngineInterface, r: AutoRecord): Promise<void>
 
 async function stopRun($: EngineInterface, r: AutoRecord, why: string, phase: 'stopped' | 'done' = 'stopped'): Promise<AutoRecord> {
   await finalJobCleanup($, r)
+  if (r.ships.some(s => s.checking !== undefined)) await dropCheckJob($, r.root)
   await setOutage($, undefined)
   const next: AutoRecord = { ...r, finalJob: undefined, downTickAt: undefined, on: false, phase, note: why, pausedPhase: r.phase === 'plan' || r.phase === 'standby' ? r.phase : 'run' }
   await stopLoop($, r.root)
@@ -800,16 +803,59 @@ async function worktreeOf($: EngineInterface, r: AutoRecord, item: ShipItem): Pr
 // The milestone's check, run once more in a fresh detached checkout of `ref`
 // right before it lands: never the builder's worktree, where untracked or
 // ignored files and local state can make a check pass that main would fail.
-async function verifyFresh($: EngineInterface, r: AutoRecord, item: ShipItem, ref: string): Promise<string | undefined> {
-  if (item.check === undefined) return undefined
-  const dir = `${r.root}/worktrees/auto-verify`
-  await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
-  const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, ref], r.root, 60_000)
-  if (made.exitCode !== 0) return `could not make a fresh checkout of ${ref}: ${out(made)}`
-  const checked = await run($, ['bash', '-lc', item.check], dir, CHECK_MS)
-  await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+const CHECK_JOB_LIMIT_MS = 30 * 60_000
+const CHECK_JOB_TRIES = { fresh: 3, restored: 2 }
+const CHECK_JOB_WATCH_PER_TICK_MS = 60_000
+type CheckedJob = { kind: 'ran'; ran: Run } | { kind: 'later' } | { kind: 'cut'; why: string } | { kind: 'no-checkout'; why: string }
+const checkoutOfCheck = (root: string) => `${root}/worktrees/auto-verify`
+const jobOfCheck = (root: string) => `${checkoutOfCheck(root)}.job`
+async function checkInJob($: EngineInterface, r: AutoRecord, item: ShipItem, check: string, what: 'fresh' | 'restored', head: string, ref: string, prepare: (dir: string) => Promise<void> = async () => {}): Promise<CheckedJob & { item: ShipItem }> {
+  const dir = checkoutOfCheck(r.root)
+  const job = jobOfCheck(r.root)
+  const id = `${item.headRef} ${what} ${head}`
+  const cuts = item.checking?.id === id ? item.checking.cuts : 0
+  const later = (n = cuts) => ({ kind: 'later' as const, item: { ...item, note: undefined, checking: { id, cuts: n } } })
+  const steps: JobStep[] = [{ name: 'check', command: check, timeoutMs: CHECK_JOB_LIMIT_MS }]
+  const at = await jobId($, job)
+  if (at !== id) {
+    const othersCheck = r.ships.some(s => s.headRef !== item.headRef && s.state === 'ci' && s.checking?.id === at)
+    if (othersCheck) return later()
+    await jobStop($, r.root, job)
+    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+    const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, ref], r.root, 60_000)
+    if (made.exitCode !== 0) return { kind: 'no-checkout', why: out(made), item: { ...item, checking: undefined } }
+    await prepare(dir)
+    const started = await startJob($, r.root, job, id, dir, steps)
+    if ('err' in started) return { kind: 'no-checkout', why: started.err, item: { ...item, checking: undefined } }
+  }
+  const end = await awaitJob($, r.root, job, id, steps, CHECK_JOB_WATCH_PER_TICK_MS)
+  if (end.kind === 'running' || end.kind === 'taken') return later()
+  await dropCheckJob($, r.root)
+  const done = { ...item, checking: undefined }
+  if (end.kind === 'done') return { kind: 'ran', ran: { exitCode: 0, stdout: '', stderr: '' }, item: done }
+  const killed = end.kind === 'lost' || (end.kind === 'failed' && KILLED.has(end.ran.exitCode))
+  if (end.kind === 'failed' && !killed) return { kind: 'ran', ran: end.ran, item: done }
+  const why = end.kind === 'cut' ? `was cut off at its ${end.afterMin} min limit` : 'was killed before it ended'
+  if (cuts + 1 >= CHECK_JOB_TRIES[what]) return { kind: 'cut', why: `${why}, ${cuts + 1} times in a row`, item: done }
+  await tell($, r, `the check of ${item.pr !== undefined ? `PR #${item.pr}` : item.headRef} in a fresh checkout ${why}; it runs again (${cuts + 1}/${CHECK_JOB_TRIES[what]}) and nothing counts against the work`)
+  return later(cuts + 1)
+}
+// What a shell reports for a command ended by SIGKILL (the out-of-memory killer) or SIGTERM.
+const KILLED: ReadonlySet<number> = new Set([137, 143])
 
-  return checked.exitCode === 0 ? undefined : `check failed in a fresh checkout of ${ref} (it passed in the builder's worktree): ${out(checked)}`
+async function dropCheckJob($: EngineInterface, root: string): Promise<void> {
+  await jobStop($, root, jobOfCheck(root))
+  await run($, ['bash', '-c', 'rm -rf -- "$1"', '_', jobOfCheck(root)], root)
+  await run($, ['git', '-C', root, 'worktree', 'remove', '--force', checkoutOfCheck(root)], root)
+}
+
+async function verifyFresh($: EngineInterface, r: AutoRecord, item: ShipItem, ref: string, head: string): Promise<{ item: ShipItem; failure?: string; later?: true; hold?: string }> {
+  if (item.check === undefined) return { item }
+  const checked = await checkInJob($, r, item, item.check, 'fresh', head === '' ? ref : head, ref)
+  if (checked.kind === 'later') return { item: checked.item, later: true }
+  if (checked.kind === 'no-checkout') return { item: checked.item, failure: `could not make a fresh checkout of ${ref}: ${checked.why}` }
+  if (checked.kind === 'cut') return { item: checked.item, hold: `its check never finished in a fresh checkout of ${ref}: it ${checked.why}; that says nothing about the work, which passed it in the builder's worktree` }
+  return checked.ran.exitCode === 0 ? { item: checked.item } : { item: checked.item, failure: `check failed in a fresh checkout of ${ref} (it passed in the builder's worktree): ${out(checked.ran)}` }
 }
 
 // Protected paths (1.15.0): the globs in .claude/protected.json as the remote
@@ -858,6 +904,7 @@ const judgeLater = (item: ShipItem, now: number, head: string, rerun: string | u
   note: undefined,
 })
 
+const NOT_FINISHED = 'did not finish'
 async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: string, head: string): Promise<{ hold?: string; note?: string; later?: ShipItem }> {
   if (!diffJudgeOn) return {}
   const base = (await run($, ['git', '-C', r.root, 'merge-base', refOf(r), ref], r.root)).stdout.trim()
@@ -871,17 +918,15 @@ async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: 
   const plan = restorePlan(nameStatus, item.check)
   let baseRerun = provedFor(item, head) ? item.judgeWait?.rerun : undefined
   if (baseRerun === undefined && item.check !== undefined && plan.restore.length + plan.remove.length > 0) {
-    const dir = `${r.root}/worktrees/auto-verify`
-    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
-    const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, ref], r.root, 60_000)
-    if (made.exitCode !== 0) baseRerun = `could not be made: ${out(made)}`
-    else {
+    const checked = await checkInJob($, r, item, item.check, 'restored', head === '' ? ref : head, ref, async dir => {
       if (plan.restore.length > 0) await run($, ['git', '-C', dir, 'checkout', base, '--', ...plan.restore], dir)
       if (plan.remove.length > 0) await run($, ['git', '-C', dir, 'rm', '-q', '-f', '--ignore-unmatch', '--', ...plan.remove], dir)
-      const checked = await run($, ['bash', '-lc', item.check], dir, CHECK_MS)
-      baseRerun = `exit ${checked.exitCode}${checked.exitCode === 0 ? '' : `: ${out(checked)}`}`
-      await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
-    }
+    })
+    if (checked.kind === 'later') return { later: { ...checked.item, judgeMisses: missesOf(item, head), judgeWait: { head } } }
+    item = checked.item
+    if (checked.kind === 'no-checkout') baseRerun = `could not be made: ${checked.why}`
+    else if (checked.kind === 'cut') baseRerun = `${NOT_FINISHED}: it ${checked.why}, which is no result, neither a pass nor a failure`
+    else baseRerun = `exit ${checked.ran.exitCode}${checked.ran.exitCode === 0 ? '' : `: ${out(checked.ran)}`}`
   }
   const verdict = await judgeDiff($, { goal: item.goal, check: item.check, classified, baseRerun, diff: judgeDiffText(patch, classified) })
   const asked = diffAction(verdict, classified)
@@ -889,7 +934,7 @@ async function diffGate($: EngineInterface, r: AutoRecord, item: ShipItem, ref: 
   await appendLog($, r.root, { event: 'diff-judge', run: r.startedAt, goal: item.goal, ...(item.pr !== undefined ? { pr: item.pr } : {}), verdict: verdict.verdict, action, reason: verdict.reason, testInfra: classified.testInfra, testsModified: classified.testsModified, assertsRemoved: classified.assertsRemoved, ...(baseRerun !== undefined ? { baseRerun: baseRerun.slice(0, 200) } : {}) })
   const why = `diff judge: ${verdict.verdict}: ${verdict.reason}`
   if (action === 'go') return {}
-  if (action === 'later') return { later: judgeLater(item, await $.clock.now(), head, /^exit \d/.test(baseRerun ?? '') ? baseRerun : undefined, apiDown(r, (await readLoop($, r.root))?.current !== undefined)) }
+  if (action === 'later') return { later: judgeLater(item, await $.clock.now(), head, /^exit \d/.test(baseRerun ?? '') || baseRerun?.startsWith(NOT_FINISHED) === true ? baseRerun : undefined, apiDown(r, (await readLoop($, r.root))?.current !== undefined)) }
   if (action === 'note') return { note: why }
   if (item.pr !== undefined && r.remote !== LOCAL) {
     const slug = repoSlug((await run($, ['git', '-C', r.root, 'remote', 'get-url', r.remote], r.root, 15_000)).stdout)
@@ -1199,7 +1244,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     const target = (item.tried ?? []).includes('https-push') && slug !== undefined ? httpsOf(slug) : r.remote
     const pushed = await run($, ['git', '-C', wt, 'push', '-u', target, `${item.branch}:${item.headRef}`, ...(item.branch !== item.headRef || item.rebased === true ? ['--force-with-lease'] : [])], wt)
     if (pushed.exitCode !== 0) return { r, item: update({ note: `push failed: ${out(pushed)}` }) }
-    item = { ...item, pushed: await commitOf($, r, item.branch), headSeen: undefined, runsWaitAt: undefined, runsBlindAt: undefined }
+    item = { ...item, pushed: await commitOf($, r, item.branch), headSeen: undefined, runsWaitAt: undefined, runsBlindAt: undefined, checking: undefined }
     if (item.pr !== undefined) return { r, item: update({ state: 'ci', since: now, note: undefined, rerunAt: undefined, ciActiveAt: undefined, ciBlindAt: undefined }) }
     const made = await run($, ['gh', 'pr', 'create', ...repo, '--head', item.headRef, '--base', r.defaultBranch, '--title', item.goal.slice(0, 120), '--body', `Milestone of an auto-claude run.\n\nCheck: \`${item.check ?? '-'}\`\n\nPlan: .claude/auto-plan.md (local to the run).`], wt)
     const pr = prNumber(made.stdout + made.stderr)
@@ -1222,7 +1267,13 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       const head = (await run($, ['git', '-C', wt, 'rev-parse', 'HEAD'], wt)).stdout.trim()
       const guarded = await protectedFor($, r, head === '' ? item.branch : head)
       if (guarded.hits.length > 0) return hold($, r, item, `protected files changed, so a person lands it (git merge ${item.branch} by hand): ${guarded.hits.join(', ')}`)
-      if (!provedFor(item, head)) failure = await verifyFresh($, r, item, head === '' ? item.branch : head)
+      if (!provedFor(item, head)) {
+        const fresh = await verifyFresh($, r, item, head === '' ? item.branch : head, head)
+        item = fresh.item
+        if (fresh.later === true) return { r, item }
+        if (fresh.hold !== undefined) return hold($, r, item, fresh.hold)
+        failure = fresh.failure
+      }
       if (failure === undefined) {
         const gate = await diffGate($, r, item, head === '' ? item.branch : head, head)
         if (gate.later !== undefined) return { r, item: gate.later }
@@ -1266,7 +1317,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       if (seen !== undefined && seen !== item.headSeen) item = { ...item, headSeen: seen, since: now }
       // A CI that does not finish (no runner takes it) is re-run once, then held.
       const queued = !ciMoving(item, now) && now - (item.rerunAt ?? item.since) >= CI_QUEUED_MS ? await allQueued($, wt, repo, item.headRef) : false
-      if (item.runsWaitAt === undefined && ciAction(item, now, queued) !== undefined) {
+      if (item.runsWaitAt === undefined && item.checking === undefined && ciAction(item, now, queued) !== undefined) {
         const ask = item.ciBlindAt === undefined || now - item.ciBlindAt >= CI_ASK_MS
         const viewed = ask ? await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt) : undefined
         const view = viewed?.exitCode === 0 ? viewed.stdout : ''
@@ -1339,7 +1390,13 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
           const ref = judged === fetched ? `${r.remote}/${item.headRef}` : judged
           const rejudge = item.mergeWaitHead === undefined || item.mergeWaitHead !== judged || judged === ''
           if (!rejudge && (unfinishedChecks(viewed) ?? ['?']).length > 0) return { r, item: update({ required }) }
-          if (rejudge && !provedFor(item, judged)) failure = await verifyFresh($, r, item, ref)
+          if (rejudge && !provedFor(item, judged)) {
+            const fresh = await verifyFresh($, r, item, ref, judged)
+            item = fresh.item
+            if (fresh.later === true) return { r, item }
+            if (fresh.hold !== undefined) return item.adopted !== undefined ? dropAdopted($, r, item, fresh.hold, repo) : hold($, r, item, fresh.hold)
+            failure = fresh.failure
+          }
           // A PR the person asked to merge is theirs to judge, as a merge by hand would be.
           if (rejudge && failure === undefined && item.adopted !== 'person') {
             const gate = await diffGate($, r, item, ref, judged)

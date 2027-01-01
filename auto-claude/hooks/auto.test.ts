@@ -123,6 +123,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // file system makes them; undefined: every mkdir succeeds. Opt-in, as `gh pr create` names
     // every PR #7 here and the landed claim would read a second #7 as landed already.
     dirs: undefined as Set<string> | undefined,
+    // How the next check jobs end (1.89.0): an exit, 'hangs' (its files appear when a test writes
+    // them), or 'dies' without an exit. None left: as the check does.
+    checkJob: [] as Array<number | 'hangs' | 'dies'>,
+    checkJobAlive: false,
+    checkJobs: 0,
     // The deploy job (1.87.0) does not end: its files appear when a test calls deployEnds().
     deployHeld: false,
     deployEnds: () => {},
@@ -423,6 +428,27 @@ function world(on: On, store: Record<string, unknown> = {}) {
         w.files.set('/repo/worktrees/auto-final.job/exit', `${code}\n`)
       }
       return ok('4242\n')
+    }
+    // The check job (1.89.0): w.checkJob is how it ends.
+    if (e.argv[0] === 'bash' && a.endsWith('/worktrees/auto-verify.job')) {
+      const job = '/repo/worktrees/auto-verify.job'
+      if (a.includes('nohup bash')) {
+        const command = w.files.get(`${job}/check.sh`)?.trimEnd() ?? ''
+        w.runs.push(`bash -lc ${command}`)
+        w.checkJobs++
+        w.files.set(`${job}/check.began`, String(Math.floor(w.clock.now() / 1000)))
+        const end = w.checkJob.shift()
+        w.checkJobAlive = end === 'hangs'
+        if (end === undefined) w.files.set(`${job}/check.exit`, String(w.cmdExit.get(command) ?? w.freshExit ?? w.checkExit))
+        else if (typeof end === 'number') w.files.set(`${job}/check.exit`, String(end))
+        return ok('6161\n')
+      }
+      if (a.startsWith('bash -c rm -rf -- ')) {
+        w.checkJobAlive = false
+        for (const f of [...w.files.keys()]) if (f.startsWith(`${job}/`)) w.files.delete(f)
+      }
+      if (a.includes('kill -TERM')) w.checkJobAlive = false
+      return ok('', w.checkJobAlive || a.startsWith('bash -c rm -rf -- ') ? 0 : 1)
     }
     // The deploy job (1.87.0): its steps run here, as far as the run log and the exits go.
     if (e.argv[0] === 'bash' && a.includes('nohup bash') && a.endsWith('/worktrees/auto-deploy.job')) {
@@ -6631,6 +6657,128 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     expect(await got).toMatchObject({ kind: 'failed' })
     expect((await got as { why: string }).why).toContain('did not finish in 10 min and was stopped')
     expect(h.jobs.has(JOB)).toBe(false)
+  })
+})
+
+describe('the check in a fresh checkout is a job (1.89.0)', () => {
+  const JOB = '/repo/worktrees/auto-verify.job'
+  const fixes = (w: W) => parseQueue(w.files.get(GOALS) ?? '').filter(i => i.condition.startsWith('The cause of')).length
+  const ends = (w: W, code: number) => {
+    w.files.set(`${JOB}/check.exit`, String(code))
+    w.checkJobAlive = false
+  }
+  const ship = (w: W) => (w.store.get('auto:/repo') as { ships: Array<{ state: string; note?: string; red: number; checking?: { cuts: number } }> }).ships[0]!
+  const ticks = async (w: W, n: number) => {
+    for (let i = 0; i < n; i++) await w.clock.advance(TICK)
+  }
+
+  test('one that takes 25 min is watched over many ticks, started once, and the milestone lands; a reload in between changes nothing', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.checkJob = ['hangs']
+    await planned($, w)
+    await meet($, w)
+    await ticks(w, 20)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await ticks(w, 30)
+    expect(w.checkJobs).toBe(1)
+    expect(ship(w)).toMatchObject({ state: 'ci', red: 0 })
+    ends(w, 0)
+    await ticks(w, 4)
+    expect(ship(w).state).toBe('merged')
+    expect(ship(w).checking).toBeUndefined()
+    expect(w.checkJobs).toBe(1)
+    expect(fixes(w)).toBe(0)
+  })
+
+  test('one cut off at 30 min or killed runs again and opens no fix; the third time the milestone is held with that reason', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    w.checkJob = ['hangs', 137, 'dies']
+    await planned($, w)
+    await meet($, w)
+    await ticks(w, 50)
+    expect(w.checkJobs).toBe(1)
+    await ticks(w, 30)
+    expect(w.checkJobs).toBe(3)
+    const told = (part: string) => w.notifies.filter(n => n.includes(part)).length
+    expect(told('was cut off at its 30 min limit; it runs again (1/3) and nothing counts against the work')).toBe(1)
+    expect(told('was killed before it ended; it runs again (2/3)')).toBe(1)
+    expect(told('held: add() returns a+b: its check never finished in a fresh checkout')).toBe(1)
+    expect(ship(w)).toMatchObject({ state: 'held', red: 0 })
+    expect(ship(w).note).toContain('it was killed before it ended, 3 times in a row; that says nothing about the work')
+    expect(fixes(w)).toBe(0)
+  })
+
+  test('one that was killed once and passes the next time lands', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.checkJob = ['dies', 0]
+    await planned($, w)
+    await meet($, w)
+    await ticks(w, 3)
+    expect(ship(w).state).toBe('merged')
+    expect(fixes(w)).toBe(0)
+  })
+
+  test('one that exits with an error fails as before, also after a run that was killed', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.checkJob = [143, 1]
+    await planned($, w)
+    await meet($, w)
+    await ticks(w, 3)
+    expect(ship(w)).toMatchObject({ state: 'fixing', red: 1 })
+    expect(fixes(w)).toBe(1)
+  })
+
+  test('the diff judge is told that its second run did not finish, never that it failed', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.mergeBase = 'abc1234'
+    w.nameStatus = 'M\ttests/test_a.py\n'
+    w.patch = 'diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1 +1 @@\n-x\n+y\n'
+    w.checkJob = [0, 'dies', 137]
+    w.headSha = 'f'.repeat(40)
+    await planned($, w)
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "x", "met": true}], "met": true, "reason": "x"}', '{"verdict": "ok", "reason": "fine"}')
+    await $.classic.Stop(STOP)
+    await w.clock.advance(1_200)
+    await ticks(w, 5)
+    expect(w.checkJobs).toBe(3)
+    const judged = (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"event":"diff-judge"')).map(l => JSON.parse(l) as { baseRerun?: string })
+    expect(judged).toHaveLength(1)
+    expect(judged[0]!.baseRerun).toBe('did not finish: it was killed before it ended, 2 times in a row, which is no result, neither a pass nor a failure')
+    expect(ship(w).state).toBe('merged')
+  })
+
+  test('a run that is stopped stops its check', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.checkJob = ['hangs']
+    await planned($, w)
+    await meet($, w)
+    await ticks(w, 4)
+    expect(w.checkJobAlive).toBe(true)
+    await cmd($, 'stop')
+    expect(w.checkJobAlive).toBe(false)
+    expect(w.files.has(`${JOB}/id`)).toBe(false)
+  })
+
+  test('two PRs are checked one after the other: the second does not take the place of the first', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await planned($, w)
+    await meet($, w)
+    const rec = w.store.get('auto:/repo') as { ships: object[] }
+    const id = 'feat/x fresh tip-of-origin/feat/x'
+    w.store.set('auto:/repo', { ...rec, ships: [...rec.ships, { goal: 'PR #9', headRef: 'feat/x', branch: 'feat/x', check: 'true', state: 'ci', pr: 9, red: 0, since: w.clock.now(), adopted: 'plan', checking: { id, cuts: 0 } }] })
+    w.files.set(`${JOB}/id`, id)
+    w.files.set(`${JOB}/check.began`, String(Math.floor(w.clock.now() / 1000)))
+    w.checkJobAlive = true
+    w.checks = '[{"bucket":"pass"}]'
+    await ticks(w, 6)
+    expect(w.checkJobs).toBe(0)
+    expect(w.merged).toEqual([])
+    ends(w, 0)
+    await ticks(w, 4)
+    expect(w.merged.map(m => m.split(' ')[3])).toEqual(['9', '7'])
+    expect(w.checkJobs).toBe(1)
   })
 })
 

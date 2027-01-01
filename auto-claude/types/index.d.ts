@@ -57,6 +57,7 @@ export type ShipItem = {
   judgeAgainAt?: number
   // The commit whose own check passed and that waits only for the judge, with what the base's tests gave on it.
   judgeWait?: { head: string; rerun?: string }
+  checking?: { id: string; cuts: number }
   // awaiting-human: the protected files its diff touches.
   protectedFiles?: string[]
   // A PR the run did not build, shipped as it is (1.25.0): 'plan' for a queue

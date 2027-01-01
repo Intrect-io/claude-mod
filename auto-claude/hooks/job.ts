@@ -4,7 +4,7 @@ import { out, readText, run } from './io'
 import type { Run } from './io'
 
 export type JobStep = { name: string; command: string; timeoutMs: number }
-export type JobEnd = { kind: 'done' } | { kind: 'failed'; step: string; why: string } | { kind: 'lost' } | { kind: 'taken' }
+export type JobEnd = { kind: 'done' } | { kind: 'failed'; step: string; ran: Run } | { kind: 'cut'; step: string; afterMin: number; ran: Run } | { kind: 'lost' } | { kind: 'taken' } | { kind: 'running' }
 
 const POLL_MS = 2_000
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`
@@ -47,7 +47,7 @@ export async function jobAlive($: EngineInterface, root: string, dir: string): P
   return (await run($, ['bash', '-c', ALIVE, '_', dir], root, 15_000)).exitCode === 0
 }
 
-async function jobStop($: EngineInterface, root: string, dir: string): Promise<void> {
+export async function jobStop($: EngineInterface, root: string, dir: string): Promise<void> {
   if (!(await jobAlive($, root, dir))) return
   await run($, ['bash', '-c', 'pid=$(cat "$1/pid"); kill -TERM -- "-$pid" 2> /dev/null; sleep 2; kill -KILL -- "-$pid" 2> /dev/null; true', '_', dir], root, 30_000)
 }
@@ -56,7 +56,8 @@ async function printed($: EngineInterface, dir: string, step: string, exitCode: 
   return { exitCode, stdout: (await readText($, `${dir}/${step}.out`)) ?? '', stderr: (await readText($, `${dir}/${step}.err`)) ?? '' }
 }
 
-export async function awaitJob($: EngineInterface, root: string, dir: string, id: string, steps: readonly JobStep[]): Promise<JobEnd> {
+export async function awaitJob($: EngineInterface, root: string, dir: string, id: string, steps: readonly JobStep[], watchMs = Number.POSITIVE_INFINITY): Promise<JobEnd> {
+  const until = (await $.clock.now()) + watchMs
   const exitOf = async (s: JobStep) => num(await readText($, `${dir}/${s.name}.exit`))
   for (;;) {
     let alive: boolean | undefined
@@ -69,7 +70,7 @@ export async function awaitJob($: EngineInterface, root: string, dir: string, id
           open = s
           break
         }
-        if (code !== 0) return { kind: 'failed', step: s.name, why: `exited ${code}: ${out(await printed($, dir, s.name, code))}` }
+        if (code !== 0) return { kind: 'failed', step: s.name, ran: await printed($, dir, s.name, code) }
       }
       if (open === undefined) return { kind: 'done' }
       if (alive === undefined) {
@@ -80,10 +81,11 @@ export async function awaitJob($: EngineInterface, root: string, dir: string, id
       const began = num(await readText($, `${dir}/${open.name}.began`))
       if (began !== undefined && (await $.clock.now()) - began * 1000 > open.timeoutMs) {
         await jobStop($, root, dir)
-        return { kind: 'failed', step: open.name, why: `did not finish in ${Math.round(open.timeoutMs / 60_000)} min and was stopped: ${out(await printed($, dir, open.name, -1))}` }
+        return { kind: 'cut', step: open.name, afterMin: Math.round(open.timeoutMs / 60_000), ran: await printed($, dir, open.name, -1) }
       }
       break
     }
+    if ((await $.clock.now()) >= until) return { kind: 'running' }
     await $.clock.sleep(POLL_MS)
   }
 }
