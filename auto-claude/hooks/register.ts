@@ -29,6 +29,7 @@ import type { Declined, Outage } from './outage'
 import { agentMoment, agentSync, appendQueueLine, bridgeStatusLine, carryAgent, fileTriage, markPlanAccepted, noteBridge, noteCiRed, noteQueuedDriverLines, ownLines, readAgentConfig, setMaxIssuesPerDay, SPEC_AMBIGUOUS_HINT, stoppedGoal } from './bridge'
 import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Installed, Loaded } from './self'
+import { carry } from './carry'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
@@ -1152,10 +1153,9 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     // Nothing to verify or push: the milestone's check passed on this very tree, which is the default branch's.
   } else if (r.ciMode === 'local') {
     await fetchRemote($, r, wt)
-    const rebased = await run($, ['git', '-C', wt, 'rebase', refOf(r)], wt)
-    if (rebased.exitCode !== 0) {
-      await run($, ['git', '-C', wt, 'rebase', '--abort'], wt)
-      failure = `does not rebase onto ${r.defaultBranch}: ${out(rebased)}`
+    const carried = await carry((argv, cwd) => run($, argv, cwd), { worktree: wt, ref: refOf(r) })
+    if (!carried.ok) {
+      failure = `does not rebase onto ${r.defaultBranch}; ${howToCarry(r, carried, undefined)}`
     } else {
       // The rebased commit is what lands, so that is what the check judges.
       const head = (await run($, ['git', '-C', wt, 'rev-parse', 'HEAD'], wt)).stdout.trim()
@@ -1706,17 +1706,19 @@ async function unstack($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   const wt = where.wt
   await fetchRemote($, r, wt)
   const onto = item.onto
-  const args = onto !== undefined ? ['rebase', '--onto', refOf(r), onto] : ['rebase', refOf(r)]
-  const rebased = await run($, ['git', '-C', wt, ...args], wt)
+  const carried = await carry((argv, cwd) => run($, argv, cwd), { worktree: wt, ref: refOf(r), onto })
   const now = await $.clock.now()
   const { onto: _done, ...rest } = item
-  if (rebased.exitCode === 0) return { r, item: { ...rest, state: 'push', since: now, rebased: true } }
-  await run($, ['git', '-C', wt, 'rebase', '--abort'], wt)
-  const how = onto !== undefined ? `git rebase --onto ${refOf(r)} ${onto}` : `git rebase ${refOf(r)}`
-  const failure = `it was built on a milestone that has since landed or been held, and does not rebase onto ${r.defaultBranch}; run ${how} and resolve the conflicts: ${out(rebased).slice(0, 120)}`
+  if (carried.ok) return { r, item: { ...rest, state: 'push', since: now, rebased: true } }
+  const failure = `its parent milestone landed or was held, and it does not go onto ${r.defaultBranch}; ${howToCarry(r, carried, onto)}`
   const line = fixLine(item.goal, undefined, failure, item.check, item.branch)
   await appendQueueLine($, r.root, line)
   return { r: { ...r, fixes: { ...r.fixes, [parseQueue(line)[0]!.condition]: item.headRef } }, item: { ...rest, state: 'fixing', red: item.red + 1, note: failure, since: now } }
+}
+
+function howToCarry(r: AutoRecord, carried: { why: string; merge?: string }, onto: string | undefined): string {
+  const command = carried.merge !== undefined ? `git merge ${carried.merge.slice(0, 12)}` : onto !== undefined ? `git rebase --onto ${refOf(r)} ${onto}` : `git rebase ${refOf(r)}`
+  return `run ${command} and settle the conflicts: ${out({ exitCode: 1, stdout: carried.why, stderr: '' }).slice(0, 120)}`
 }
 
 // An error that keeps coming back is treated, not just retried.

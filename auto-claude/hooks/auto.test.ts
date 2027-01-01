@@ -138,6 +138,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // Every `git rebase`, and whether a stacked branch's rebase --onto conflicts.
     rebases: [] as string[],
     rebaseFails: false,
+    // What git prints for a command that holds these words, and its exit.
+    gitSays: [] as [string, string, number?][],
     // Exits of particular `bash -lc <command>` runs (a wait's after and alive), over checkExit.
     cmdExit: new Map<string, number>(),
     // What those runs print (a wait's progress).
@@ -371,6 +373,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.startsWith('gh run list')) return ok(w.runList)
     if (a.startsWith('gh issue list')) return ok(w.issueList)
     if (e.argv[0] === 'find') return ok(w.findOut)
+    const says = e.argv[0] === 'git' ? w.gitSays.find(([words]) => a.includes(words)) : undefined
+    if (says !== undefined) return ok(says[1], says[2] ?? 0)
     if (a.endsWith(' rev-parse HEAD') && w.headSha !== '') return ok(`${w.headSha}\n`)
     if (a.includes(' diff --no-ext-diff --unified=0 ')) return ok(w.branchPatches[e.argv[e.argv.length - 1]!] ?? w.branchPatch)
     if (/ rev-parse (origin\/)?main$/.test(a)) return ok(`${w.tip}\n`)
@@ -1254,6 +1258,49 @@ describe('a run, github CI', () => {
     expect(w.pushes.find(p => p.includes(`${BR2}:${BR2}`))).toContain('--force-with-lease')
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s). 2 merged, 0 held')
+  })
+
+  // Milestone 2 built on milestone 1's branch, whose files the default branch changed too by the time 1 lands.
+  async function landsParent($: Engine, w: W, mergeTree: [string, number]) {
+    const id = (c: string) => c.repeat(40)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await planned($, w)
+    await meet($, w)
+    await meet($, w)
+    w.rebaseFails = true
+    w.gitSays = [
+      [`-C ${WT2} rev-parse --verify origin/main^{commit}`, id('a')],
+      [`-C ${WT2} rev-parse --verify HEAD^{commit}`, id('b')],
+      [`commit-tree ${id('a')}^{tree}`, id('d')],
+      ['merge-tree', ...mergeTree],
+      ['rev-list --count --merges', '1'],
+      [`commit-tree ${id('e')}`, id('f')],
+    ]
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(TICK)
+    return id
+  }
+
+  test('a stacked milestone whose rebase fails lands by the merge that knows its parent landed, with no fix goal (1.86.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    const id = await landsParent($, w, ['e'.repeat(40), 0])
+    expect(w.runs).toContain(`git -C ${WT2} reset --keep ${id('f')}`)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(2)
+    expect(w.pushes.find(p => p.includes(`${BR2}:${BR2}`))).toContain('--force-with-lease')
+    expect(parseQueue(w.files.get(GOALS) ?? '').some(i => i.base !== undefined)).toBe(false)
+  })
+
+  test('a stacked milestone in a real conflict gets a fix goal that names the merge to settle and the files (1.86.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    const id = await landsParent($, w, [`${'e'.repeat(40)}\ncalc.py`, 1])
+    expect(w.merged).toHaveLength(1)
+    const fix = parseQueue(w.files.get(GOALS) ?? '').find(i => i.base !== undefined)
+    expect(fix?.base).toBe(BR2)
+    expect(fix?.condition).toContain(`run git merge ${id('d').slice(0, 12)} and settle the conflicts`)
+    expect(fix?.condition).toContain('calc.py')
+    expect(w.runs.some(a => a.startsWith(`git -C ${WT2} reset`))).toBe(false)
   })
 
   test('a stacked milestone that does not rebase once its parent lands gets a fix goal that rebases it by hand', { timeoutMs: 30_000 }, async ($, on) => {
