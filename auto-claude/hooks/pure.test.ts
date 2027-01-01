@@ -20,6 +20,7 @@ import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays
 import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, FIX_TITLE, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { installedOf, reloadDue } from './self'
+import { groundOf, OWN_RULE, PLAN_RULES, REVIEW_RULES, SENT_BACK, sendBack } from './caution'
 import { edited, isWord, openedBy, planEditError, queueEditError, wasRead } from './person-edit'
 import { ADVISOR_RULE, AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
@@ -2862,5 +2863,32 @@ describe('the person edits the plan (1.80.0)', () => {
     expect(isWord('/compact', { name: 'compact', args: '' }, 'auto-claude')).toBe(false)
     expect(isWord('/auto-claude status 4', { name: 'auto-claude', args: 'status 4' }, 'auto-claude')).toBe(false)
     expect(isWord('/plan 64 is fine', { name: 'plan', args: '64 is fine' }, 'auto-claude')).toBe(true)
+  })
+})
+
+describe('whose rule stops the builder (1.81.0)', () => {
+  const none = new Set<string>()
+  test('only a human-decision deferral with no ground is sent back, and once', () => {
+    expect(sendBack({ category: 'human-decision' }, 'm1', none)).toBe(true)
+    expect(sendBack({ category: 'human-decision' }, 'm1', new Set(['m1']))).toBe(false)
+    expect(sendBack({ category: 'human-decision' }, 'm2', new Set(['m1']))).toBe(true)
+    expect(sendBack({ category: 'human-decision', persons_rule: 'do not train under it' }, 'm1', none)).toBe(false)
+    expect(sendBack({ category: 'human-decision', cannot_undo: 'the upload' }, 'm1', none)).toBe(false)
+    for (const category of ['credentials', 'payment', 'access', 'environment', 'spec-ambiguous', undefined]) expect(sendBack({ category }, 'm1', none)).toBe(false)
+    expect(groundOf({ cannot_undo: '  ', persons_rule: 7 })).toBeUndefined()
+    expect(groundOf({ cannot_undo: 'a', persons_rule: 'b' })).toBe('cannot be undone: a; the person\'s rule: "b"')
+  })
+  test('every prompt that sets or meets a rule says whose it is, and what still stops', () => {
+    expect(POLICY).toContain(OWN_RULE)
+    for (const stop of ['A rule the person set', 'spending', 'publishing', 'deleting', 'sealed or held-out test set', 'cannot be undone', 'Tests, checks, CI, security scans, protected files']) expect(OWN_RULE).toContain(stop)
+    expect(OWN_RULE).toContain('Never rewrite the rule to fit, and never leave the miss out')
+    for (const rule of PLAN_RULES) {
+      expect(kickoffText('', 'main')).toContain(rule)
+      expect(replanText(2, 'true', '')).toContain(rule)
+    }
+    expect(PLAN_RULES.join(' ')).toContain('tolerance')
+    expect(PLAN_RULES.join(' ')).toContain('a small run of the whole path that ends in a number')
+    expect(reviewText('1 h', [], 'origin/main')).toContain(REVIEW_RULES)
+    expect(SENT_BACK).toContain('asked once')
   })
 })

@@ -17,6 +17,8 @@ import { bootstrapRepo } from './bootstrap'
 import { CHECK_MS, claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, tellUrgent, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
+import { groundOf, SENT_BACK, sendBack } from './caution'
+import type { DeferInput } from './caution'
 import { CHECK_HEAD, checkOpen, checkText, isCheckMessage, parseCheck } from './check'
 import type { CheckIn } from './check'
 import type { Run } from './io'
@@ -3219,6 +3221,8 @@ let tickNow: (() => Promise<void>) | undefined
 // against it, since the session's cwd follows the builder's `cd`.
 let startCwd: string | undefined
 
+const sentBack = new Set<string>()
+
 // The drill view: the milestone guards for the folder AUTO_CLAUDE_DRILL names,
 // with AUTO_CLAUDE_DRILL_LINE standing for the milestone's line.
 async function drillView($: EngineInterface): Promise<(LoopView & { line: string }) | null> {
@@ -3624,12 +3628,14 @@ export const register: Register = (on, options) => {
     })
     await $.tool.register({
       name: DEFER_TOOL,
-      description: `auto-claude run only: give up on the current milestone, so it is marked blocked for a person and the run moves on. ${deferRule()} Stop right after calling it. Waiting on compute (training, a cache build) is not a blocker: use ${WAIT_TOOL_ID}.`,
+      description: `auto-claude run only: give up on the current milestone, so it is marked blocked for a person and the run moves on. ${deferRule()} A human-decision deferral names what cannot be undone (cannot_undo) or quotes the person's rule (persons_rule); a rule the run made for itself is neither, and where the step can be undone the milestone is delivered with its shortfall written down. Stop right after calling it. Waiting on compute (training, a cache build) is not a blocker: use ${WAIT_TOOL_ID}.`,
       inputSchema: {
         type: 'object',
         properties: {
           reason: { type: 'string', description: 'The blocker, in one or two sentences; for spec-ambiguous, what contradicts what.' },
           category: { type: 'string', enum: [...DEFER_CATEGORIES], description: 'credentials, payment, human-decision or access for an external blocker; environment when the machine or a service stops the work (a full disk, a host down); spec-ambiguous when the spec and the check or its tests contradict each other.' },
+          cannot_undo: { type: 'string', description: 'For human-decision: the step that cannot be undone, and why it cannot.' },
+          persons_rule: { type: 'string', description: "For human-decision: the person's rule in their own words, and where it stands. Not a rule the run wrote for itself." },
         },
         required: ['reason', 'category'],
       },
@@ -3862,8 +3868,17 @@ export const register: Register = (on, options) => {
   // @ts-expect-error TS2589 in claude-code's Matcher<Args<'tool.call'>>
   on('tool.call', { tool: DEFER_TOOL_ID }, async ($, e) => {
     if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: AGENT_PARKS }
-    const input = e as unknown as { reason?: unknown; category?: unknown }
-    return deferCall($, input.reason, input.category)
+    const input = e as unknown as DeferInput & { reason?: unknown }
+    const building = await loopView($)
+    const stale = building !== null && staleTurn(await readLoop($, building.repoRoot)) !== undefined
+    const milestone = (building ?? (await drillView($)))?.worktree
+    if (milestone !== undefined && !stale && sendBack(input, milestone, sentBack)) {
+      sentBack.add(milestone)
+      if (building !== null) await appendLog($, building.repoRoot, { event: 'defer-sent-back', reason: String(input.reason ?? '').slice(0, 300) })
+      return { deny: SENT_BACK }
+    }
+    const ground = groundOf(input)
+    return deferCall($, ground === undefined || typeof input.reason !== 'string' ? input.reason : `${input.reason.trim()} (${ground})`, input.category)
   })
 
   on('tool.call', { tool: PROBLEM_TOOL_ID }, async ($, e): Promise<{ result: string } | { deny: string }> => {

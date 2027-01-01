@@ -2904,6 +2904,30 @@ describe('the loop', () => {
     expect(w.adds.at(-1)).toContain(WT2)
   })
 
+  test('a human-decision deferral that names neither what cannot be undone nor the person\'s rule is sent back once per milestone; the ground reaches the held line (1.81.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const defer = (input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__auto-claude__defer_goal', category: 'human-decision', ...input } as never)
+    const events = () => (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes('"event":"defer-sent-back"')).length
+    const back = (await defer({ reason: '64 speakers, the plan wants 70', cannot_undo: ' ' })).deny
+    expect(back).toContain('Not deferred yet')
+    expect(back).toContain('do not defer: take the step')
+    expect(events()).toBe(1)
+    w.checkExit = 1
+    expect((await $.classic.Stop(STOP)).block).toContain('failed check 1')
+    expect(w.files.get(GOALS)).toMatch(/- \[ \] add\(\) returns a\+b/)
+    expect((await defer({ reason: '64 speakers, the plan wants 70' })).deny).toBeUndefined()
+    expect((await $.classic.Stop(STOP)).block).toBeUndefined()
+    expect(w.files.get(GOALS)).toMatch(/- \[!\] add\(\) returns a\+b .*\(human-decision\): 64 speakers, the plan wants 70/)
+    await w.clock.advance(TICK)
+    await turnStart($)
+    expect((await defer({ reason: 'the release' })).deny).toContain('Not deferred yet')
+    expect((await defer({ reason: 'the release', cannot_undo: 'a public upload' })).deny).toBeUndefined()
+    await $.classic.Stop(STOP)
+    expect(w.files.get(GOALS)).toMatch(/- \[!\] sub\(\) returns a-b .*the release \(cannot be undone: a public upload\)/)
+    expect(events()).toBe(2)
+  })
+
   test('report_problem logs the problem, tells the person and leaves the milestone going (1.51.0)', async ($, on) => {
     const w = world(on)
     await planned($, w)
@@ -3381,7 +3405,7 @@ describe('Linear sync', () => {
     w.agent.events.push({ id: 1, action: 'created', sessionId: 'sess-1', projectId: 'proj-1', identifier: 'KT-1', title: 'add() is wrong' })
     await plannedWith($, w, QUEUE.replace('- [ ] add()', '- [ ] [KT-1] add()').replace('- [ ] sub()', '- [ ] [KT-9] sub()'))
     await w.clock.advance(TICK)
-    const defer = (reason: string) => $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason, category: 'human-decision' } as never)
+    const defer = (reason: string) => $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason, category: 'human-decision', persons_rule: 'ask me first' } as never)
     // The app-owned issue: deferred, told in its session, no comment as the person.
     expect((await defer('needs a decision on rounding')).deny).toBeUndefined()
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
@@ -3402,7 +3426,7 @@ describe('Linear sync', () => {
     l.issues.push({ id: 'KT-9', title: 'sub() is wrong', updatedAt: '2026-11-13T10:00:00Z', status: 'Todo', statusType: 'unstarted' })
     await plannedWith($, w, QUEUE.replace('- [ ] add()', '- [ ] [KT-9] add()'))
     await w.clock.advance(TICK)
-    expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision on rounding', category: 'human-decision' } as never)).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision on rounding', category: 'human-decision', persons_rule: 'ask me first' } as never)).deny).toBeUndefined()
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     await w.clock.advance(TICK)
     expect(l.writes.filter(x => x.startsWith('comment KT-9')).at(-1)).toContain('was held')
@@ -4103,7 +4127,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.files.get(GOALS)).not.toMatch(/- \[!\] sub\(\) returns a-b/)
     // The Stop handed the turn #2's kickoff, so the turn it continues into is #2's.
     await $.turn.start({ text: '', turnId: 'cont' } as never)
-    expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision' } as never)).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision', persons_rule: 'ask me first' } as never)).deny).toBeUndefined()
   })
 
   // 2026-12-15: kickoffs for #110, #111 and #112 each reached the session after the driver had moved on.
@@ -5563,7 +5587,7 @@ describe('token use per milestone (1.20.0)', () => {
     // Milestone 2: its own step only, none of milestone 1's.
     u.usage = { input_tokens: 5, output_tokens: 5, cache_read_input_tokens: 5, cache_creation_input_tokens: 5 }
     await drain($.turn.step({ ...STEP, index: 3 }))
-    expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision' } as never)).deny).toBeUndefined()
+    expect((await $.tool.call({ tool: 'mcp__auto-claude__defer_goal', reason: 'needs a decision', category: 'human-decision', persons_rule: 'ask me first' } as never)).deny).toBeUndefined()
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
     await w.clock.advance(TICK)
     ev = tokenEvents(w)
