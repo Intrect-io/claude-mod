@@ -577,6 +577,16 @@ On 2026-12-31 a prepaid balance ran out at 02:13 KST and every turn ended in a 4
 - **Two in a row stop the run.** When a session takes its prompts and does nothing with a second milestone in a row, the run stops with that milestone open, because every later one meets the same session.
 - **A silent judge holds nothing.** All three PRs held as `unsure` between 2026-12-26 and 2026-12-31 were a diff judge that had not answered. It is asked again every 15 min without proving the commit again, and its silence holds the PR only after 4 h, not counting an outage. A milestone's evaluator that gives no answer, or one that cannot be read, is asked again the same way (1.79.0). Before, three calls without an answer blocked the milestone, and an unreadable one was dropped without a word: the session sat idle, lost a wake and ran its check again. Its reply had room for 1,500 tokens; six real replies on this milestone took 956 to 1,593, so one in six was cut. It has 6,000 now.
 
+### A turn the model declines is an answer (1.83.0)
+
+Claude Code reports a turn the model refused first as a failed one (`classic.StopFailure` with `invalid_request`) and only then as `turn.complete` with reason `refusal` (seen on 2.1.358 against a fake API). Read as an outage, one declined milestone held the whole run: it was tried again every 15 min, the person was told that the API refuses every turn, and no other line was built.
+
+- **It is no outage, and ends one.** A failure of that kind waits for the end of its turn, which says what it was. A request the API will not take (a prompt too long) ends in `error` and stays an outage.
+- **It counts as a turn without progress.** After the usual three wakes the line is held with who declined it, how many turns in a row and why (the API's explanation when it gives one), and the next line is built. A second line in a row that ends this way stops the run with that line open, as for an idle session. A plan the model declines ends after its reminders, with the same reason.
+- **A turn a person interrupted** is neither: it begins no outage, ends none that no tool call spoke against, and is not counted as declined.
+
+Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
+
 ## A dead job is looked at now, a chain is not late (1.78.0)
 
 - **Only lateness is offered on Slack.** Before, a job that looked dead, stalled or anomalous also waited 30 min for a tap. All 20 decisions logged between 2026-12-26 and 2026-12-31 ran out unanswered. On 2026-12-31 a job that had stopped sat for 36 min that way. These now go to the model on the poll that sees them. Where Slack buttons are set up, Slack gets the same news as a message.

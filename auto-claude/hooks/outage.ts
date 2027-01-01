@@ -20,6 +20,12 @@ const PERSON_KINDS: ReadonlySet<string> = new Set(['billing_error', 'authenticat
 // A gateway's refusal reaches Claude Code as `unknown`; its text says what it is.
 const PERSON_TEXT = /\b402\b|\bbilling\b|available balance|insufficient (?:credit|fund|balance)|invalid api key/i
 
+export type Declined = { goal: string | undefined; turns: number; why: string }
+
+export function declinedText(d: Declined): string {
+  return `the model declined ${d.turns === 1 ? 'its last turn' : `its last ${d.turns} turns`}${d.why !== '' ? ` (${d.why})` : ''}`
+}
+
 export const isOutage = (kind: string): boolean => !NOT_AN_OUTAGE.has(kind)
 export const needsPerson = (o: Pick<Outage, 'kind' | 'detail'>): boolean => PERSON_KINDS.has(o.kind) || PERSON_TEXT.test(o.detail)
 

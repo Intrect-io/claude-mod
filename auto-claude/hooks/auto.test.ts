@@ -2284,6 +2284,149 @@ describe('an outage from every side (1.79.0)', () => {
   })
 })
 
+describe('the model declines a turn (1.83.0)', () => {
+  const FLAGGED = 'API Error: safeguards flagged this message'
+  const status = async ($: Engine) => String((await cmd($, 'status')).text)
+  const fails = ($: Engine, error = 'invalid_request', text = FLAGGED) => $.classic.StopFailure({ error, last_assistant_message: text } as never)
+  const ends = ($: Engine, reason: string, refusal?: object) => $.turn.complete({ answer: '', reason, ...(refusal !== undefined ? { refusal } : {}), turnId: 't', durationMs: 1, isAborted: reason === 'aborted' } as never)
+  const EXPLAINED = { category: 'cyber', explanation: 'reads like an exploit' }
+  // Ticks in which every prompt opens a turn the model declines, until `over`.
+  async function declining($: Engine, w: W, ticks: number, over: () => boolean, one = async () => {
+    await fails($)
+    await ends($, 'refusal', EXPLAINED)
+  }) {
+    let seen = w.prompts.length
+    for (let i = 0; i < ticks && !over(); i++) {
+      await w.clock.advance(TICK)
+      if (w.prompts.length > seen && !over()) {
+        await turnStart($)
+        await one()
+      }
+      seen = w.prompts.length
+    }
+  }
+  const api = (w: W) => w.notifies.filter(n => n.includes('the API refuses') || n.includes('the API answers again'))
+
+  test('in either order of its events it is no outage, nobody is told of one, and the log names it', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await fails($)
+    await ends($, 'refusal', EXPLAINED)
+    expect(await status($)).not.toContain('the API refuses')
+    await turnStart($)
+    await ends($, 'refusal', EXPLAINED)
+    await fails($)
+    await w.clock.advance(TICK)
+    expect(await status($)).not.toContain('the API refuses')
+    expect(api(w)).toEqual([])
+    const log = (w.files.get(LOG) ?? '').split('\n')
+    expect(log.filter(l => l.includes('"event":"api-error"'))).toEqual([])
+    expect(log.filter(l => l.includes('"event":"declined"')).map(l => JSON.parse(l))).toMatchObject([{ goal: 'add() returns a+b', turns: 1, reason: 'reads like an exploit' }, { turns: 2 }])
+  })
+
+  test('the line is held with who declined it and why, the next is built; a second in a row stops the run with that line open', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await fails($)
+    await ends($, 'refusal', EXPLAINED)
+    await declining($, w, 240, () => (w.files.get(GOALS) ?? '').includes('- [!] add()'))
+    expect(w.files.get(GOALS)).toMatch(/- \[!\] add\(\) returns a\+b .*the model declined its last 4 turns \(reads like an exploit\)/)
+    expect(w.notifies.some(n => n.includes('add() returns a+b') && n.includes('the model declined'))).toBe(true)
+    await w.clock.advance(TICK)
+    expect(w.adds.at(-1)).toContain(WT2)
+    await turnStart($)
+    await fails($)
+    await ends($, 'refusal')
+    let off = false
+    for (let i = 0; i < 12 && !off; i++) {
+      await declining($, w, 20, () => false)
+      off = (await status($)).includes('phase stopped')
+    }
+    expect(off).toBe(true)
+    expect(w.files.get(GOALS)).toMatch(/- \[ \] sub\(\) returns a-b/)
+  })
+
+  test('with no explanation from the API the error text is the reason, also when it comes after the turn has ended', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    const late = async () => {
+      await Promise.all([ends($, 'refusal', { category: null, explanation: null }), fails($)])
+      await fails($)
+    }
+    await turnStart($)
+    await late()
+    await declining($, w, 240, () => (w.files.get(GOALS) ?? '').includes('- [!] add()'), late)
+    expect(w.files.get(GOALS)).toContain(`the model declined its last 4 turns (${FLAGGED})`)
+    expect(api(w)).toEqual([])
+  })
+
+  test('it ends an outage, which a person then hears is over', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await refuse($)
+    expect(await status($)).toContain('the API refuses')
+    await turnStart($)
+    await fails($)
+    await ends($, 'refusal')
+    expect(await status($)).not.toContain('the API refuses')
+    expect(api(w).filter(n => n.includes('answers again'))).toHaveLength(1)
+  })
+
+  test('the same word for a request the API will not take stays an outage: at the end of its turn, or 10 s on when no end comes', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await fails($, 'invalid_request', 'prompt is too long')
+    expect(await status($)).not.toContain('the API refuses')
+    await ends($, 'error')
+    expect(await status($)).toContain('invalid_request: prompt is too long')
+    await turnStart($)
+    await turnEnd($)
+    expect(await status($)).not.toContain('the API refuses')
+    await turnStart($)
+    await fails($, 'invalid_request', 'prompt is too long')
+    await w.clock.advance(11_000)
+    await ends($, 'error')
+    expect((w.files.get(LOG) ?? '').match(/"event":"api-error"/g)).toHaveLength(2)
+    expect((w.files.get(LOG) ?? '').match(/"fails":1/g)).toHaveLength(2)
+  })
+
+  test('a turn the person interrupted begins no outage, ends none, and is not a declined one', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await fails($)
+    await ends($, 'aborted')
+    await w.clock.advance(TICK)
+    expect(await status($)).not.toContain('the API refuses')
+    await refuse($)
+    await turnStart($)
+    await ends($, 'aborted')
+    expect(await status($)).toContain('the API refuses')
+    expect(w.files.get(LOG)).not.toContain('"event":"declined"')
+  })
+
+  test('a plan the model declines ends after the usual reminders, with why', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    await w.clock.advance(200)
+    await turnStart($)
+    await fails($)
+    await ends($, 'refusal', EXPLAINED)
+    let off = false
+    for (let i = 0; i < 20 && !off; i++) {
+      await declining($, w, 20, () => false)
+      off = (await status($)).includes('phase stopped')
+    }
+    expect(off).toBe(true)
+    expect(await status($)).toMatch(/no plan was accepted after 3 reminders: the model declined its last \d turns \(reads like an exploit\)/)
+    expect(api(w)).toEqual([])
+  })
+})
+
 describe('the person\'s word reaches the plan (1.80.0)', () => {
   const PLANF = '/repo/.claude/auto-plan.md'
   const NOT_SAID = 'no message of theirs opened this turn'
