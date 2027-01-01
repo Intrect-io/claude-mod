@@ -126,6 +126,25 @@ export function mergeable(json: string): { open: boolean; merged: boolean; confl
   }
 }
 
+export function headOidOf(json: string): string | undefined {
+  try {
+    const oid = (JSON.parse(json) as { headRefOid?: unknown }).headRefOid
+    return typeof oid === 'string' && oid !== '' ? oid : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export type WorkflowRun = { databaseId?: number; status?: string; workflowName?: string }
+export function parseRuns(json: string): WorkflowRun[] | undefined {
+  try {
+    const runs = JSON.parse(json) as unknown
+    return Array.isArray(runs) ? (runs as WorkflowRun[]) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 type RollupRow = { name?: string; context?: string; status?: string; state?: string; conclusion?: string; startedAt?: string | null; completedAt?: string | null; detailsUrl?: string }
 function rollupOf(json: string): RollupRow[] | undefined {
   try {

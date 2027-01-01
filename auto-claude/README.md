@@ -587,6 +587,19 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## A PR is judged at its newest head (1.88.0)
+
+For some seconds after a push GitHub still answers for the head before it. A fix was pushed, the driver asked for the checks at once, and read the old head's failure as the new one's. Of 20 fix milestones that opened a second time for the same PR in the runs of one machine, 13 opened within 0.2 min of the fix before, which no CI can do. Each such failure also counted toward the three after which a milestone is held, so finished work was dropped.
+
+- **The head comes first.** The driver remembers the commit it pushed (`pushed`) and asks GitHub which head the PR has. While that is an older one, its checks and its conflict count as not known yet. The time a CI is given starts when GitHub shows the new head.
+- **Someone else's push counts.** A head that is on the branch, on top of what the run pushed, is the PR's head. A head that moves after its checks were asked for is looked at anew, and so is a merge GitHub refuses because the head was modified.
+- **Green means done.** Once the checks are green, the head's workflow runs are listed (`gh run list --commit`). A job with `needs:` has no check until it is made, so a PR can look green with half its CI to come. The merge waits until no run is unfinished.
+- **Every merge names the head it was judged at** (`--match-head-commit`).
+- **Nothing waits for good.** A PR that shows another head for 10 min is judged as before. So is one whose runs GitHub cannot list for 5 min. Where the default branch names required checks and they are all green, a run that no runner takes for 30 min is cancelled, and the person is told. A failing check that is not required still blocks nothing.
+- **Two writes of the run's record never cross.** They are made one at a time. The guard of 1.87.0 looked at the record and then wrote, and a plan accepted in between was still lost in 1 of about 60 sessions.
+
+Measured with real sessions and the real git against a `gh` that answers with GitHub's delays: 16 PRs in eight sessions, with red CI, conflicts, and a second job made later than the first. Before: 8 fix milestones with nothing to fix, 2 PRs merged before their CI was done, 9 of 16 merged at all. 1.88.0: none, none and 16 of 16, with another seed too.
+
 ## A deploy outlives its driver (1.87.0)
 
 A deploy may replace or end the session that started it. The deploy script of this repository types `/reload-plugins` into every idle session, the one waiting for that very deploy included. The reload killed the command, nobody booked a result, and the lock it left held every later deploy off for 90 min. On 2027-01-01 that happened twice in a row, and the last merge of a run went live 2 h 33 min after it landed.
