@@ -6,17 +6,23 @@ import type { EngineInterface } from 'claude-code'
 import type { AutoRecord } from '../types'
 import { findingsOf, scriptsOf } from './deploy'
 import type { DeploySpec } from './deploy'
+import { awaitJob, jobAlive, jobId, startJob } from './job'
+import type { JobStep } from './job'
 import { fetchRemote, lockDir, lockPath, out, refOf, run, tell, tellFailOpen, unlockDir } from './io'
+import type { Holder } from './io'
 
 // $.process.run allows ten minutes at most.
 const SCAN_TIMEOUT_MS = 10 * 60_000
 // A deploy takes at most about 50 min (the scan, the base scan with its checkout, the
 // command and the smoke check, each capped): a lock older than this was left by a
-// process that died holding it.
+// process that hung. One whose holder is gone is freed at once (lockFree).
 export const DEPLOY_LOCK_STALE_MIN = 90
 // How long a deploy waits for one running elsewhere, far below PULSE_MAX_TICK_MS.
 const DEPLOY_LOCK_WAIT_MS = 5 * 60_000
 
+export type DeployJob = NonNullable<AutoRecord['deployJob']>
+export type KeepJob = (job: DeployJob) => Promise<void>
+const MAX_LOST_JOBS = 2
 // `scanKnown`: the scan output now known to predate the run, when a scan changed
 // it; the caller keeps it on the record. `busy`: skipped because another deploy of
 // the repository holds the lock, not because the deploy cannot run.
@@ -34,48 +40,89 @@ export type DeployResult = ({ kind: 'ok' } | { kind: 'skipped'; why: string; bus
 // queued twice and the live site stayed on the commit before). The lock is taken before
 // the checkout is touched; one held elsewhere is waited for, then the deploy is skipped
 // as `busy`, and stays due.
-export async function deployMerged($: EngineInterface, r: AutoRecord, spec: DeploySpec): Promise<DeployResult> {
-  const lock = await lockDir($, r.root, 'deploy', DEPLOY_LOCK_STALE_MIN, DEPLOY_LOCK_WAIT_MS)
+export async function deployMerged($: EngineInterface, r: AutoRecord, spec: DeploySpec, landed = '', keep: KeepJob = async () => {}): Promise<DeployResult> {
+  const lock = await lockDir($, r.root, 'deploy', DEPLOY_LOCK_STALE_MIN, DEPLOY_LOCK_WAIT_MS, lockFree($, r))
   if (lock.claim === 'held') return { kind: 'skipped', why: `another deploy of this repository is still running (${lockPath(r.root, 'deploy')})`, busy: true }
   if (lock.claim === 'error') await tellFailOpen($, r, 'the deploy lock')
   try {
-    return await deployLocked($, r, spec)
+    return await deployLocked($, r, spec, landed, keep)
   } finally {
     await unlockDir($, r.root, 'deploy', lock)
   }
 }
 
-async function deployLocked($: EngineInterface, r: AutoRecord, spec: DeploySpec): Promise<DeployResult> {
-  const dir = `${r.root}/worktrees/auto-deploy`
-  await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
-  await fetchRemote($, r, r.root)
-  const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
-  if (made.exitCode !== 0) return { kind: 'failed', why: `no checkout of ${refOf(r)}: ${out(made)}` }
+const checkoutOf = (r: Pick<AutoRecord, 'root'>) => `${r.root}/worktrees/auto-deploy`
+const jobOf = (r: Pick<AutoRecord, 'root'>) => `${r.root}/worktrees/auto-deploy.job`
+
+const EXITS_0_IF_A_PROCESS_WORKS_IN = 'd=$(cd "$1" 2> /dev/null && pwd -P) || d=$1; if [ -e /proc/self/cwd ]; then ls -l /proc/[0-9]*/cwd 2> /dev/null | grep -qF -- " -> $d"; elif command -v lsof > /dev/null; then lsof -a -d cwd -Fn 2> /dev/null | grep -qF -- "n$d"; else exit 2; fi; [ $? -eq 0 ] && exit 0 || exit 1'
+
+function lockFree($: EngineInterface, r: AutoRecord): (holder: Holder) => Promise<boolean> {
+  return async holder => {
+    if (holder === 'alive') return false
+    const job = jobOf(r)
+    if (r.deployJob !== undefined && (await jobId($, job)) === r.deployJob.id) return true
+    const works = (await run($, ['bash', '-c', EXITS_0_IF_A_PROCESS_WORKS_IN, '_', checkoutOf(r)], r.root, 30_000)).exitCode
+    return works === 1 && !(await jobAlive($, r.root, job))
+  }
+}
+
+async function deployLocked($: EngineInterface, r: AutoRecord, spec: DeploySpec, landed: string, keep: KeepJob): Promise<DeployResult> {
+  const dir = checkoutOf(r)
+  const job = jobOf(r)
+  const steps: JobStep[] = [
+    { name: 'deploy', command: spec.command, timeoutMs: spec.timeoutMs },
+    // The smoke check gets the deploy's own budget (ten minutes unless the spec set
+    // `timeoutSec`), not a fixed five: a real smoke loads models and scores fixed
+    // clips, and it runs past five minutes on a loaded host. One did on
+    // 2026-12-22, after a deploy that had landed, and the run counted a failure
+    // for a check that never failed (deploy failure 1/3).
+    ...(spec.smoke !== undefined ? [{ name: 'smoke', command: spec.smoke, timeoutMs: spec.timeoutMs }] : []),
+  ]
+  const removeCheckout = () => run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+  let known: string[] | undefined
+  const withKnown = (result: DeployResult): DeployResult => (known === undefined ? result : { ...result, scanKnown: known })
+  let taken = false
+  const ended = async (id: string): Promise<DeployResult | 'lost'> => {
+    const end = await awaitJob($, r.root, job, id, steps)
+    if (end.kind === 'lost') return 'lost'
+    taken = end.kind === 'taken'
+    if (end.kind === 'taken') return { kind: 'skipped', why: 'another driver has taken the deploy over', busy: true }
+    if (end.kind === 'done') return withKnown({ kind: 'ok' })
+    return withKnown({ kind: 'failed', why: `${end.step === 'smoke' ? `the smoke check \`${spec.smoke}\`` : `\`${spec.command}\``} ${end.why}` })
+  }
+  const had = r.deployJob
+  let lost = had?.lost ?? 0
   try {
-    for (const script of scriptsOf(spec.command)) {
-      if ((await run($, ['test', '-e', script], dir, 15_000)).exitCode !== 0) return { kind: 'skipped', why: `${script} is not in ${r.defaultBranch} yet` }
+    if (had !== undefined && (await jobId($, job)) === had.id) {
+      const result = await ended(had.id)
+      if (result !== 'lost') return result
+      lost++
     }
-    let known: string[] | undefined
-    const withKnown = (result: DeployResult): DeployResult => (known === undefined ? result : { ...result, scanKnown: known })
-    if (spec.scan !== undefined) {
-      const gate = await scanGate($, r, dir, spec.scan)
-      if (gate.known !== undefined) known = gate.known
-      if (gate.blocked !== undefined) return withKnown({ kind: 'failed', why: gate.blocked })
+    for (; lost < MAX_LOST_JOBS; lost++) {
+      await removeCheckout()
+      const id = `${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
+      const now: DeployJob = { id, at: await $.clock.now(), landed, lost }
+      await keep(now)
+      await fetchRemote($, r, r.root)
+      const made = await run($, ['git', '-C', r.root, 'worktree', 'add', '--detach', dir, refOf(r)], r.root)
+      if (made.exitCode !== 0) return { kind: 'failed', why: `no checkout of ${refOf(r)}: ${out(made)}` }
+      for (const file of scriptsOf(spec.command)) {
+        if ((await run($, ['test', '-e', file], dir, 15_000)).exitCode !== 0) return { kind: 'skipped', why: `${file} is not in ${r.defaultBranch} yet` }
+      }
+      if (spec.scan !== undefined) {
+        const gate = await scanGate($, r, dir, spec.scan)
+        if (gate.known !== undefined) known = gate.known
+        if (gate.blocked !== undefined) return withKnown({ kind: 'failed', why: gate.blocked })
+      }
+      const started = await startJob($, r.root, job, id, dir, steps)
+      if ('err' in started) return withKnown({ kind: 'failed', why: `\`${spec.command}\` could not be started: ${started.err}` })
+      await keep({ ...now, pid: started.pid })
+      const result = await ended(id)
+      if (result !== 'lost') return result
     }
-    const ran = await run($, ['bash', '-lc', spec.command], dir, spec.timeoutMs)
-    if (ran.exitCode !== 0) return withKnown({ kind: 'failed', why: `\`${spec.command}\` exited ${ran.exitCode}: ${out(ran)}` })
-    if (spec.smoke !== undefined) {
-      // The smoke check gets the deploy's own budget (ten minutes unless the spec set
-      // `timeoutSec`), not a fixed five: a real smoke loads models and scores fixed
-      // clips, and it runs past five minutes on a loaded host. One did on
-      // 2026-12-22, after a deploy that had landed, and the run counted a failure
-      // for a check that never failed (deploy failure 1/3).
-      const smoked = await run($, ['bash', '-lc', spec.smoke], dir, spec.timeoutMs)
-      if (smoked.exitCode !== 0) return withKnown({ kind: 'failed', why: `the smoke check \`${spec.smoke}\` exited ${smoked.exitCode}: ${out(smoked)}` })
-    }
-    return withKnown({ kind: 'ok' })
+    return withKnown({ kind: 'failed', why: `\`${spec.command}\` was killed before it ended, ${lost} times` })
   } finally {
-    await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', dir], r.root)
+    if (!taken) await removeCheckout()
   }
 }
 

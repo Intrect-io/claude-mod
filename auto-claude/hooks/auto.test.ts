@@ -119,8 +119,14 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // file system makes them; undefined: every mkdir succeeds. Opt-in, as `gh pr create` names
     // every PR #7 here and the landed claim would read a second #7 as landed already.
     dirs: undefined as Set<string> | undefined,
-    // The deploy command (bash in the deploy checkout) answers once this resolves.
-    deployHold: undefined as Promise<void> | undefined,
+    // The deploy job (1.87.0) does not end: its files appear when a test calls deployEnds().
+    deployHeld: false,
+    deployEnds: () => {},
+    // The deploy job's process group is gone without an exit.
+    deployDead: false,
+    deployJobs: 0,
+    // Run when the run's record is read for the `at`th time from now.
+    onGet: undefined as { at: number; go: () => void } | undefined,
     // A process whose argv starts with this never returns: the tick that ran it hangs.
     hang: undefined as string | undefined,
     origin: true,
@@ -183,7 +189,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
   // The plugin store, as the engine keeps it (JSON in, JSON out), where a test can read and set it.
   const clone = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
   for (const [k, v] of Object.entries(store)) w.store.set(k, clone(v))
-  on('store.get', (_, e) => ({ value: clone(w.store.get(e.key)) }))
+  on('store.get', (_, e) => {
+    const value = clone(w.store.get(e.key))
+    if (e.key === 'auto:/repo' && w.onGet !== undefined && --w.onGet.at === 0) w.onGet.go()
+    return { value }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, clone(e.value))
     return { value: undefined }
@@ -407,6 +417,26 @@ function world(on: On, store: Record<string, unknown> = {}) {
       }
       return ok('4242\n')
     }
+    // The deploy job (1.87.0): its steps run here, as far as the run log and the exits go.
+    if (e.argv[0] === 'bash' && a.includes('nohup bash') && a.endsWith('/worktrees/auto-deploy.job')) {
+      const job = '/repo/worktrees/auto-deploy.job'
+      const step = (name: string, code: number) => {
+        const command = w.files.get(`${job}/${name}.sh`)
+        if (command === undefined) return 0
+        w.runs.push(`bash -lc ${command.trimEnd()}`)
+        w.files.set(`${job}/${name}.exit`, `${code}\n`)
+        return code
+      }
+      w.deployJobs++
+      w.deployEnds = () => void (step('deploy', w.deployExit) === 0 && step('smoke', w.smokeExit))
+      if (!w.deployHeld && !w.deployDead) w.deployEnds()
+      return ok('5151\n')
+    }
+    if (e.argv[0] === 'bash' && a.startsWith('bash -c rm -rf -- ') && a.endsWith('/auto-deploy.job')) {
+      for (const f of [...w.files.keys()]) if (f.startsWith('/repo/worktrees/auto-deploy.job/')) w.files.delete(f)
+      return ok()
+    }
+    if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('pid=$(cat') && a.endsWith('/auto-deploy.job')) return ok('', w.deployHeld && !w.deployDead ? 0 : 1)
     if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('kill -0')) {
       // A job with no exit file and no result yet is still running; one that
       // already wrote its exit has ended.
@@ -420,10 +450,6 @@ function world(on: On, store: Record<string, unknown> = {}) {
       return ok(s.out, s.code)
     }
     if (e.argv[0] === 'bash' && w.cmdExit.has(String(e.argv[2]))) return ok(w.cmdOut.get(String(e.argv[2])) ?? '', w.cmdExit.get(String(e.argv[2]))!)
-    if (e.argv[0] === 'bash' && cwd.endsWith('/worktrees/auto-deploy')) {
-      const done = ok('', String(e.argv[2]).startsWith('curl') ? w.smokeExit : w.deployExit)
-      return w.deployHold === undefined ? done : w.deployHold.then(() => done)
-    }
     if (e.argv[0] === 'bash') return ok('', cwd.endsWith('/worktrees/auto-verify') && w.freshExit !== undefined ? w.freshExit : w.checkExit)
     if (a.includes('status --porcelain') && !a.includes('--untracked-files')) return ok(w.dirty)
     if (w.gitGone && a.includes(' push -u ')) return ok('', -1, "posix_spawn 'git' ENOENT")
@@ -3370,6 +3396,87 @@ describe('a run that deploys (P6)', () => {
     expect(w.notifies.at(-1)).toContain('3 deploys failed in a row')
   })
 
+  test('a deploy the driver before this one began is booked once, before anything else lands (1.87.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w, PLAN_DEPLOY)
+    await meet($, w)
+    const told = () => w.notifies.filter(n => n.includes('deployed after into main')).length
+    expect(told()).toBe(1)
+    const rec = () => w.store.get('auto:/repo') as { deploys: number; deployDue?: boolean; deployJob?: { id: string } }
+    expect(rec()).toMatchObject({ deploys: 1, deployDue: false })
+    expect(rec().deployJob).toBeUndefined()
+    // As a driver that died after the landing leaves the record, with its job still at work.
+    w.deployHeld = true
+    w.files.delete('/repo/worktrees/auto-deploy.job/deploy.exit')
+    w.files.delete('/repo/worktrees/auto-deploy.job/smoke.exit')
+    w.files.set('/repo/worktrees/auto-deploy.job/id', 'left\n')
+    w.store.set('auto:/repo', { ...rec(), deploys: 0, deployDue: true, deployJob: { id: 'left', at: 0, landed: 'into main' } })
+    await w.clock.advance(TICK)
+    expect(told()).toBe(1)
+    w.deployEnds()
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(told()).toBe(2)
+    expect(w.deployJobs).toBe(1)
+    expect(rec()).toMatchObject({ deploys: 1, deployDue: false })
+    expect(rec().deployJob).toBeUndefined()
+    // One that died between the landing and the start of its deploy: it is made now.
+    w.deployHeld = false
+    w.store.set('auto:/repo', { ...rec(), deployDue: true, deployJob: { id: '', at: 0, landed: 'into main' } })
+    for (let i = 0; i < 2; i++) await w.clock.advance(TICK)
+    expect(told()).toBe(3)
+    expect(w.deployJobs).toBe(2)
+    expect(rec()).toMatchObject({ deploys: 2, deployDue: false })
+  })
+
+  test('a branch its driver pushed to main before it died is booked as landed and deployed, not as one with no change (1.87.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.headSha = 'f'.repeat(40)
+    type Rec = { ships: Array<{ state: string; landing?: string }> }
+    const rec = () => w.store.get('auto:/repo') as Rec
+    let landingAtPush: string | undefined
+    await planned($, w, PLAN_DEPLOY)
+    w.midRun = { match: `git -C ${WT1} push origin HEAD:main`, go: () => void (landingAtPush = rec().ships[0]?.landing) }
+    await meet($, w)
+    expect(w.deployJobs).toBe(1)
+    expect(landingAtPush).toBe(w.headSha)
+    const again = async (landing: string | undefined) => {
+      w.store.set('auto:/repo', { ...rec(), ships: rec().ships.map((s, i) => (i === 0 ? { ...s, state: 'push', landing } : s)) })
+      for (let i = 0; i < 2; i++) await w.clock.advance(TICK)
+      expect(rec().ships[0]!.state).toBe('merged')
+      return w.notifies.filter(n => n.includes('merged')).at(-1)
+    }
+    // As the record stands when the driver dies between the push and the booking.
+    w.emptyBranch = true
+    w.ancestors = [`${w.headSha} origin/main`]
+    const pushes = w.pushes.length
+    expect(await again(w.headSha)).toContain('merged into main')
+    expect(w.pushes).toHaveLength(pushes)
+    expect(w.deployJobs).toBe(2)
+    expect(await again(undefined)).toContain('with no change')
+    expect(w.deployJobs).toBe(2)
+  })
+
+  test('a tick that read the run before its plan was accepted does not put the plan phase back (1.87.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    await w.clock.advance(200)
+    w.files.set('/repo/.claude/auto-plan.md', PLAN_DEPLOY)
+    w.files.set(GOALS, QUEUE)
+    const planning = JSON.parse(JSON.stringify(w.store.get('auto:/repo')))
+    await ready($)
+    const accepted = w.store.get('auto:/repo')
+    expect(accepted).toMatchObject({ phase: 'run' })
+    // The tick reads the record as it was; the plan is accepted while it goes on.
+    w.store.set('auto:/repo', planning)
+    w.onGet = { at: 1, go: () => w.store.set('auto:/repo', accepted) }
+    await w.clock.advance(1_200)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.store.get('auto:/repo')).toMatchObject({ phase: 'run' })
+    expect(w.prompts.some(p => p.includes('Reminder'))).toBe(false)
+    expect(w.adds[0]).toContain(WT1)
+  })
+
   test('a scan that fails with output the run brought in blocks the deploy and queues its repair; once it passes the deploy runs', { timeoutMs: 30_000 }, async ($, on) => {
     const w = world(on)
     w.scanHead = { code: 1, out: '>> Issue: [B608] Possible SQL injection\n   Location: ./db.py:41:8\n' }
@@ -6112,7 +6219,7 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
   // deployMerged on a host of its own: atomic mkdir, a deploy command that answers when let
   // go, and a clock whose sleeps resolve only when the test moves it.
   function host() {
-    const h = { now: 0, runs: [] as string[], dirs: new Set<string>(), stale: new Set<string>(), files: new Map<string, string>(), sleeps: [] as Array<{ at: number; go: () => void }>, release: () => {} }
+    const h = { now: 0, runs: [] as string[], dirs: new Set<string>(), stale: new Set<string>(), files: new Map<string, string>(), sleeps: [] as Array<{ at: number; go: () => void }>, release: () => {}, jobs: new Set<string>(), me: '100 began', processes: new Set(['100']), working: false, nowS: () => String(Math.floor(h.now / 1000)) }
     const hold = new Promise<void>(resolve => {
       h.release = resolve
     })
@@ -6129,7 +6236,7 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
         },
       },
       process: {
-        run: async (argv: string[], init: { cwd: string }) => {
+        run: async (argv: string[], _init: { cwd: string }) => {
           h.runs.push(argv.join(' '))
           const [cmd, arg] = argv
           if (cmd === 'mkdir' && arg !== '-p') {
@@ -6151,13 +6258,29 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
           }
           if (cmd === 'find') return { ...res(0), stdout: h.stale.has(String(arg)) ? `${arg}\n` : '' }
           if (cmd === 'test' && arg === '-d') return res(h.dirs.has(String(argv[2])) ? 0 : 1)
-          if (cmd === 'bash' && init.cwd.endsWith('/worktrees/auto-deploy')) await hold
+          const script = String(argv[2])
+          if (cmd === 'bash' && script.includes('nohup bash')) {
+            const job = String(argv.at(-1))
+            h.runs.push(`bash -lc ${h.files.get(`${job}/deploy.sh`)?.trimEnd()}`)
+            h.jobs.add(job)
+            h.files.set(`${job}/deploy.began`, h.nowS())
+            void hold.then(() => {
+              h.jobs.delete(job)
+              if (h.files.has(`${job}/id`)) h.files.set(`${job}/deploy.exit`, '0\n')
+            })
+            return { ...res(0), stdout: '77\n' }
+          }
+          if (cmd === 'bash' && script.includes('kill -TERM')) h.jobs.delete(String(argv.at(-1)))
+          if (cmd === 'bash' && script.startsWith('rm -rf')) for (const f of [...h.files.keys()]) if (f.startsWith(`${argv.at(-1)}/`)) h.files.delete(f)
+          if (cmd === 'bash' && script.startsWith('pid=$(cat')) return res(h.jobs.has(String(argv.at(-1))) ? 0 : 1)
+          if (cmd === 'bash' && script.startsWith('id=$1')) return { ...res(0), stdout: argv[4] === '' ? h.me : h.processes.has(`${argv[4]}`) ? `${argv[4]} began` : '' }
+          if (cmd === 'bash' && script.startsWith('d=$(cd ')) return res(h.working ? 0 : 1)
           return res(0)
         },
       },
     }
     const flush = async () => {
-      for (let i = 0; i < 200; i++) await Promise.resolve()
+      for (let i = 0; i < 1_000; i++) await Promise.resolve()
     }
     const advance = async (ms: number) => {
       const until = h.now + ms
@@ -6191,9 +6314,9 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     expect(h.runs.filter(a => a === REMOVE)).toHaveLength(1)
     expect(h.runs.filter(a => a === ADD)).toHaveLength(1)
     h.release()
-    await advance(0)
+    await advance(2_000)
     expect((await first).kind).toBe('ok')
-    await advance(10_000)
+    await advance(12_000)
     expect((await second).kind).toBe('ok')
     expect(h.runs.filter(a => a === RUN)).toHaveLength(2)
     // In order: the first's checkout was removed after its deploy, then the second made its own.
@@ -6208,7 +6331,7 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     const got = deployMerged($, R, SPEC)
     await advance(6 * MIN)
     expect(await got).toMatchObject({ kind: 'skipped', busy: true })
-    expect(h.runs.some(a => a.includes('/repo/worktrees/auto-deploy'))).toBe(false)
+    expect(h.runs.some(a => a === REMOVE || a === ADD || a === RUN)).toBe(false)
     expect(h.dirs.has('/repo/.git/auto-claude/deploy.lock')).toBe(true)
   })
 
@@ -6227,13 +6350,129 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     const secondToken = h.files.get(`${LOCK}/owner`)
     expect(secondToken).toBeDefined()
     expect(secondToken).not.toBe(firstToken)
-    // Both deploy commands answer now. The first ends first and must not remove the second's lock.
+    // The first finds another's job in its place, and must not remove the second's lock.
     h.release()
-    await advance(0)
-    expect((await first).kind).toBe('ok')
+    await advance(2_000)
+    expect(await first).toMatchObject({ kind: 'skipped', busy: true })
+    expect(h.runs.filter(a => a === REMOVE)).toHaveLength(3)
     expect((await second).kind).toBe('ok')
     expect(h.runs.filter(a => a === `rm -rf ${LOCK}`)).toHaveLength(1)
     expect(h.dirs.has(LOCK)).toBe(false)
+  })
+
+  const LOCK_DIR = '/repo/.git/auto-claude/deploy.lock'
+  const JOB = '/repo/worktrees/auto-deploy.job'
+  const commands = (h: { runs: string[] }) => h.runs.filter(a => a === RUN).length
+  // A deploy the driver before this one left: its lock, and its job if it got that far.
+  function left(h: ReturnType<typeof host>['h'], owner: string, id?: string) {
+    h.dirs.add(LOCK_DIR)
+    h.files.set(`${LOCK_DIR}/owner`, owner)
+    if (id === undefined) return
+    h.files.set(`${JOB}/id`, `${id}\n`)
+    h.files.set(`${JOB}/deploy.began`, '0')
+    h.jobs.add(JOB)
+  }
+  const RJ = { ...(R as object), deployJob: { id: 'j1', at: 0, landed: 'PR #1', pid: 77 } } as never
+
+  test('a deploy whose driver was reloaded goes on: the next one waits for its job, runs nothing again and frees the lock (1.87.0)', async () => {
+    const { h, $, advance } = host()
+    left(h, 'old\n100 began\nan-earlier-load\n', 'j1')
+    const got = deployMerged($, RJ, SPEC)
+    await advance(60_000)
+    expect(h.dirs.has(LOCK_DIR)).toBe(true)
+    h.jobs.delete(JOB)
+    h.files.set(`${JOB}/deploy.exit`, '0\n')
+    await advance(2_000)
+    expect((await got).kind).toBe('ok')
+    expect(commands(h)).toBe(0)
+    expect(h.dirs.has(LOCK_DIR)).toBe(false)
+  })
+
+  test('the result of a deploy that ended with nobody looking is taken up, a failure as well (1.87.0)', async () => {
+    const { h, $, advance } = host()
+    left(h, 'old\n55 began\nanother\n', 'j1')
+    h.jobs.delete(JOB)
+    h.files.set(`${JOB}/deploy.exit`, '4\n')
+    h.files.set(`${JOB}/deploy.err`, 'no such host\n')
+    const got = deployMerged($, RJ, SPEC)
+    await advance(0)
+    expect(await got).toMatchObject({ kind: 'failed', why: '`bash scripts/deploy.sh` exited 4: no such host' })
+    expect(commands(h)).toBe(0)
+  })
+
+  test('a lock whose process is gone is free at once, but not while its job or anything in its checkout runs (1.87.0)', async () => {
+    const { h, $, advance } = host()
+    left(h, 'old\n55 began\nanother\n', 'somebody-else')
+    h.release()
+    const got = deployMerged($, R, SPEC)
+    await advance(30_000)
+    expect(commands(h)).toBe(0)
+    h.jobs.delete(JOB)
+    h.working = true
+    await advance(30_000)
+    expect(commands(h)).toBe(0)
+    h.working = false
+    await advance(12_000)
+    expect((await got).kind).toBe('ok')
+    expect(commands(h)).toBe(1)
+  })
+
+  test('a lock held by a process that lives is waited for, whatever its job does (1.87.0)', async () => {
+    const { h, $, advance } = host()
+    h.processes.add('55')
+    left(h, 'old\n55 began\nanother\n')
+    const got = deployMerged($, R, SPEC)
+    await advance(6 * MIN)
+    expect(await got).toMatchObject({ kind: 'skipped', busy: true })
+    expect(h.dirs.has(LOCK_DIR)).toBe(true)
+  })
+
+  test('a lock an earlier version left names nobody: it is free at once when nothing runs in its checkout, and not before (1.87.0)', async () => {
+    const { h, $, advance } = host()
+    left(h, '1798830000000-123')
+    h.release()
+    const got = deployMerged($, R, SPEC)
+    await advance(0)
+    expect(commands(h)).toBe(1)
+    await advance(2_000)
+    expect((await got).kind).toBe('ok')
+    left(h, '1798830000000-456')
+    h.working = true
+    const second = deployMerged($, R, SPEC)
+    await advance(30_000)
+    expect(commands(h)).toBe(1)
+    h.working = false
+    await advance(12_000)
+    expect((await second).kind).toBe('ok')
+    expect(commands(h)).toBe(2)
+  })
+
+  test('a deploy that was killed is made again once, then counts as failed (1.87.0)', async () => {
+    const { h, $, advance } = host()
+    left(h, 'old\n100 began\nan-earlier-load\n', 'j1')
+    h.jobs.delete(JOB)
+    const kept: Array<{ id: string; lost?: number; pid?: number }> = []
+    const got = deployMerged($, RJ, SPEC, '', async job => void kept.push(job))
+    await advance(0)
+    expect(commands(h)).toBe(1)
+    expect(kept.at(-1)).toMatchObject({ lost: 1, pid: 77 })
+    h.jobs.delete(JOB)
+    await advance(2_000)
+    expect(await got).toMatchObject({ kind: 'failed', why: '`bash scripts/deploy.sh` was killed before it ended, 2 times' })
+    expect(commands(h)).toBe(1)
+  })
+
+  test('a deploy past its time is stopped and failed, counted from its start and not from the driver\'s (1.87.0)', async () => {
+    const { h, $, advance } = host()
+    await advance(8 * MIN)
+    left(h, 'old\n100 began\nan-earlier-load\n', 'j1')
+    const got = deployMerged($, RJ, SPEC)
+    await advance(MIN)
+    expect(h.jobs.has(JOB)).toBe(true)
+    await advance(MIN + 2_000)
+    expect(await got).toMatchObject({ kind: 'failed' })
+    expect((await got as { why: string }).why).toContain('did not finish in 10 min and was stopped')
+    expect(h.jobs.has(JOB)).toBe(false)
   })
 })
 

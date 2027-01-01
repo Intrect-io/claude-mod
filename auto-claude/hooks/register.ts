@@ -13,6 +13,7 @@ import type { LiveFacts } from './live'
 import { DEPLOY_FILE, parseDeploy, specOfPlan } from './deploy'
 import type { DeploySpec } from './deploy'
 import { deployMerged } from './deploy-run'
+import type { KeepJob } from './deploy-run'
 import { bootstrapRepo } from './bootstrap'
 import { CHECK_MS, claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, tellUrgent, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
@@ -307,6 +308,8 @@ async function writeRecord($: EngineInterface, r: AutoRecord): Promise<void> {
   // a live run) must not write the old run back over the new one.
   const stored = await readRecord($, r.root)
   if (stored !== undefined && stored.startedAt > r.startedAt) return
+  const planAcceptedSince = stored?.startedAt === r.startedAt && r.phase === 'plan' && (stored.planAt ?? 0) > (r.planAt ?? 0)
+  if (planAcceptedSince) return
   await $.store.set(STORE(r.root), r)
   // Other plugins cannot read this store: this file tells them a run owns the
   // repository.
@@ -1128,7 +1131,9 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   // there) has nothing to ship: `gh pr create` fails on it with "No commits between", on every
   // retry, until the milestone is held (1.19.4). It is done without a PR and without a deploy.
   let noChange = false
-  if (item.state === 'push') {
+  if (item.landing !== undefined) await fetchRemote($, r, wt)
+  const landedBefore = item.landing !== undefined && r.ciMode === 'local' && (await run($, ['git', '-C', wt, 'merge-base', '--is-ancestor', item.landing, refOf(r)], wt, 15_000)).exitCode === 0
+  if (item.state === 'push' && !landedBefore) {
     await fetchRemote($, r, wt)
     const ahead = await run($, ['git', '-C', wt, 'rev-list', '--count', `${refOf(r)}..${item.branch}`], wt, 15_000)
     noChange = item.pr === undefined && ahead.exitCode === 0 && ahead.stdout.trim() === '0'
@@ -1150,7 +1155,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
 
   if (item.judgeAgainAt !== undefined && (await $.clock.now()) < item.judgeAgainAt) return { r, item }
   let failure: string | undefined
-  if (noChange) {
+  if (noChange || landedBefore) {
     // Nothing to verify or push: the milestone's check passed on this very tree, which is the default branch's.
   } else if (r.ciMode === 'local') {
     await fetchRemote($, r, wt)
@@ -1171,6 +1176,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       }
       if (failure === undefined) {
         if (await superseded($, r)) return { r, item }
+        if (head !== '') await writeRecord($, { ...r, ships: r.ships.map(s => (s.headRef === item.headRef ? { ...item, landing: head } : s)) })
         const pushed = await run($, ['git', '-C', wt, 'push', r.remote, `HEAD:${r.defaultBranch}`], wt)
         if (pushed.exitCode !== 0) failure = `push to ${r.defaultBranch} failed: ${out(pushed)}`
       }
@@ -1346,7 +1352,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     if (!noChange && r.deploy !== undefined && !(await superseded($, r))) {
       // Merged and due to deploy is on the record before the deploy runs: a tick that dies in
       // it leaves the landing booked, and the final check deploys what it missed.
-      next = { ...next, deployDue: true }
+      next = { ...next, deployDue: true, deployJob: { id: '', at: mergedAt, landed } }
       await writeRecord($, { ...next, ships: next.ships.map(s => (s.headRef === item.headRef ? merged : s)) })
       next = await deployAfter($, next, r.deploy, landed)
     }
@@ -1364,18 +1370,26 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   return { r: { ...r, fixes: { ...r.fixes, [condition]: item.headRef } }, item: update({ state: 'fixing', red, note: failure }) }
 }
 
+function keepDeployJob($: EngineInterface, r: AutoRecord): KeepJob {
+  return async job => {
+    const stored = await readRecord($, r.root)
+    if (stored?.startedAt === r.startedAt) await writeRecord($, { ...stored, deployJob: job })
+  }
+}
+
 async function deployAfter($: EngineInterface, r: AutoRecord, spec: DeploySpec, landed: string): Promise<AutoRecord> {
-  const result = await deployMerged($, r, spec)
-  if (result.scanKnown !== undefined) r = { ...r, scanKnown: result.scanKnown }
+  const result = await deployMerged($, r, spec, landed, keepDeployJob($, r))
+  if (result.kind === 'skipped' && result.busy === true) return { ...r, deployDue: true }
+  r = { ...r, deployJob: undefined, ...(result.scanKnown !== undefined ? { scanKnown: result.scanKnown } : {}) }
   if (result.kind === 'ok') {
-    await tell($, r, `deployed after ${landed}${spec.smoke !== undefined ? '; smoke check passed' : ''}`)
+    await tell($, r, `deployed ${landed === '' ? 'what was merged' : `after ${landed}`}${spec.smoke !== undefined ? '; smoke check passed' : ''}`)
     return { ...r, deploys: (r.deploys ?? 0) + 1, deployFails: 0, deployDue: false }
   }
   if (result.kind === 'skipped') {
     $.ui.toast(`auto-claude: deploy waits: ${result.why}`)
     return { ...r, deployDue: true }
   }
-  return deployFailed($, r, spec, `the deploy after ${landed} failed: ${result.why}`)
+  return deployFailed($, r, spec, `the ${landed === '' ? 'final deploy' : `deploy after ${landed}`} failed: ${result.why}`)
 }
 
 async function deployFailed($: EngineInterface, r: AutoRecord, spec: DeploySpec, why: string): Promise<AutoRecord> {
@@ -1515,7 +1529,7 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
     // Done means live: a merge whose deploy was skipped or failed deploys now.
     const spec = r.deploy
     if (spec !== undefined && r.deployDue === true) {
-      const result = await deployMerged($, r, spec)
+      const result = await deployMerged($, r, spec, '', keepDeployJob($, r))
       if (result.scanKnown !== undefined) r = { ...r, scanKnown: result.scanKnown }
       // Another deploy of the repository still runs: judged and deployed again on a later tick.
       if (result.kind === 'skipped' && result.busy === true) return r
@@ -2502,6 +2516,11 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
     if ((await readText($, FILES(r.root).stop)) !== undefined) {
       await stopRun($, r, '.claude/auto-claude.stop appeared')
       return
+    }
+    if (r.deployJob !== undefined && r.deploy !== undefined) {
+      r = await deployAfter($, r, r.deploy, r.deployJob.landed)
+      await writeRecord($, r)
+      if (!r.on) return
     }
     if (r.phase === 'standby') {
       await standbyTick($, r)

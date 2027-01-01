@@ -41,6 +41,7 @@ export type ShipItem = {
   mergeWaitAt?: number
   // The head judged before a merge refused for running checks.
   mergeWaitHead?: string
+  landing?: string
   // The default branch's required checks and when they were read.
   required?: { at: number; names: string[] }
   // When the session model was given this item's repeating error (shipRemedy).
@@ -170,6 +171,7 @@ export type AutoRecord = {
   // A merge happened whose deploy has not passed yet: skipped (the command is
   // not in the default branch yet) or failed; the run is not done until it has.
   deployDue?: boolean
+  deployJob?: { id: string; at: number; landed: string; pid?: number; lost?: number }
   // The queue condition of the deploy repair under way: until it lands (or is
   // blocked), stacked milestones are neither started nor shipped, so no merge
   // deploys on top of what is broken.

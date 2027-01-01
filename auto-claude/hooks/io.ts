@@ -54,22 +54,49 @@ export async function claimDir($: EngineInterface, root: string, dir: string): P
   return (await run($, ['test', '-d', dir], root, 15_000)).exitCode === 0 ? 'held' : 'error'
 }
 
-// A lock directory, LOCKS/<name>.lock, with its holder's token in it (`owner`). One older
-// than `staleMin` minutes belongs to a process that died holding it, or hung: it is moved
-// aside (`mv` is atomic, so of two processes taking it over one does) and claimed anew. The
-// holder it was taken from may still finish; its unlock then finds another token and leaves
-// the lock alone. `waitMs`: how long a lock held by someone else is waited for.
+// A lock directory, LOCKS/<name>.lock, with its holder's token in it (`owner`), and below it
+// the process and the load of this plugin that made it. One older than `staleMin` minutes
+// belongs to a process that hung; one whose process or load is gone is free at once (1.87.0).
+// Either is moved aside (`mv` is atomic, so of two processes taking it over one does) and
+// claimed anew. The holder it was taken from may still finish; its unlock then finds another
+// token and leaves the lock alone. `waitMs`: how long a lock held by someone else is waited for.
 const LOCK_POLL_MS = 10_000
+export type Holder = 'alive' | 'gone' | 'unknown'
+let loadId: string | undefined
+const PROCESS = 'id=$1; [ -n "$id" ] || id=$PPID; if [ -r "/proc/$id/stat" ]; then began=$(sed "s/.*) //" "/proc/$id/stat" | cut -d " " -f 20); else began=$(LC_ALL=C ps -o lstart= -p "$id" 2> /dev/null); fi; [ -n "$began" ] && printf "%s %s" "$id" "$began"'
+// The Claude Code process (or `pid`) with the time it began, as a pid alone is given out again.
+// On Linux in clock ticks: `ps` works the date out anew each time and may be a second off.
+async function processOf($: EngineInterface, root: string, pid = ''): Promise<string> {
+  return (await run($, ['bash', '-c', PROCESS, '_', pid], root, 15_000)).stdout.trim()
+}
+async function self($: EngineInterface, root: string): Promise<string> {
+  loadId ??= `${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
+  const me = await processOf($, root)
+  return me === '' ? '' : `${me}\n${loadId}`
+}
+async function holderOf($: EngineInterface, root: string, dir: string): Promise<Holder> {
+  const owner = await readText($, `${dir}/owner`)
+  const beingMade = owner === undefined
+  if (beingMade) return 'alive'
+  const [, held = '', load = ''] = owner.split('\n')
+  const pid = /^\d+(?= )/.exec(held)?.[0]
+  if (pid === undefined) return 'unknown'
+  const me = await self($, root)
+  if (me === '') return 'unknown'
+  if (me.split('\n')[0] === held) return load === loadId ? 'alive' : 'gone'
+  return (await processOf($, root, pid)) === held ? 'alive' : 'gone'
+}
 export const lockPath = (root: string, name: string) => `${LOCKS(root)}/${name}.lock`
 export type Lock = { claim: Claim; token?: string }
-export async function lockDir($: EngineInterface, root: string, name: string, staleMin: number, waitMs = 0): Promise<Lock> {
+export async function lockDir($: EngineInterface, root: string, name: string, staleMin: number, waitMs = 0, free: (holder: Holder) => Promise<boolean> = async holder => holder === 'gone'): Promise<Lock> {
   const dir = lockPath(root, name)
   const until = (await $.clock.now()) + waitMs
+  const me = await self($, root)
   for (;;) {
     let got = await claimDir($, root, dir)
     if (got === 'held') {
       const old = await run($, ['find', dir, '-maxdepth', '0', '-mmin', `+${staleMin}`], root, 15_000)
-      if (old.exitCode === 0 && old.stdout.trim() !== '') {
+      if ((old.exitCode === 0 && old.stdout.trim() !== '') || (await free(await holderOf($, root, dir)))) {
         const aside = `${dir}.stale-${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
         if ((await run($, ['mv', dir, aside], root, 15_000)).exitCode === 0) await run($, ['rm', '-rf', aside], root, 15_000)
         got = await claimDir($, root, dir)
@@ -78,7 +105,7 @@ export async function lockDir($: EngineInterface, root: string, name: string, st
     if (got === 'got') {
       const token = `${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
       // Without its token the lock is still held; its unlock then removes it unchecked.
-      const kept = await $.fs.write(`${dir}/owner`, token).then(() => true, () => false)
+      const kept = await $.fs.write(`${dir}/owner`, `${token}\n${me}\n`).then(() => true, () => false)
       return kept ? { claim: 'got', token } : { claim: 'got' }
     }
     if (got === 'error' || (await $.clock.now()) + LOCK_POLL_MS > until) return { claim: got }
@@ -88,7 +115,7 @@ export async function lockDir($: EngineInterface, root: string, name: string, st
 export async function unlockDir($: EngineInterface, root: string, name: string, lock: Lock): Promise<void> {
   if (lock.claim !== 'got') return
   const dir = lockPath(root, name)
-  if (lock.token !== undefined && (await readText($, `${dir}/owner`))?.trim() !== lock.token) return
+  if (lock.token !== undefined && (await readText($, `${dir}/owner`))?.split('\n')[0]?.trim() !== lock.token) return
   await run($, ['rm', '-rf', dir], root, 15_000)
 }
 
