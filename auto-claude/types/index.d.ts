@@ -271,6 +271,8 @@ export type WaitState = {
   since: number
   key?: string
   checkedAt?: number
+  lookedAt?: number
+  lookMs?: number
   // `after` exited 0: the line may start.
   ok?: boolean
   // The last output of a failing `after` or `alive`, for the model and status.

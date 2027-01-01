@@ -40,7 +40,7 @@ export type LiveFacts = {
   ci?: { since: number; pr?: number }
   finalCiSince?: number
   // Queue lines waiting on their `:: after:`, not yet passed.
-  waits: readonly { since: number; checkedAt?: number; aliveFails?: number; progressOut?: string; progressSame?: number }[]
+  waits: readonly { since: number; checkedAt?: number; lookedAt?: number; aliveFails?: number; progressOut?: string; progressSame?: number }[]
   // The session's last turn end (or the load, after a reload).
   quietSince: number
 }
@@ -109,7 +109,7 @@ export function liveLabel(f: LiveFacts): string {
   if (f.finalCiSince !== undefined) return `final CI ${since(f.finalCiSince)}`
   if (f.waits.length > 0) {
     const first = f.waits.reduce((a, b) => (b.since < a.since ? b : a))
-    const polled = Math.max(...f.waits.map(w => w.checkedAt ?? w.since))
+    const polled = Math.max(...f.waits.map(w => w.lookedAt ?? w.checkedAt ?? w.since))
     // The job's own word on how far it is says more than when it was polled.
     const progress = first.progressOut?.replace(/\s+/g, ' ').trim()
     if (progress !== undefined && progress !== '') return `wait ${since(first.since)}, ${progress.length > 32 ? `${progress.slice(0, 31)}…` : progress}`
