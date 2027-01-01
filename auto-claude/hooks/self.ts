@@ -22,9 +22,13 @@ export function installedOf(json: string, name: string): Installed | undefined {
   return undefined
 }
 
-export function reloadDue(loaded: Loaded, installed: Installed | undefined): string | undefined {
-  if (installed === undefined) return undefined
-  if (trim(loaded.root) === installed.installPath || loaded.version === installed.version) return undefined
+// `onDisk`: the version the loaded copy's own folder holds now. A marketplace that is a folder is loaded
+// in place, so its copy never lies beside the installed one: it is due once its folder holds what was
+// installed. A version in the folder that was not installed is someone's work in progress.
+export function reloadDue(loaded: Loaded, installed: Installed | undefined, onDisk?: string): string | undefined {
+  if (installed === undefined || loaded.version === installed.version) return undefined
+  if (onDisk === installed.version) return installed.version
+  if (trim(loaded.root) === installed.installPath) return undefined
   if (parent(loaded.root) !== parent(installed.installPath)) return undefined
   return installed.version
 }

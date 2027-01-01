@@ -4609,6 +4609,116 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
   })
 
+  // As on a machine whose marketplace is a folder: the copy is loaded from there, the installed one lies in the cache.
+  const CACHED = (version: string) => installed(`/home/.claude/plugins/cache/claude-mod/auto-claude/${version}`, version)
+  const logged = (w: W, event: string) => (w.files.get(LOG) ?? '').split('\n').filter(l => l.includes(`"event":"${event}"`))
+
+  test('a copy loaded in place reloads once its folder holds the version that was installed (1.84.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    await planned($, w)
+    w.files.set(INSTALLED, CACHED('1.60.0'))
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.commands).not.toContain('reload-plugins')
+    expect(logged(w, 'self-reload-skipped').at(-1)).toContain('which holds 1.58.0, not the installed one')
+    w.manifest = '{ "name": "auto-claude", "version": "1.60.0" }'
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
+    expect(logged(w, 'self-reload')[0]).toContain('"from":"1.58.0","to":"1.60.0"')
+  })
+
+  test('a version that lies in the folder but was not installed is never loaded (1.84.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    w.files.set(INSTALLED, CACHED('1.58.0'))
+    await planned($, w)
+    w.manifest = '{ "name": "auto-claude", "version": "1.61.0" }'
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    w.files.set(INSTALLED, CACHED('1.60.0'))
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    await meet($, w)
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+    expect(w.commands).not.toContain('reload-plugins')
+    expect(logged(w, 'update-waits')).toHaveLength(0)
+  })
+
+  // An update lands while #1 is built and nothing pauses: #2 starts under the new version.
+  async function takesUpdate($: Engine, w: W, inPlace: boolean) {
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    await planned($, w)
+    w.files.set(INSTALLED, inPlace ? CACHED('1.60.0') : installed(sibling(loadedAt(w), '1.60.0'), '1.60.0'))
+    if (inPlace) w.manifest = '{ "name": "auto-claude", "version": "1.60.0" }'
+    await meet($, w)
+    expect(logged(w, 'update-waits')).toHaveLength(1)
+    expect(w.prompts.at(-1)).not.toContain('Milestone #2')
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
+    w.manifest = '{ "name": "auto-claude", "version": "1.60.0" }'
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    for (let i = 0; i < 2; i++) await w.clock.advance(TICK)
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+    await meet($, w)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect((await cmd($, 'status')).text).toContain('2 merged, 0 held')
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
+  }
+
+  test('a run that never pauses takes the update between two milestones, loaded from a folder (1.84.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    await takesUpdate($, world(on), true)
+  })
+
+  test('a run that never pauses takes the update between two milestones, loaded from a cache (1.84.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    await takesUpdate($, world(on), false)
+  })
+
+  test('a line that waits when the update is taken still waits under the new version, and starts once its wait is over (1.84.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, WAITQ)
+    expect(String((await ready($)).result)).toContain('Plan accepted')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    for (let i = 0; i < 2; i++) await w.clock.advance(TICK)
+    w.files.set(INSTALLED, CACHED('1.60.0'))
+    w.manifest = '{ "name": "auto-claude", "version": "1.60.0" }'
+    for (let i = 0; i < 2; i++) await w.clock.advance(TICK)
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await w.clock.advance(6 * MIN)
+    expect(w.adds).toHaveLength(1)
+    w.cmdExit.set(AFTER, 0)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.adds.at(-1)).toContain('goal-02-record-the-cache')
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+  })
+
+  test('a session that stays busy builds on after a few polls, and one that cannot reload does not wait again (1.84.0)', { timeoutMs: 180_000 }, async ($, on) => {
+    const w = world(on)
+    w.manifest = '{ "name": "auto-claude", "version": "1.58.0" }'
+    w.reloadReply = "/reload-plugins isn't available over a remote connection in this session."
+    await planned($, w)
+    w.files.set(INSTALLED, installed(sibling(loadedAt(w), '1.60.0'), '1.60.0'))
+    await meet($, w)
+    // Someone talks in the session: no quiet poll comes.
+    await turnStart($)
+    await w.clock.advance(TICK)
+    expect(w.prompts.at(-1)).not.toContain('Milestone #2')
+    for (let i = 0; i < 5; i++) await w.clock.advance(TICK)
+    expect(w.commands).not.toContain('reload-plugins')
+    expect(w.prompts.at(-1)).toContain('Milestone #2')
+    await turnEnd($)
+    for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
+    expect(w.commands.filter(c => c === 'reload-plugins')).toHaveLength(1)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    expect(logged(w, 'update-waits')).toHaveLength(1)
+  })
+
   test('wait_until is only for a milestone being built', async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
