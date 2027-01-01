@@ -216,6 +216,7 @@ const PULSE_MAX_TICK_MS = 30 * 60_000
 const MAX_NUDGES = 3
 // While a PR's CI is pending it is looked at this often, between the ticks.
 const CI_FAST_MS = 10_000
+const CI_FAST_FOR_MS = 30 * 60_000
 // Ready steps one tick takes a milestone through (push, PR, CI, landing).
 const MAX_STEPS = 4
 // A PR that reports no checks yet may only be slow to register them: it is
@@ -512,6 +513,7 @@ async function startWanted($: EngineInterface, r: AutoRecord, base: string, stac
   if (stacked && tip === '') return
   if (await superseded($, r)) return
   const current = await startNext($, r.root, base, r.remote, readyOf(r))
+  if (current !== undefined) await noteKickoff($, r.root)
   if (current !== undefined && stacked) await writeRecord($, { ...r, onto: { ...r.onto, [current.branch]: tip } })
 }
 
@@ -694,7 +696,7 @@ async function takeOver($: EngineInterface, r: AutoRecord, why: string, gapMs?: 
     // Asked from a timer (this may run inside the /auto-claude command's hook):
     // queued at once, so it lands before the milestone prompt a second later.
     $.clock.after(0, () => void ensureUltracode($, next))
-    await resumeLoop($, r.root, why)
+    await resumeBuild($, r.root, why)
   }
   return `Resumed: phase ${next.phase}, round ${next.round}.${clearedNote(stop)}`
 }
@@ -2537,7 +2539,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
 
     // A pending CI is looked at again soon, between the ticks.
     const waiting = inFlight(r.ships)
-    if (waiting?.state === 'ci' && r.ciMode === 'github' && !fastTick) {
+    if (waiting?.state === 'ci' && r.ciMode === 'github' && !fastTick && tickStartedAt - waiting.since < CI_FAST_FOR_MS) {
       fastTick = true
       $.clock.after(CI_FAST_MS, () => {
         fastTick = false
@@ -2805,7 +2807,7 @@ async function watchdog($: EngineInterface, r: AutoRecord): Promise<AutoRecord> 
       if (retryDue(watch.outage, now)) {
         await setOutage($, { ...watch.outage, asked: now })
         await writeLoop($, { ...loop, untaken: 0, wakeAt: now })
-        await resumeLoop($, r.root, 'the API refused the last turn; trying the same milestone again')
+        await resumeBuild($, r.root, 'the API refused the last turn; trying the same milestone again')
       }
       return { ...r, sig: progressSig(r), movedAt: now, idleNudges: 0, idleNudgedAt: undefined }
     }
@@ -2814,7 +2816,7 @@ async function watchdog($: EngineInterface, r: AutoRecord): Promise<AutoRecord> 
       if (untaken > 0) {
         if (untaken === LOOP_WAKES) await tell($, r, `the session opens no turn for the run's prompts (${untaken} in a row; it was interrupted, or a dialog is open), so it waits: send any message there to go on. No milestone is blocked for it`, 'attention')
         await writeLoop($, { ...loop, untaken, wakeAt: now })
-        await resumeLoop($, r.root, `the session sat idle ${Math.round(quiet / 60_000)} min with this milestone open; the last prompt opened no turn`)
+        await resumeBuild($, r.root, `the session sat idle ${Math.round(quiet / 60_000)} min with this milestone open; the last prompt opened no turn`)
       } else if (wakes >= LOOP_WAKES) {
         const why = declined?.goal === current.condition ? `${declinedText(declined)}; put it in other words, or build it yourself` : `the session did not work on it after ${wakes} prompts`
         if ((r.idleBlocks ?? 0) >= 1) {
@@ -2825,7 +2827,7 @@ async function watchdog($: EngineInterface, r: AutoRecord): Promise<AutoRecord> 
         r = { ...r, idleBlocks: 1 }
       } else {
         await writeLoop($, { ...loop, wakes: wakes + 1, untaken: 0, wakeAt: now })
-        await resumeLoop($, r.root, `the session sat idle ${Math.round(quiet / 60_000)} min with this milestone open; wake ${wakes + 1}/${LOOP_WAKES}`)
+        await resumeBuild($, r.root, `the session sat idle ${Math.round(quiet / 60_000)} min with this milestone open; wake ${wakes + 1}/${LOOP_WAKES}`)
       }
     }
   }
@@ -3248,7 +3250,7 @@ async function recoverLoop($: EngineInterface, r: AutoRecord): Promise<void> {
   }
   const check = parseQueue((await readText($, FILES(r.root).queue)) ?? '').find(i => i.condition === open?.goal)?.check
   await writeLoop($, { repoRoot: r.root, seq: 0, retries: 0, current: { condition: open.goal, check, worktree: open.worktree, branch: open.branch, startedAt: await $.clock.now() } })
-  await resumeLoop($, r.root, 'auto-claude 1.0 took the loop over from goal-mode')
+  await resumeBuild($, r.root, 'auto-claude 1.0 took the loop over from goal-mode')
 }
 
 // Set at session start: a tick from a timer (a goal just finished, a build-only start).
@@ -3540,6 +3542,32 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
   return protectedWrite([abs], pctx)
 }
 
+// Claude Code holds a prompt a plugin submits during a turn until that turn has ended.
+const MAX_UNREAD_STOPS = 3
+let kickoffSent: { seq: number; behind: boolean; stops: number } | undefined
+async function noteKickoff($: EngineInterface, root: string): Promise<void> {
+  const seq = (await readLoop($, root))?.seq
+  kickoffSent = seq === undefined ? undefined : { seq, behind: watch.turnActive, stops: 0 }
+}
+
+async function resumeBuild($: EngineInterface, root: string, why: string): Promise<void> {
+  if (await resumeLoop($, root, why)) await noteKickoff($, root)
+}
+
+function judgeAtThisStopIfEnded<R extends { deny: string } | { result: string }>(reply: R): R {
+  if ('result' in reply && /^(?:Wait|Deferral) recorded\./.test(reply.result)) kickoffSent = undefined
+  return reply
+}
+
+async function kickoffUnread($: EngineInterface): Promise<boolean> {
+  if (kickoffSent === undefined || !kickoffSent.behind || kickoffSent.stops >= MAX_UNREAD_STOPS || activeRoot === undefined) return false
+  const rec = await readLoop($, activeRoot)
+  if (rec?.current === undefined || rec.seq !== kickoffSent.seq) return false
+  kickoffSent = { ...kickoffSent, stops: kickoffSent.stops + 1 }
+  await appendLog($, activeRoot, { event: 'kickoff-unread', turn: turnKickoff(), current: rec.seq })
+  return true
+}
+
 let advisorSeen = false
 let loadedSelf: Loaded | undefined
 const RELOAD_ASKED = (sessionId: string) => `self-reload:${sessionId}`
@@ -3741,6 +3769,7 @@ export const register: Register = (on, options) => {
     // A fresh load knows nothing of the turns before it: quiet counts from now.
     planSeen = undefined
     updateHeld = undefined
+    kickoffSent = undefined
     checkIn = parseCheck(await $.store.get(CHECK(await $.session.id())).catch(() => undefined))
     Object.assign(watch, { outage: await keptOutage($), lastTurnStartAt: undefined, turnActive: false, turnSince: undefined, lastToolAt: undefined, lastMainToolAt: undefined, lastTurnEndAt: undefined, judging: false, retryUntil: 0, backgroundSince: undefined, loadedAt: await $.clock.now() })
     // A reload while a workflow runs: the session still waits on it.
@@ -3778,6 +3807,7 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if ((e as { agentId?: string }).agentId === undefined) {
       noteTurnPrompt(e.text)
+      if (kickoffSent !== undefined && e.text !== '') kickoffSent = turnKickoff() === kickoffSent.seq ? undefined : { ...kickoffSent, behind: true }
       const rec = e.text !== '' && activeRoot !== undefined ? await readLoop($, activeRoot) : undefined
       if (rec !== undefined && rec.current === undefined && staleTurn(rec) !== undefined) await appendLog($, activeRoot!, { event: 'stale-turn', turn: turnKickoff(), current: 'none' })
       await noteAdvisor($)
@@ -3924,6 +3954,7 @@ export const register: Register = (on, options) => {
     planSeen = planTasks(planSeen ?? {}, (e as { background_tasks?: unknown }).background_tasks, await $.clock.now())
     if (watch.backgroundSince !== before) await $.store.set(BG(await $.session.id()), { since: watch.backgroundSince ?? null, process: await processToken($) }).catch(() => undefined)
     if (below.block !== undefined || below.preventContinuation === true) return below
+    if (await kickoffUnread($)) return below
     const judged = await onStop($, e, below)
     if (judged.block !== undefined || drillPassAsked || !commentPassEnabled() || (await loopView($)) !== null) return judged
     const drill = await drillView($)
@@ -3950,7 +3981,7 @@ export const register: Register = (on, options) => {
       return { deny: SENT_BACK }
     }
     const ground = groundOf(input)
-    return deferCall($, ground === undefined || typeof input.reason !== 'string' ? input.reason : `${input.reason.trim()} (${ground})`, input.category)
+    return judgeAtThisStopIfEnded(await deferCall($, ground === undefined || typeof input.reason !== 'string' ? input.reason : `${input.reason.trim()} (${ground})`, input.category))
   })
 
   on('tool.call', { tool: PROBLEM_TOOL_ID }, async ($, e): Promise<{ result: string } | { deny: string }> => {
@@ -3973,7 +4004,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: WAIT_TOOL_ID }, async ($, e) => {
     if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: AGENT_PARKS }
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
-    return waitCall($, e as unknown as Record<string, unknown>, r?.on === true && r.phase === 'run' ? r.root : undefined)
+    return judgeAtThisStopIfEnded(await waitCall($, e as unknown as Record<string, unknown>, r?.on === true && r.phase === 'run' ? r.root : undefined))
   })
 
   on('tool.call', { tool: MERGE_TOOL_ID }, async ($, e): Promise<{ result: string }> => {
