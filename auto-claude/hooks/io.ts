@@ -25,6 +25,12 @@ export async function run($: EngineInterface, argv: string[], cwd: string, timeo
 
 export const out = (r: Run) => (r.stderr.trim() || r.stdout.trim()).slice(0, 400)
 
+// What one run of a milestone's check may take. The engine refuses a `process.run` longer
+// than this ("init.timeoutMs is a whole number of ms, 1 to …"), so a check that needs longer
+// must become a job of its own, the way the final check already does (1.72.0). One
+// real check takes about 540 s alone, so any load pushes it past the abort.
+export const CHECK_MS = 600_000
+
 // A repository with no remote lands its milestones in its own default branch: its "remote" is itself.
 export const LOCAL = '.'
 export const refOf = (r: { remote: string; defaultBranch: string }, branch = r.defaultBranch) => (r.remote === LOCAL ? branch : `${r.remote}/${branch}`)
@@ -115,6 +121,12 @@ export async function tell($: EngineInterface, r: Pick<AutoRecord, 'root'>, text
 }
 
 const tellLine = (r: Pick<AutoRecord, 'root'>, text: string) => `auto-claude (${r.root.split('/').pop()}): ${text}`
+
+export async function tellUrgent($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<void> {
+  await tellHere($, r, text)
+  await feed($, r, 'attention', text)
+  if ((await slackLevel($)) !== 'off') await notifySlack($, r, tellLine(r, text))
+}
 
 /** Tells the person in this session and on the desktop only: for what Slack already got in another form (a message with buttons). */
 export async function tellHere($: EngineInterface, r: Pick<AutoRecord, 'root'>, text: string): Promise<void> {

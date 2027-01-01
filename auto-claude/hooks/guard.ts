@@ -4,7 +4,10 @@
 // are the first.
 
 import { globToRegExp, protectedHits } from './verify'
+import { landedWrites, lexicalPath } from './landed'
 import { commandOf, segmentsOf, shellWrites } from './shell'
+
+export { lexicalPath }
 
 export type GuardContext = {
   repoRoot: string
@@ -12,21 +15,6 @@ export type GuardContext = {
   extraDeny: readonly string[]
   // The disk ignores case (APFS, 1.22.0): paths are compared folded.
   caseInsensitive?: boolean
-}
-
-// A path as the file system would reach it, by spelling alone (1.22.0): a
-// relative path is taken from `base`, then `.` and `..` segments are resolved and
-// repeated or trailing `/` dropped. Symbolic links are the caller's to resolve
-// (register.ts realpaths the longest existing prefix and checks that too).
-export function lexicalPath(path: string, base: string): string {
-  const joined = path.startsWith('/') ? path : `${base.replace(/\/+$/, '')}/${path}`
-  const out: string[] = []
-  for (const seg of joined.split('/')) {
-    if (seg === '' || seg === '.') continue
-    if (seg === '..') out.pop()
-    else out.push(seg)
-  }
-  return `/${out.join('/')}`
 }
 
 const DEPLOY =
@@ -229,20 +217,36 @@ export function protectedBashWrite(command: string, ctx: ProtectedContext): stri
   return protectedWrite(shellWrites(command), ctx)
 }
 
-// Both write-time rules for a Bash command. A relative path is taken from the
-// shell's folder (`shellCwd`: the folder CwdChanged last reported, else the
-// session's) and, for the protected rule, also from the worktree. A `cd` inside
-// the same command is not followed (a stated limit).
-export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCwd: string): string | undefined {
-  const writes = shellWrites(command)
+function namesMain(command: string, ctx: ProtectedContext, cwd: string, home: string | undefined): boolean {
+  const ci = ctx.caseInsensitive === true
+  const text = home === undefined ? command : command.replace(/(^|[\s'"=:(])(?:~|\$HOME|\$\{HOME\})(?=\/)/g, (_, lead: string) => lead + home)
+  const beside = lexicalPath('..', ctx.worktree)
+  return (
+    [...text.matchAll(/\/[^\s'"`;|&()<>=:,]+/g)].some(m => {
+      const p = lexicalPath(m[0], '/')
+      return isInside(p, ctx.repoRoot, ci) && !isInside(p, ctx.worktree, ci)
+    }) ||
+    [...text.matchAll(/(?<![\w./-])\.\.(?:\/[^\s'"`;|&()<>=:,]*)?/g)].some(m => {
+      const p = lexicalPath(m[0], cwd)
+      return isInside(p, ctx.repoRoot, ci) && (beside === ctx.repoRoot || !isInside(p, beside, ci))
+    })
+  )
+}
+
+// Both write-time rules for a Bash command, judged where each write lands (landed.ts): relative
+// paths from where the command stands when it writes, starting in the shell's folder (`shellCwd`:
+// the folder CwdChanged last reported, else the session's). A write whose place the text does not
+// give is refused only when the command names the main checkout.
+export function bashWriteRefusal(command: string, ctx: ProtectedContext, shellCwd: string, home?: string): string | undefined {
   const g: GuardContext = { repoRoot: ctx.repoRoot, worktree: ctx.worktree, extraDeny: [], caseInsensitive: ctx.caseInsensitive }
   const base = shellCwd.startsWith('/') ? shellCwd : ctx.worktree
-  const landed = writes.map(p => lexicalPath(p, base))
-  for (let i = 0; i < writes.length; i++) {
-    const why = checkPath(landed[i]!, g)
-    if (why !== undefined) return `${why} (the command writes ${writes[i]})`
+  const landed = landedWrites(command, base, home, [ctx.repoRoot, ctx.worktree])
+  let names: boolean | undefined
+  for (const w of landed) {
+    const why = w.path !== undefined ? checkPath(w.path, g) : (names ??= namesMain(command, ctx, base, home)) ? checkPath(ctx.repoRoot, g) : undefined
+    if (why !== undefined) return `${why} (the command writes ${w.raw}${w.path === undefined ? ', whose place it computes, and names the main checkout' : w.path === w.raw ? '' : `, which is ${w.path.replace(/[\u0001\u0003]/g, '…')}`})`
   }
-  return protectedWrite(landed, ctx) ?? protectedWrite(writes, ctx)
+  return protectedWrite(landed.map(w => w.path ?? w.raw), ctx)
 }
 
 // Programs that only read their arguments; a pattern in them is text, not a command run.

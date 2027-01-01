@@ -57,6 +57,7 @@ export function age(ms: number): string {
 const STALL_WORD: Record<Stall['kind'], string> = {
   orphaned: 'orphaned',
   'tick-fails': 'ticks failing',
+  'api-down': 'API refuses',
   'plan-overdue': 'plan overdue',
   'ship-stuck': 'ship stuck',
   'session-quiet': 'session idle',

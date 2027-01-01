@@ -47,6 +47,11 @@ export type ShipItem = {
   askedAt?: number
   // The repair of a broken deploy: it ships ahead of every stacked milestone.
   repair?: boolean
+  // Times the diff judge gave no answer (an API error, an empty reply), and when it is asked again.
+  judgeMisses?: number
+  judgeAgainAt?: number
+  // The commit whose own check passed and that waits only for the judge, with what the base's tests gave on it.
+  judgeWait?: { head: string; rerun?: string }
   // awaiting-human: the protected files its diff touches.
   protectedFiles?: string[]
   // A PR the run did not build, shipped as it is (1.25.0): 'plan' for a queue
@@ -173,6 +178,9 @@ export type AutoRecord = {
   // many in a row share it: two in a row stop the run (a cause the whole run shares).
   holdCause?: string
   holdStreak?: number
+  // Milestones blocked in a row because the session did nothing with them: a second one
+  // stops the run, since every later milestone meets the same session.
+  idleBlocks?: number
   note?: string
   // The phase a stopped run was in, so resume goes back to it (planning stays planning).
   pausedPhase?: AutoPhase
@@ -208,6 +216,8 @@ export type AutoRecord = {
   waitTickAt?: number
   // The part of that waiting spent on a job whose `progress` still moved (1.23.0): not under maxWaitHours.
   movingWaitedMs?: number
+  // The last tick that found the API refusing the run's turns: the time between two such is counted as waited.
+  downTickAt?: number
   // A stacked milestone put back to wait keeps the commit it was stacked on,
   // by condition, so the branch it restarts on is rebased off its parent too.
   waitOnto?: Record<string, string>
@@ -260,6 +270,8 @@ export type WaitState = {
   out?: string
   // `alive` failures in a row.
   aliveFails?: number
+  // Until when the wait was only for an earlier line of the run to land: lateness counts from here.
+  clockAt?: number
   // The model was asked to look (the job looks dead, or `within` passed), once each.
   askedDead?: boolean
   askedLate?: boolean
@@ -287,7 +299,8 @@ export type Goal = {
   setAt: number
   checks: number
   unmetThisTurn: number
-  parseFailures: number
+  // Stops in a row whose judge gave no answer.
+  unjudged?: number
   recentReasons: string[]
   lastReason?: string
   deferPending?: string
@@ -326,8 +339,11 @@ export type LoopRecord = {
   seq: number
   retries: number
   current?: LoopCurrent
-  // Continue prompts the watchdog sent for the current goal while the session sat idle.
+  // Continue prompts for the current goal that the session took (a turn opened) and did nothing with.
   wakes?: number
+  // When the last continue prompt was sent, and how many in a row no turn ever opened for.
+  wakeAt?: number
+  untaken?: number
 }
 
 export type NodeState = 'pending' | 'waiting' | 'building' | 'push' | 'ci' | 'fixing' | 'merged' | 'approved' | 'held' | 'awaiting-human' | 'blocked'

@@ -1,4 +1,5 @@
 import type { AutoRecord, ShipItem, ShipState } from '../types'
+import type { QueueItem } from './queue'
 
 // The loop's JSONL log as events, from after the last line already read.
 // The loop keeps only its last 2000 lines (loop.ts LOG_MAX_LINES), so once the
@@ -275,6 +276,7 @@ export type StallFacts = {
   // Ticks of the owner failed in a row, and the last error, once that is a streak.
   tickFails?: number
   tickError?: string
+  outage?: { since: number; text: string }
 }
 
 // A run still planning is reminded PLAN_QUIET_MS after a turn of the model ended
@@ -347,6 +349,14 @@ export function planWorking(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: n
   return over !== undefined && now < over
 }
 
+const LANDING = /\bgit\b[^\n]*\b(?:cat-file|show|ls-tree|merge-base|log|grep)\b|\.claude\/(?:goals|auto-plan)\.md/
+
+export const waitsOnLanding = (item: Pick<QueueItem, 'after' | 'alive'>): boolean => item.alive === undefined && item.after !== undefined && LANDING.test(item.after)
+
+export function bringsLanding(items: readonly QueueItem[], building: string | undefined, shipping: boolean): boolean {
+  return shipping || building !== undefined || items.some(i => i.mark === ' ' && !waitsOnLanding(i))
+}
+
 // Whether a reminder is due (planTick counts it, and stops the run past the limit).
 export function planNudgeDue(r: Pick<AutoRecord, 'phaseAt' | 'startedAt'>, now: number, w: PlanWatch): boolean {
   if (r.phaseAt === undefined) return true
@@ -364,7 +374,7 @@ const ago = (now: number, at: number) => `${Math.max(0, Math.round((now - at) / 
 
 // What keeps a run from moving, by kind, for the status line's short label
 // (live.ts) as well as the sentence in /auto-claude status and the idle tell.
-export type StallKind = 'orphaned' | 'tick-fails' | 'plan-overdue' | 'ship-stuck' | 'session-quiet' | 'ci-stuck' | 'idle'
+export type StallKind = 'orphaned' | 'tick-fails' | 'api-down' | 'plan-overdue' | 'ship-stuck' | 'session-quiet' | 'ci-stuck' | 'idle'
 export type Stall = { kind: StallKind; text: string; ms?: number; pr?: number }
 
 export function diagnose(r: AutoRecord, f: StallFacts): string | undefined {
@@ -378,6 +388,7 @@ export function stallOf(r: AutoRecord, f: StallFacts): Stall | undefined {
     return { kind: 'orphaned', ms: f.now - beat, text: `orphaned: the session running it (${r.sessionId.slice(0, 8)}) last ticked ${ago(f.now, beat)}, so nothing moves; /auto-claude resume here to go on` }
   }
   if (f.tickFails !== undefined) return { kind: 'tick-fails', text: `every tick fails (${f.tickFails} in a row), so nothing moves: ${(f.tickError ?? '').slice(0, 200)}` }
+  if (f.outage !== undefined) return { kind: 'api-down', ms: f.now - f.outage.since, text: f.outage.text }
   // phaseAt is when planning began or was last reminded: a reminder already
   // sent, or the first one's wait run out, means the plan is overdue.
   const since = r.phaseAt ?? r.startedAt
@@ -402,7 +413,6 @@ export function stallOf(r: AutoRecord, f: StallFacts): Stall | undefined {
 
   return undefined
 }
-
 
 // "owner/name" of a GitHub remote URL (https or ssh form), else undefined.
 // gh picks its target repository itself: in a fork that also has an `upstream`

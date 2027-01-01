@@ -15,9 +15,9 @@ import { APP_COMMENT_PREFIXES } from './agent'
 //   them to completed with an evidence comment, unless comments came in while it
 //   was built (then a follow-up line is queued instead); a held or blocked one
 //   gets a comment only.
-// Only a repository mapped to a project in ~/.claude/linear.json (projectId or
-// projectName under repo_mapping.<folder name>) syncs: a team alone is shared
-// by many repositories. Comments the driver writes start with MARK, so its own
+// Only a repository mapped to a project in ~/.claude/linear.json (projectId under
+// repo_mapping.<folder name>; Linear's tools take the project's UUID) syncs: a team alone is
+// shared by many repositories. Comments the driver writes start with MARK, so its own
 // writes never count as changes. Comments do not move an issue's updatedAt
 // (measured 2026-11-13), so they are read on their own.
 
@@ -35,7 +35,9 @@ export const MAX_FOLLOW_UPS = 2
 const ID = /^\s*((?:\[[A-Z][A-Z0-9]{1,5}-\d+\]\s*)+)/
 const DONE_TYPES = new Set(['completed', 'canceled', 'cancelled', 'duplicate'])
 
-export type LinearIssue = { id: string; title: string; updatedAt: string; statusType?: string; status?: string }
+// `uid`: Linear's own UUID for the issue. Its tools name an issue by that on a write,
+// while the queue and the person read the identifier (AX-12).
+export type LinearIssue = { id: string; title: string; updatedAt: string; statusType?: string; status?: string; uid?: string }
 export type LinearComment = { body: string; createdAt: string }
 
 // Issue IDs a queue condition names at its start: "[AX-1][AX-2] ...".
@@ -148,47 +150,111 @@ async function call($: EngineInterface, tool: string, args: Record<string, unkno
   }
 }
 
-// Open state types, asked one by one: a single list sorted by updatedAt fills
+// Linear renamed its MCP tools on 2026-12-22 (`list_issues` and the rest became
+// `ListIssues` and take a `view`); the names below are that set. Reads select the fields
+// they need; the fields are Linear's own (`identifier` is the readable AX-12 `id`).
+const ISSUE_FIELDS = { identifier: true, title: true, updatedAt: true, status: true, statusType: true }
+// List reads answer 50 rows at most.
+const PAGE = 50
+
+function issueOf(raw: unknown): LinearIssue | undefined {
+  const i = raw as Record<string, unknown> | undefined
+  const id = typeof i?.identifier === 'string' ? i.identifier : undefined
+  const updatedAt = typeof i?.updatedAt === 'string' ? i.updatedAt : undefined
+  if (i === undefined || id === undefined || updatedAt === undefined) return undefined
+  return {
+    id,
+    uid: typeof i.id === 'string' ? i.id : undefined,
+    title: String(i.title ?? ''),
+    updatedAt,
+    statusType: typeof i.statusType === 'string' ? i.statusType : undefined,
+    status: typeof i.status === 'string' ? i.status : undefined,
+  }
+}
+
+// Linear writes its own markdown with the punctuation escaped, so the driver's mark comes
+// back as "\[auto-claude\]" and would count as a person's change (2026-12-24).
+function plain(body: string): string {
+  return body.replace(/\\([[\]*_`#~])/g, '$1')
+}
+
+// The project's UUID: Linear's list reads take one, while linear.json may hold only the name.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export async function projectUid($: EngineInterface, project: string): Promise<string> {
+  if (UUID.test(project)) return project
+  // SearchEntities is fuzzy (it gives projects of other names too), so only the exact name counts.
+  const got = (await call($, 'SearchEntities', {
+    queries: [project],
+    entityType: 'Project',
+    selectByType: { Project: { id: true, name: true } },
+  })) as { results?: Array<{ id?: unknown; name?: unknown }> }
+  const hit = (got.results ?? []).find(r => typeof r.name === 'string' && r.name.toLowerCase() === project.toLowerCase())
+  if (hit === undefined || typeof hit.id !== 'string') {
+    throw new Error(`Linear project "${project}" was not found by its name: check ~/.claude/linear.json, or give the entry its projectId`)
+  }
+  return hit.id
+}
+
+// Open state types, asked as one filter: a single list sorted by updatedAt fills
 // up with recently closed issues and cuts old open ones off (measured
 // 2026-11-13). New issues land in backlog by default, so backlog counts.
 export const OPEN_TYPES = ['triage', 'backlog', 'unstarted', 'started'] as const
 
 export async function listOpen($: EngineInterface, project: string): Promise<LinearIssue[]> {
+  const view = { type: 'Project', projectId: await projectUid($, project) }
   const all: LinearIssue[] = []
-  for (const state of OPEN_TYPES) {
-    const got = (await call($, 'list_issues', { project, state, limit: 100, orderBy: 'updatedAt', fields: ['id', 'title', 'updatedAt', 'status', 'statusType'] })) as { issues?: unknown[] }
-    for (const raw of got.issues ?? []) {
-      const i = raw as Record<string, unknown>
-      if (typeof i.id === 'string' && typeof i.updatedAt === 'string' && !all.some(x => x.id === i.id)) {
-        all.push({ id: i.id, title: String(i.title ?? ''), updatedAt: i.updatedAt, statusType: typeof i.statusType === 'string' ? i.statusType : state, status: typeof i.status === 'string' ? i.status : undefined })
-      }
+  for (let skip = 0; skip < 4 * PAGE; skip += PAGE) {
+    const got = (await call($, 'ListIssues', {
+      view,
+      filter: { statusType: { $is: [...OPEN_TYPES] } },
+      limit: PAGE,
+      skip,
+      orderBy: 'updatedAt',
+      select: ISSUE_FIELDS,
+    })) as { issues?: unknown[]; page?: { hasMore?: boolean } }
+    const rows = got.issues ?? []
+    for (const raw of rows) {
+      const issue = issueOf(raw)
+      if (issue !== undefined && !all.some(x => x.id === issue.id)) all.push(issue)
     }
+    if (rows.length < PAGE || got.page?.hasMore !== true) break
   }
   // Newest change first, so the comment scan reads the live ones.
   return all.filter(isOpen).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
 }
 
 export async function listComments($: EngineInterface, id: string): Promise<LinearComment[]> {
-  const got = (await call($, 'list_comments', { issueId: id, limit: 10, orderBy: 'createdAt' })) as { comments?: unknown[] }
-  return (got.comments ?? []).flatMap(raw => {
+  const got = (await call($, 'RetrieveEntities', {
+    entities: [{ type: 'Issue', id }],
+    selectByType: { Issue: { comments: { limit: 10, select: { body: true, createdAt: true } } } },
+  })) as { entities?: Array<{ comments?: { items?: unknown[] } }> }
+  return (got.entities?.[0]?.comments?.items ?? []).flatMap(raw => {
     const c = raw as Record<string, unknown>
-    return typeof c.body === 'string' && typeof c.createdAt === 'string' ? [{ body: c.body, createdAt: c.createdAt }] : []
+    return typeof c.body === 'string' && typeof c.createdAt === 'string' ? [{ body: plain(c.body), createdAt: c.createdAt }] : []
   })
 }
 
 export async function getIssue($: EngineInterface, id: string): Promise<LinearIssue | undefined> {
-  const i = (await call($, 'get_issue', { id, fields: ['id', 'title', 'updatedAt', 'status', 'statusType'] })) as Record<string, unknown>
-  return typeof i?.id === 'string' && typeof i.updatedAt === 'string'
-    ? { id: i.id, title: String(i.title ?? ''), updatedAt: i.updatedAt, statusType: typeof i.statusType === 'string' ? i.statusType : undefined, status: typeof i.status === 'string' ? i.status : undefined }
-    : undefined
+  const got = (await call($, 'RetrieveEntities', {
+    entities: [{ type: 'Issue', id }],
+    selectByType: { Issue: ISSUE_FIELDS },
+  })) as { entities?: unknown[] }
+  return issueOf((got.entities ?? [])[0])
+}
+
+// A write names the issue by its UUID, so it reads the issue first.
+async function uidOf($: EngineInterface, id: string): Promise<string> {
+  const issue = await getIssue($, id)
+  if (issue?.uid === undefined) throw new Error(`${id}: Linear did not answer with the issue's own id`)
+  return issue.uid
 }
 
 export async function setState($: EngineInterface, id: string, state: 'started' | 'completed'): Promise<void> {
-  await call($, 'save_issue', { id, state })
+  await call($, 'UpdateIssue', { issue: { id: await uidOf($, id) }, state: { type: state } })
 }
 
 export async function comment($: EngineInterface, id: string, body: string): Promise<void> {
-  await call($, 'save_comment', { issueId: id, body: `${MARK} ${body}` })
+  await call($, 'PostComment', { body: `${MARK} ${body}`, target: { type: 'Issue', id: await uidOf($, id) } })
 }
 
 // One sync: reads the open issues and the newest comments, returns the lines to

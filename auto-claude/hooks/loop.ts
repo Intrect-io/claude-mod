@@ -19,6 +19,8 @@ import { ADVISOR_RULE, advisorEnabled, HOST_LOAD_HINT, hostLoadWait, WORKTREE_WA
 import { workedMs } from './ship'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, waitingItems } from './queue'
 import type { QueueItem } from './queue'
+import { CHECK_MS } from './io'
+import type { Outage } from './outage'
 
 export const DEFER_TOOL = 'defer_goal'
 export const DEFER_TOOL_ID = 'mcp__auto-claude__defer_goal'
@@ -29,12 +31,10 @@ const WAIT_PROBE_MS = 30_000
 
 const MAX_UNMET_PER_TURN = 5
 const MAX_CHECKS = 30
-const MAX_PARSE_FAILURES = 2
 const BLOCK_CHARS = 2_000
 export const LOOP_MAX_RETRIES = 2
 export const LOOP_RETRY_DELAY_MS = 120_000
 const KICKOFF_DELAY_MS = 1_000
-const CHECK_TIMEOUT_MS = 600_000
 // Failed checks a milestone needs before defer_goal is accepted: the
 // deferAfterChecks option, 0 from 1.14.0 (it was a fixed 2). ImpossibleBench
 // (arXiv 2510.20270) measured an always-available abort tool cutting GPT-5's
@@ -205,6 +205,9 @@ export const watch = {
   // any loop (a subagent's too): the status line's working/quiet (live.ts).
   turnSince: undefined as number | undefined,
   lastToolAt: undefined as number | undefined,
+  lastMainToolAt: undefined as number | undefined,
+  lastTurnStartAt: undefined as number | undefined,
+  outage: undefined as Outage | undefined,
 }
 
 // Background work that wakes the session when it ends: a workflow (ultracode
@@ -273,6 +276,7 @@ let turnMilestone: number | undefined
 let turnWorktree: string | undefined
 export const kickoffWorktree = (): string | undefined => turnWorktree
 let turnAsks: string[] = []
+let shipAsks: string[] = []
 
 export const WAIT_WHYS = ['dead', 'late', 'broken', 'stalled', 'anomalous'] as const
 export type AskWhy = (typeof WAIT_WHYS)[number]
@@ -313,14 +317,23 @@ export function noteTurnPrompt(text: string): void {
   turnMilestone = kickoffMilestone(text)
   turnWorktree = [...text.matchAll(/Work in the git worktree (\S+) \(branch /g)].at(-1)?.[1]
   const body = text.replace(PLUGIN_FRAME, '')
-  turnAsks = body.startsWith('[auto-claude') ? promptPieces(body).filter(piece => piece.startsWith('[auto-claude] A wait looks ')) : []
+  const pieces = body.startsWith('[auto-claude') ? promptPieces(body) : []
+  turnAsks = pieces.filter(piece => piece.startsWith('[auto-claude] A wait looks '))
+  shipAsks = pieces.filter(piece => piece.startsWith('[auto-claude] Shipping is stuck: '))
 }
 
 export function forgetTurn(): void {
   turnMilestone = undefined
   turnWorktree = undefined
   turnAsks = []
+  shipAsks = []
 }
+
+export const shipAskHead = (goal: string): string => `[auto-claude] Shipping is stuck: "${goal.slice(0, 100)}"`
+
+export const lostShipAsk = (goal: string): boolean => shipAsks.some(piece => piece.startsWith(shipAskHead(goal)))
+
+export const lostAsks = (items: readonly QueueItem[]): string[] => askedLines(items).map(i => i.condition)
 
 function askedLines(waiting: readonly QueueItem[]): QueueItem[] {
   return waiting.filter(item => turnAsks.some(piece => WAIT_WHYS.some(why => piece.startsWith(waitAskHead(why, item.condition)))))
@@ -355,7 +368,7 @@ export function staleWrite(tool: string, input: Record<string, unknown>, repoRoo
 
 export const turnKickoff = (): number | undefined => turnMilestone
 
-export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'repointed' | 'error' | 'comment-pass'
+export type LogEvent = 'start' | 'resume' | 'stale-kickoff' | 'stale-turn' | 'unmet' | 'met' | 'retry' | 'blocked' | 'deferred' | 'denied' | 'queue-empty' | 'waiting' | 'repointed' | 'error' | 'unjudged' | 'comment-pass'
 
 const loopKey = (root: string) => `loop:${root}`
 export const queuePath = (root: string) => `${root}/.claude/goals.md`
@@ -428,7 +441,7 @@ export async function startNext($: EngineInterface, root: string, base: string, 
     const head = await run($, ['git', '-C', worktree, 'rev-parse', 'HEAD'], worktree, 15_000).catch(() => undefined)
     const baseSha = head?.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : undefined
     const current: LoopCurrent = { condition: item.condition, check: item.check, worktree, branch, startedAt: await $.clock.now(), ...(baseSha !== undefined ? { baseSha, defaultRef: base } : {}) }
-    rec = { ...rec, current, retries: 0, wakes: 0 }
+    rec = { ...rec, current, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined }
     await writeLoop($, rec)
     await setView($, root, current)
     await update($, goalAtom, () => newGoal(item.condition, item.check, current.startedAt))
@@ -470,7 +483,7 @@ export async function loopView($: EngineInterface): Promise<LoopView | null> {
 // `drop` forgets it, for a new run. Its worktree and branch stay either way.
 export async function stopLoop($: EngineInterface, root: string, drop = false): Promise<void> {
   const rec = await readLoop($, root)
-  if (rec !== undefined && drop) await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0 })
+  if (rec !== undefined && drop) await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined })
   await update($, goalAtom, () => null)
   await update($, viewAtom, () => null)
 }
@@ -559,7 +572,7 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
   if (goal.check !== undefined) {
     let ran: ProcessResult
     try {
-      ran = await run($, ['bash', '-lc', goal.check], view.worktree, CHECK_TIMEOUT_MS)
+      ran = await run($, ['bash', '-lc', goal.check], view.worktree, CHECK_MS)
     } catch (error) {
       return loopStuck($, rec, goal, below, `the check could not run (${clip(String(error), 200)})`)
     }
@@ -593,11 +606,28 @@ async function judge<R extends { block?: string }>($: EngineInterface, { rec, vi
     return below
   }
   if (verdict.kind === 'unmet') return loopUnmet($, rec, goal, below, verdict.reason)
-  if (verdict.kind === 'failed') return loopStuck($, rec, goal, below, `the goal check could not complete (${verdict.reason})`)
-  const failures = goal.parseFailures + 1
-  if (failures >= MAX_PARSE_FAILURES) return loopStuck($, rec, goal, below, 'the goal check gave no readable verdict')
-  await update($, goalAtom, g => (g === null ? null : { ...g, parseFailures: failures }))
+  return loopUnjudged($, rec, goal, below, verdict.kind === 'failed' ? verdict.reason : `no readable verdict: ${clip(verdict.raw, 120)}`)
+}
+
+const UNJUDGED_MS = [2, 5, 15].map(min => min * 60_000)
+const UNJUDGED_MAX = 16
+
+async function loopUnjudged<R>($: EngineInterface, rec: LoopRecord, goal: Goal, below: R, why: string): Promise<R> {
+  const misses = (goal.unjudged ?? 0) + 1
+  if (misses > UNJUDGED_MAX) return loopStuck($, rec, goal, below, `the goal check could not complete (${why})`)
+  await update($, goalAtom, g => (g === null ? null : { ...resetTurn(g), unjudged: misses }))
+  await appendLog($, rec.repoRoot, { event: 'unjudged', goal: goal.condition, reason: clip(why, 300), misses })
+  await writeLoop($, { ...rec, wakes: 0 })
+  const delay = UNJUDGED_MS[Math.min(misses, UNJUDGED_MS.length) - 1]!
+  watch.retryUntil = (await $.clock.now()) + delay + 60_000
+  $.clock.after(delay, () => void judgeAgain($, rec, why).catch(() => undefined))
   return below
+}
+
+async function judgeAgain($: EngineInterface, was: LoopRecord, why: string): Promise<void> {
+  const open = (await read($, goalAtom))?.condition
+  if (open === undefined || open !== was.current?.condition || (await readLoop($, was.repoRoot))?.seq !== was.seq) return
+  await resumeLoop($, was.repoRoot, `the judge of the last Stop gave no answer (${clip(why, 120)}); if nothing is left to do, end the turn and it is judged again`)
 }
 
 async function loopUnmet<R extends { block?: string }>($: EngineInterface, rec: LoopRecord, goal: Goal, below: R, reason: string): Promise<R> {
@@ -624,7 +654,10 @@ export async function loopStuck<R>($: EngineInterface, rec: LoopRecord, goal: Go
   await update($, goalAtom, g => (g === null ? null : resetTurn(g)))
   await appendLog($, rec.repoRoot, { event: 'retry', goal: goal.condition, reason: because, retries })
   watch.retryUntil = (await $.clock.now()) + LOOP_RETRY_DELAY_MS + 5_000
-  const reasons = (await read($, goalAtom))?.recentReasons ?? []
+  // The cause goes first: the retry prompt names what stopped this turn, which the model's own
+  // last reasons may not (a check that could not run is not an unmet check).
+  const stuck = (await read($, goalAtom))?.recentReasons ?? []
+  const reasons = [because, ...stuck.filter(reason => reason !== because)]
   submitLater($, rec.repoRoot, retryText(rec.current, rec.seq, retries, reasons), LOOP_RETRY_DELAY_MS)
   return below
 }
@@ -644,12 +677,13 @@ type Outcome = { mark: 'x' | '!'; note: string; event: LogEvent; reason: string;
 async function finishGoal($: EngineInterface, rec: LoopRecord, { mark, note, event, reason, extra }: Outcome): Promise<void> {
   const current = rec.current
   if (current === undefined) return
+  watch.retryUntil = 0
   await markQueue($, rec.repoRoot, current.condition, mark, note)
   await appendLog($, rec.repoRoot, { event, goal: current.condition, reason: clip(reason, 300), branch: current.branch, ...(extra ?? {}) })
   $.ui.toast(`auto-claude: milestone ${mark === 'x' ? 'met' : event}: ${clip(current.condition, 80)}`)
   await update($, goalAtom, () => null)
   await update($, viewAtom, () => null)
-  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0 })
+  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined })
   onFinish?.()
 }
 
@@ -667,7 +701,7 @@ async function finishWait($: EngineInterface, rec: LoopRecord, wait: NonNullable
   $.ui.toast(`auto-claude: milestone waits on \`${clip(wait.after, 60)}\`: ${clip(current.condition, 60)}`)
   await update($, goalAtom, () => null)
   await update($, viewAtom, () => null)
-  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0 })
+  await writeLoop($, { ...rec, current: undefined, retries: 0, wakes: 0, untaken: 0, wakeAt: undefined })
   onFinish?.()
 }
 
@@ -710,7 +744,15 @@ export async function waitCall($: EngineInterface, input: Record<string, unknown
   const w = waitInput(input)
   const goal = await read($, goalAtom)
   const view = await read($, viewAtom)
-  if (turnMilestone === undefined && turnAsks.length > 0 && runRoot !== undefined) return repointWait($, runRoot, w)
+  // A turn that opened before the milestone being built started is not the ask turn:
+  // the driver's kickoff reached it after its own prompt did, the notice waiting in the
+  // queue having opened the turn (2026-12-27: the notice about one line's wait opened the
+  // turn, another milestone started in it, and that one's waits were re-pointed onto the
+  // first line, replacing its own after). Such a turn is building the milestone, and its wait is the
+  // milestone's. Only a turn that opened after the milestone started, the one the driver
+  // opens to ask about a waiting line, re-points.
+  const askTurn = goal === null || view === null || (watch.turnSince !== undefined && watch.turnSince >= goal.setAt)
+  if (turnMilestone === undefined && turnAsks.length > 0 && runRoot !== undefined && askTurn) return repointWait($, runRoot, w)
   if (goal === null || view === null) {
     const waiting = runRoot === undefined ? [] : parseQueue((await readText($, queuePath(runRoot))) ?? '').filter(i => i.mark === ' ' && i.after !== undefined)
     const fix = waiting.length === 0 ? '' : ` To point a waiting line at a relaunched job, edit its \`:: after:\` (and \`:: alive:\`, \`:: progress:\`) in .claude/goals.md; the driver polls the new commands. Waiting now:${listWaiting(waiting)}`
@@ -867,11 +909,17 @@ export function kickoffText(current: LoopCurrent, seq: number, pace?: Pace, advi
 }
 
 export function retryText(current: LoopCurrent, seq: number, retries: number, reasons: readonly string[], advisor = advisorEnabled()): string {
+  // A check cut off at its time limit refutes nothing. One (2026-12-24) was
+  // aborted at its limit under load and the old text told the model its premise had been refuted.
+  const aborted = reasons.some(reason => reason.includes('the check could not run'))
   return [
     `[auto-claude loop] Retry ${retries}/${LOOP_MAX_RETRIES} for milestone #${seq}: ${current.condition}`,
     'The last checks found it unmet:',
     ...reasons.map(reason => `- ${clip(reason, 400)}`),
-    `The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one. Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
+    aborted
+      ? `The check did not fail: it could not finish within ${CHECK_MS / 60_000} min on this host (see above), and the engine refuses a longer run. Make it fit that time instead of changing what it proves: run the parts one after another where they share a setup, drop what this milestone does not need to prove, or take the suite's slowest case down to the reading it gives. A check that timed out does not refute a premise.`
+      : 'The checks keep refuting what your attempts so far assumed. Test that shared premise first, then take a materially different approach; do not retry a variant of the last one.',
+    `Pick one that clears the milestone with margin, not one that only scrapes past the check (a subagent may investigate). Continue in ${current.worktree} on ${current.branch}.`,
     ...(advisor ? [ADVISOR_RULE] : []),
   ].join('\n')
 }
@@ -926,16 +974,16 @@ export function appendLog($: EngineInterface, root: string, entry: Record<string
 }
 
 function newGoal(condition: string, check: string | undefined, setAt: number): Goal {
-  return { condition, check, setAt, checks: 0, unmetThisTurn: 0, parseFailures: 0, recentReasons: [] }
+  return { condition, check, setAt, checks: 0, unmetThisTurn: 0, recentReasons: [] }
 }
 
 function resetTurn(goal: Goal): Goal {
-  return { ...goal, unmetThisTurn: 0, parseFailures: 0 }
+  return { ...goal, unmetThisTurn: 0 }
 }
 
 async function countUnmet($: EngineInterface, reason: string): Promise<{ checks: number; unmetThisTurn: number }> {
   const goal = await update($, goalAtom, g =>
-    g === null ? null : { ...g, checks: g.checks + 1, unmetThisTurn: g.unmetThisTurn + 1, lastReason: reason, recentReasons: [...g.recentReasons, reason].slice(-3) },
+    g === null ? null : { ...g, unjudged: 0, checks: g.checks + 1, unmetThisTurn: g.unmetThisTurn + 1, lastReason: reason, recentReasons: [...g.recentReasons, reason].slice(-3) },
   )
   return { checks: goal?.checks ?? 0, unmetThisTurn: goal?.unmetThisTurn ?? 0 }
 }

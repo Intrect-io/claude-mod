@@ -8,7 +8,7 @@
 import type { AutoPhase, ShipState } from '../types'
 import { bucketOf, bucketTotal, countTotal, shortCount, sumBuckets, type TokenBucket } from './tokens'
 
-export const STATES = ['building', 'waiting-ci', 'waiting-after', 'standby', 'idle-quiet'] as const
+export const STATES = ['building', 'waiting-ci', 'waiting-after', 'api-down', 'standby', 'idle-quiet'] as const
 export type StatState = (typeof STATES)[number]
 export type Activity = StatState | 'off'
 
@@ -31,10 +31,12 @@ export function activityOf(input: {
   ships: readonly { state: ShipState }[]
   waitCount?: number
   finalCiSince?: number
+  apiDown?: boolean
 }): Activity {
   if (!input.on || input.phase === 'done' || input.phase === 'stopped') return 'off'
   if (input.phase === 'standby') return 'standby'
   if (input.busy) return 'building'
+  if (input.apiDown === true) return 'api-down'
   if (input.ships.some(s => WAITING_CI.has(s.state))) return 'waiting-ci'
   // A PR awaiting a person (protected files, 1.15.0) is awaited too.
   if ((input.waitCount ?? 0) > 0 || input.finalCiSince !== undefined || input.ships.some(s => s.state === 'awaiting-human')) return 'waiting-after'
