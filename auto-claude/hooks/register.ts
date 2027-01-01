@@ -308,9 +308,8 @@ async function writeRecord($: EngineInterface, r: AutoRecord): Promise<void> {
   // a live run) must not write the old run back over the new one.
   const stored = await readRecord($, r.root)
   if (stored !== undefined && stored.startedAt > r.startedAt) return
-  // Nor may one that read the run while it was planned undo the plan accepted since (1.87.0):
-  // the run then asked for a plan it had.
-  if (stored?.startedAt === r.startedAt && r.phase === 'plan' && (stored.planAt ?? 0) > (r.planAt ?? 0)) return
+  const planAcceptedSince = stored?.startedAt === r.startedAt && r.phase === 'plan' && (stored.planAt ?? 0) > (r.planAt ?? 0)
+  if (planAcceptedSince) return
   await $.store.set(STORE(r.root), r)
   // Other plugins cannot read this store: this file tells them a run owns the
   // repository.
@@ -1157,8 +1156,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   if (item.judgeAgainAt !== undefined && (await $.clock.now()) < item.judgeAgainAt) return { r, item }
   let failure: string | undefined
   if (noChange || landedBefore) {
-    // Nothing to verify or push: the milestone's check passed on this very tree, which is the
-    // default branch's, or a driver before this one pushed it and died before it was booked.
+    // Nothing to verify or push: the milestone's check passed on this very tree, which is the default branch's.
   } else if (r.ciMode === 'local') {
     await fetchRemote($, r, wt)
     const carried = await carry((argv, cwd) => run($, argv, cwd), { worktree: wt, ref: refOf(r) })
@@ -1178,7 +1176,6 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       }
       if (failure === undefined) {
         if (await superseded($, r)) return { r, item }
-        // The whole record: the milestone may have come to it on this very tick.
         if (head !== '') await writeRecord($, { ...r, ships: r.ships.map(s => (s.headRef === item.headRef ? { ...item, landing: head } : s)) })
         const pushed = await run($, ['git', '-C', wt, 'push', r.remote, `HEAD:${r.defaultBranch}`], wt)
         if (pushed.exitCode !== 0) failure = `push to ${r.defaultBranch} failed: ${out(pushed)}`
@@ -1355,8 +1352,6 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     if (!noChange && r.deploy !== undefined && !(await superseded($, r))) {
       // Merged and due to deploy is on the record before the deploy runs: a tick that dies in
       // it leaves the landing booked, and the final check deploys what it missed.
-      // The next driver makes this deploy if this one dies before its job has an id. One of an
-      // older merge that is still under way is covered by it.
       next = { ...next, deployDue: true, deployJob: { id: '', at: mergedAt, landed } }
       await writeRecord($, { ...next, ships: next.ships.map(s => (s.headRef === item.headRef ? merged : s)) })
       next = await deployAfter($, next, r.deploy, landed)
@@ -1375,7 +1370,6 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   return { r: { ...r, fixes: { ...r.fixes, [condition]: item.headRef } }, item: update({ state: 'fixing', red, note: failure }) }
 }
 
-// Only the job is changed on the record, which a caller may hold an older copy of.
 function keepDeployJob($: EngineInterface, r: AutoRecord): KeepJob {
   return async job => {
     const stored = await readRecord($, r.root)
@@ -2523,7 +2517,6 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
       await stopRun($, r, '.claude/auto-claude.stop appeared')
       return
     }
-    // A deploy whose driver was replaced or died: its result is booked before anything else lands.
     if (r.deployJob !== undefined && r.deploy !== undefined) {
       r = await deployAfter($, r, r.deploy, r.deployJob.landed)
       await writeRecord($, r)

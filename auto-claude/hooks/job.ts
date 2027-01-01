@@ -1,14 +1,9 @@
-// A command that outlives the driver that started it: a process group of its own whose
-// pid, output and exits are files, so the next driver finds them.
-
 import type { EngineInterface } from 'claude-code'
 
 import { out, readText, run } from './io'
 import type { Run } from './io'
 
 export type JobStep = { name: string; command: string; timeoutMs: number }
-// `lost`: it ended without the exit of its last step (killed, or the host went down).
-// `taken`: another job has its place.
 export type JobEnd = { kind: 'done' } | { kind: 'failed'; step: string; why: string } | { kind: 'lost' } | { kind: 'taken' }
 
 const POLL_MS = 2_000
@@ -30,7 +25,6 @@ function script(dir: string, cwd: string, steps: readonly JobStep[]): string {
   ].join('\n')
 }
 
-// Starts the steps, one after another, each only when the one before exited 0.
 export async function startJob($: EngineInterface, root: string, dir: string, id: string, cwd: string, steps: readonly JobStep[]): Promise<{ pid: number } | { err: string }> {
   await jobStop($, root, dir)
   const made = await run($, ['bash', '-c', 'rm -rf -- "$1" && mkdir -p -- "$1"', '_', dir], root)
@@ -38,7 +32,6 @@ export async function startJob($: EngineInterface, root: string, dir: string, id
   for (const s of steps) await $.fs.write(`${dir}/${s.name}.sh`, `${s.command}\n`)
   await $.fs.write(`${dir}/job.sh`, script(dir, cwd, steps))
   await $.fs.write(`${dir}/id`, `${id}\n`)
-  // set -m: a process group of its own, which is what is asked about and stopped later.
   const started = await run($, ['bash', '-c', 'set -m; nohup bash "$1/job.sh" > /dev/null 2>&1 < /dev/null & echo "$!" > "$1/pid"; cat "$1/pid"', '_', dir], root)
   const pid = num(started.stdout)
   return started.exitCode === 0 && pid !== undefined && Number.isInteger(pid) && pid > 1 ? { pid } : { err: out(started) || 'it gave no pid' }
@@ -48,8 +41,7 @@ export async function jobId($: EngineInterface, dir: string): Promise<string | u
   return (await readText($, `${dir}/id`))?.trim()
 }
 
-// Anything of the job's process group is alive. A pid another process has by now (after a
-// reboot) does not count; a group whose first process is gone does.
+// A pid is given out again after a reboot, so the process that has it must be this job's.
 const ALIVE = 'pid=$(cat "$1/pid" 2> /dev/null) && [ "$pid" -gt 1 ] && kill -0 -- "-$pid" 2> /dev/null || exit 1; had=$(ps -p "$pid" -o command= 2> /dev/null); case $had in ""|*"$1/job.sh"*) exit 0 ;; *) exit 1 ;; esac'
 export async function jobAlive($: EngineInterface, root: string, dir: string): Promise<boolean> {
   return (await run($, ['bash', '-c', ALIVE, '_', dir], root, 15_000)).exitCode === 0
@@ -64,11 +56,9 @@ async function printed($: EngineInterface, dir: string, step: string, exitCode: 
   return { exitCode, stdout: (await readText($, `${dir}/${step}.out`)) ?? '', stderr: (await readText($, `${dir}/${step}.err`)) ?? '' }
 }
 
-// Waits for the job, whoever started it. Each step has its own limit, counted from its start.
 export async function awaitJob($: EngineInterface, root: string, dir: string, id: string, steps: readonly JobStep[]): Promise<JobEnd> {
   const exitOf = async (s: JobStep) => num(await readText($, `${dir}/${s.name}.exit`))
   for (;;) {
-    // Asked before the exits are read, so a job that ends in between is not taken for lost.
     let alive: boolean | undefined
     for (;;) {
       if ((await jobId($, dir)) !== id) return { kind: 'taken' }

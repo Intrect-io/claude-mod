@@ -21,11 +21,8 @@ export const DEPLOY_LOCK_STALE_MIN = 90
 const DEPLOY_LOCK_WAIT_MS = 5 * 60_000
 
 export type DeployJob = NonNullable<AutoRecord['deployJob']>
-// Keeps the deploy under way on the run's record. Whoever books its result takes it off again,
-// in the same write, so a driver that dies in between leaves it to the next one.
 export type KeepJob = (job: DeployJob) => Promise<void>
-// A deploy whose job was lost (killed, or the host went down) is made again once.
-const MAX_LOST = 2
+const MAX_LOST_JOBS = 2
 // `scanKnown`: the scan output now known to predate the run, when a scan changed
 // it; the caller keeps it on the record. `busy`: skipped because another deploy of
 // the repository holds the lock, not because the deploy cannot run.
@@ -43,10 +40,6 @@ export type DeployResult = ({ kind: 'ok' } | { kind: 'skipped'; why: string; bus
 // queued twice and the live site stayed on the commit before). The lock is taken before
 // the checkout is touched; one held elsewhere is waited for, then the deploy is skipped
 // as `busy`, and stays due.
-//
-// The command and its smoke check run as a job of their own (1.87.0): a deploy may reload or
-// end the session that started it, which cut the deploy and left its lock for 90 min. `r.deployJob`
-// is the deploy a driver before this one began; `landed` names what a new one deploys.
 export async function deployMerged($: EngineInterface, r: AutoRecord, spec: DeploySpec, landed = '', keep: KeepJob = async () => {}): Promise<DeployResult> {
   const lock = await lockDir($, r.root, 'deploy', DEPLOY_LOCK_STALE_MIN, DEPLOY_LOCK_WAIT_MS, lockFree($, r))
   if (lock.claim === 'held') return { kind: 'skipped', why: `another deploy of this repository is still running (${lockPath(r.root, 'deploy')})`, busy: true }
@@ -61,28 +54,24 @@ export async function deployMerged($: EngineInterface, r: AutoRecord, spec: Depl
 const checkoutOf = (r: Pick<AutoRecord, 'root'>) => `${r.root}/worktrees/auto-deploy`
 const jobOf = (r: Pick<AutoRecord, 'root'>) => `${r.root}/worktrees/auto-deploy.job`
 
-// Exits 0 when a process works in the directory, 1 when none does, 2 when this host cannot tell.
-const WORKS_IN = 'd=$(cd "$1" 2> /dev/null && pwd -P) || d=$1; if [ -e /proc/self/cwd ]; then ls -l /proc/[0-9]*/cwd 2> /dev/null | grep -qF -- " -> $d"; elif command -v lsof > /dev/null; then lsof -a -d cwd -Fn 2> /dev/null | grep -qF -- "n$d"; else exit 2; fi; [ $? -eq 0 ] && exit 0 || exit 1'
-const QUIET_LOOKS = 3
-const QUIET_MIN = 2
+const EXITS_0_IF_A_PROCESS_WORKS_IN = 'd=$(cd "$1" 2> /dev/null && pwd -P) || d=$1; if [ -e /proc/self/cwd ]; then ls -l /proc/[0-9]*/cwd 2> /dev/null | grep -qF -- " -> $d"; elif command -v lsof > /dev/null; then lsof -a -d cwd -Fn 2> /dev/null | grep -qF -- "n$d"; else exit 2; fi; [ $? -eq 0 ] && exit 0 || exit 1'
+const LOOKS_WITHOUT_A_HOLDER = 3
+const LOCK_AGE_WITHOUT_A_HOLDER_MIN = 2
 
-// Whether a lock whose holder is `holder` may be taken over now: only when nothing of its deploy
-// runs any more. A lock that does not name its holder is looked at several times, as its driver
-// may be between two commands.
 function lockFree($: EngineInterface, r: AutoRecord): (holder: Holder) => Promise<boolean> {
   let quiet = 0
   return async holder => {
     if (holder === 'alive') return false
     const job = jobOf(r)
     if (r.deployJob !== undefined && (await jobId($, job)) === r.deployJob.id) return true
-    const works = (await run($, ['bash', '-c', WORKS_IN, '_', checkoutOf(r)], r.root, 30_000)).exitCode
+    const works = (await run($, ['bash', '-c', EXITS_0_IF_A_PROCESS_WORKS_IN, '_', checkoutOf(r)], r.root, 30_000)).exitCode
     if (works !== 1 || (await jobAlive($, r.root, job))) {
       quiet = 0
       return false
     }
     if (holder === 'gone') return true
-    const settled = await run($, ['find', lockPath(r.root, 'deploy'), '-maxdepth', '0', '-mmin', `+${QUIET_MIN}`], r.root, 15_000)
-    return settled.stdout.trim() !== '' && ++quiet >= QUIET_LOOKS
+    const settled = await run($, ['find', lockPath(r.root, 'deploy'), '-maxdepth', '0', '-mmin', `+${LOCK_AGE_WITHOUT_A_HOLDER_MIN}`], r.root, 15_000)
+    return settled.stdout.trim() !== '' && ++quiet >= LOOKS_WITHOUT_A_HOLDER
   }
 }
 
@@ -105,7 +94,6 @@ async function deployLocked($: EngineInterface, r: AutoRecord, spec: DeploySpec,
   const ended = async (id: string): Promise<DeployResult | 'lost'> => {
     const end = await awaitJob($, r.root, job, id, steps)
     if (end.kind === 'lost') return 'lost'
-    // This driver hung past the lock's time and another one deploys now, in the same checkout.
     taken = end.kind === 'taken'
     if (end.kind === 'taken') return { kind: 'skipped', why: 'another driver has taken the deploy over', busy: true }
     if (end.kind === 'done') return withKnown({ kind: 'ok' })
@@ -119,7 +107,7 @@ async function deployLocked($: EngineInterface, r: AutoRecord, spec: DeploySpec,
       if (result !== 'lost') return result
       lost++
     }
-    for (; lost < MAX_LOST; lost++) {
+    for (; lost < MAX_LOST_JOBS; lost++) {
       await removeCheckout()
       const id = `${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
       const now: DeployJob = { id, at: await $.clock.now(), landed, lost }

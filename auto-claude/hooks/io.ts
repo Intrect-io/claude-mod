@@ -61,8 +61,6 @@ export async function claimDir($: EngineInterface, root: string, dir: string): P
 // claimed anew. The holder it was taken from may still finish; its unlock then finds another
 // token and leaves the lock alone. `waitMs`: how long a lock held by someone else is waited for.
 const LOCK_POLL_MS = 10_000
-// `gone`: its process has ended, or this process has loaded the plugin again since.
-// `unknown`: the lock does not say (a version before 1.87.0 made it).
 export type Holder = 'alive' | 'gone' | 'unknown'
 let loadId: string | undefined
 const PROCESS = 'id=$1; [ -n "$id" ] || id=$PPID; if [ -r "/proc/$id/stat" ]; then began=$(sed "s/.*) //" "/proc/$id/stat" | cut -d " " -f 20); else began=$(LC_ALL=C ps -o lstart= -p "$id" 2> /dev/null); fi; [ -n "$began" ] && printf "%s %s" "$id" "$began"'
