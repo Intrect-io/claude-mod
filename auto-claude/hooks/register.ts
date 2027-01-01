@@ -3559,7 +3559,6 @@ async function noteReloadSkipped($: EngineInterface, r: AutoRecord, from: string
 }
 
 type Update = { to: string; installed: Installed; onDisk: string | undefined; due: string | undefined }
-// The installed version where it is another one than this session loaded, and whether a reload would load it.
 async function selfUpdate($: EngineInterface): Promise<Update | undefined> {
   if (loadedSelf === undefined) return undefined
   const json = await $.fs.read(`${(await $.env.get('HOME')) ?? ''}/.claude/plugins/installed_plugins.json`).catch(() => undefined)
@@ -3570,10 +3569,7 @@ async function selfUpdate($: EngineInterface): Promise<Update | undefined> {
   return { to: installed.version, installed, onDisk, due: reloadDue(loadedSelf, installed, onDisk) }
 }
 
-// A run that builds without a pause never has the quiet poll selfReload asks for. Between two
-// milestones the next start waits for it, UPDATE_POLLS polls at most, so a session that stays busy
-// (a person talking in it) still builds.
-const UPDATE_POLLS = 4
+const UPDATE_MAX_POLLS = 4
 let updateHeld: { key: string; at: number } | undefined
 async function updateWaits($: EngineInterface, r: AutoRecord): Promise<boolean> {
   const now = await $.clock.now()
@@ -3585,7 +3581,7 @@ async function updateWaits($: EngineInterface, r: AutoRecord): Promise<boolean> 
     updateHeld = { key, at: now }
     await appendLog($, r.root, { event: 'update-waits', from: loadedSelf?.version, to: due })
   }
-  return now - updateHeld.at < UPDATE_POLLS * pollEvery
+  return now - updateHeld.at < UPDATE_MAX_POLLS * pollEvery
 }
 
 // The engine cancels a plugin's pending timers when it reloads (measured: eval/reload-probe.json).

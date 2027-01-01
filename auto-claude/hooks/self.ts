@@ -22,12 +22,10 @@ export function installedOf(json: string, name: string): Installed | undefined {
   return undefined
 }
 
-// `onDisk`: the version the loaded copy's own folder holds now. A marketplace that is a folder is loaded
-// in place, so its copy never lies beside the installed one: it is due once its folder holds what was
-// installed. A version in the folder that was not installed is someone's work in progress.
-export function reloadDue(loaded: Loaded, installed: Installed | undefined, onDisk?: string): string | undefined {
+// Claude Code loads a plugin of a folder marketplace from that folder, not from the installPath it records.
+export function reloadDue(loaded: Loaded, installed: Installed | undefined, inOwnFolder?: string): string | undefined {
   if (installed === undefined || loaded.version === installed.version) return undefined
-  if (onDisk === installed.version) return installed.version
+  if (inOwnFolder === installed.version) return installed.version
   if (trim(loaded.root) === installed.installPath) return undefined
   if (parent(loaded.root) !== parent(installed.installPath)) return undefined
   return installed.version
