@@ -19,6 +19,7 @@ import { diffJudgePrompt, parseDiffVerdict } from './evaluator'
 import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays, statsText, summarizeStats } from './stats'
 import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, FIX_TITLE, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
+import { carry } from './carry'
 import { installedOf, reloadDue } from './self'
 import { groundOf, OWN_RULE, PLAN_RULES, REVIEW_RULES, SENT_BACK, sendBack } from './caution'
 import { driverLine, inLine } from './driver-line'
@@ -2969,5 +2970,119 @@ describe('the lines auto-claude writes (1.82.0)', () => {
   })
   test('a replan names the way out when nothing can be written without the person', () => {
     expect(replanText(2, 'true', '')).toContain('mcp__auto-claude__auto_run_done')
+  })
+})
+
+// The histories themselves run on the real git in scripts/carry-cases.ts; here each way out of carry().
+describe('a stacked branch is carried as it was built (1.86.0)', () => {
+  const id = (c: string) => c.repeat(40)
+  const [MAIN, TIP, ONTO, LANDED, TREE, OTHER, MADE] = ['a', 'b', 'c', 'd', 'e', 'f', '1'].map(id) as [string, string, string, string, string, string, string]
+  type Says = { stdout?: string; exitCode?: number }
+  // A git that answers by the words of the command; the first that fits wins.
+  async function carried(says: [string, Says][], { onto }: { onto?: string } = { onto: ONTO }) {
+    const ran: string[] = []
+    const all: [string, Says][] = [
+      ...says,
+      ['rev-parse --verify origin/main^{commit}', { stdout: MAIN }],
+      ['rev-parse --verify HEAD^{commit}', { stdout: TIP }],
+      [`commit-tree ${MAIN}^{tree} -p ${MAIN} -p ${ONTO}`, { stdout: LANDED }],
+      ['merge-tree', { stdout: TREE }],
+      ['rev-parse --verify HEAD^{tree}', { stdout: TREE }],
+      ['log --reverse', { stdout: 'first\n\nsecond\n' }],
+      [`commit-tree ${TREE} -p ${MAIN}`, { stdout: MADE }],
+    ]
+    const result = await carry(async argv => {
+      const a = argv.slice(3).join(' ')
+      ran.push(a)
+      const hit = all.find(([words]) => a.startsWith(words))?.[1] ?? {}
+      return { exitCode: hit.exitCode ?? 0, stdout: `${hit.stdout ?? ''}\n`, stderr: '' }
+    }, { worktree: '/wt', ref: 'origin/main', onto })
+    return { result, ran }
+  }
+  const CONFLICT: Says = { exitCode: 1, stdout: `${TREE}\ncalc.py\nuser.py` }
+
+  test('a rebase counts when its files are the ones the merge gives (1.86.0)', async () => {
+    const { result, ran } = await carried([])
+    expect(result).toEqual({ ok: true })
+    expect(ran).toContain(`merge-tree --write-tree --name-only --no-messages ${LANDED} ${TIP}`)
+    expect(ran).toContain(`rebase --onto origin/main ${ONTO}`)
+    expect(ran.some(a => a.startsWith('reset'))).toBe(false)
+  })
+
+  test('a rebase that gives other files, or fails, gives way to the merged result with the messages (1.86.0)', async () => {
+    for (const says of [['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], ['rebase --onto', { exitCode: 1 }]] as [string, Says][]) {
+      const { result, ran } = await carried([says])
+      expect(result).toEqual({ ok: true })
+      expect(ran).toContain(`commit-tree ${TREE} -p ${MAIN} -m first\n\nsecond`)
+      expect(ran.at(-1)).toBe(`reset --keep ${MADE}`)
+      expect(ran.includes('rebase --abort')).toBe(says[1].exitCode === 1)
+    }
+  })
+
+  test('a conflict in a branch that holds merges is refused untouched, with the merge that settles it (1.86.0)', async () => {
+    const { result, ran } = await carried([['merge-tree', CONFLICT], ['rev-list --count --merges', { stdout: '2' }]])
+    expect(result).toEqual({ ok: false, why: 'conflicts in calc.py, user.py', merge: LANDED })
+    expect(ran.some(a => /^(?:rebase|reset)/.test(a))).toBe(false)
+  })
+
+  // Two commits whose whole conflicts; each by itself, on what the ones before it gave, does as told.
+  const [ONE, TWO, AFTER_ONE, BEFORE_ONE, BEFORE_TWO] = ['2', '3', '4', '5', '6'].map(id) as [string, string, string, string, string]
+  const steps = (two: Says): [string, Says][] => [
+    [`merge-tree --write-tree --name-only --no-messages ${LANDED}`, CONFLICT],
+    ['rev-list --count --merges', { stdout: '0' }],
+    ['rev-list --reverse', { stdout: `${ONE}\n${TWO}` }],
+    [`commit-tree ${MAIN}^{tree} -p ${ONE}^`, { stdout: BEFORE_ONE }],
+    [`merge-tree --write-tree --name-only --no-messages ${BEFORE_ONE} ${ONE}`, { stdout: AFTER_ONE }],
+    [`commit-tree ${AFTER_ONE} -p ${TWO}^`, { stdout: BEFORE_TWO }],
+    [`merge-tree --write-tree --name-only --no-messages ${BEFORE_TWO} ${TWO}`, two],
+    [`rev-parse --verify ${TREE}`, { stdout: TREE }],
+  ]
+
+  test('a branch without merges that conflicts as a whole is merged commit by commit, and the rebase is held to that (1.86.0)', async () => {
+    const same = await carried(steps({ stdout: TREE }))
+    expect(same.result).toEqual({ ok: true })
+    expect(same.ran.some(a => a.startsWith('reset'))).toBe(false)
+    const other = await carried([['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], ...steps({ stdout: TREE })])
+    expect(other.result).toEqual({ ok: true })
+    expect(other.ran.at(-1)).toBe(`reset --keep ${MADE}`)
+  })
+
+  test('a commit that conflicts by itself is a real conflict: no rebase is tried, and nothing moved (1.86.0)', async () => {
+    const { result, ran } = await carried(steps(CONFLICT))
+    expect(result).toEqual({ ok: false, why: 'conflicts in calc.py, user.py', merge: LANDED })
+    expect(ran.some(a => /^(?:rebase|reset)/.test(a))).toBe(false)
+  })
+
+  test('a result that cannot be committed puts the branch back (1.86.0)', async () => {
+    const { result, ran } = await carried([['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], [`commit-tree ${TREE}`, { exitCode: 128 }]])
+    expect(result).toMatchObject({ ok: false, merge: LANDED })
+    expect(ran.at(-1)).toBe(`reset --keep ${TIP}`)
+  })
+
+  test('a branch without a parent is merged with the default branch as it is (1.86.0)', async () => {
+    const plain = await carried([], {})
+    expect(plain.ran).toContain(`merge-tree --write-tree --name-only --no-messages ${LANDED} ${TIP}`.replace(LANDED, MAIN))
+    expect(plain.ran).toContain('rebase origin/main')
+  })
+
+  test('a git without merge-tree merges in the worktree, goes back to the branch, and the rebase is held to that (1.86.0)', async () => {
+    const before238: [string, Says][] = [['merge-tree', { exitCode: 129 }], ['symbolic-ref', { stdout: 'goal/02-x' }], ['write-tree', { stdout: TREE }]]
+    const same = await carried(before238)
+    expect(same.result).toEqual({ ok: true })
+    const at = same.ran.indexOf(`checkout -q --detach ${LANDED}`)
+    expect(same.ran.slice(at, at + 6)).toEqual([`checkout -q --detach ${LANDED}`, `merge -q --no-commit --no-ff ${TIP}`, 'write-tree', 'diff --name-only --diff-filter=U', 'merge --abort', 'checkout -q goal/02-x'])
+    const other = await carried([['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], ...before238])
+    expect(other.ran.at(-1)).toBe(`reset --keep ${MADE}`)
+    const conflict = await carried([['merge -q', { exitCode: 1 }], ['diff --name-only', { stdout: 'calc.py\nuser.py' }], ['rev-list --count --merges', { stdout: '1' }], ...before238])
+    expect(conflict.result).toEqual({ ok: false, why: 'conflicts in calc.py, user.py', merge: LANDED })
+    expect(conflict.ran.some(a => a.startsWith('rebase'))).toBe(false)
+  })
+
+  test('where git answers nothing, nothing is rebased or moved (1.86.0)', async () => {
+    for (const says of [['rev-parse --verify origin/main', { exitCode: 128, stdout: 'fatal' }], ['merge-tree', { exitCode: 128 }]] as [string, Says][]) {
+      const { result, ran } = await carried([says])
+      expect(result.ok).toBe(false)
+      expect(ran.some(a => /^(?:rebase|reset)/.test(a))).toBe(false)
+    }
   })
 })
