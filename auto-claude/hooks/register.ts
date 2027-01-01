@@ -822,6 +822,52 @@ async function awaitHuman($: EngineInterface, r: AutoRecord, item: ShipItem, hit
   return { r, item: { ...item, state: 'awaiting-human', protectedFiles: hits, since: await $.clock.now(), note: undefined } }
 }
 
+// A goal line may name the version label its PR carries: `label version:skip` (or major, minor,
+// patch). The token stays in the condition; the driver only reads it. A line without one gets no
+// label — which version a change is is a person's decision (AGT-3396).
+const GOAL_LABEL = /\blabel\s+(version:[A-Za-z0-9][A-Za-z0-9._-]*)\b/
+
+export function goalLabel(goal: string): string | undefined {
+  return goal.match(GOAL_LABEL)?.[1]
+}
+
+// `gh pr checks --required --json bucket,name`: the checks that failed, by name.
+export function failedCheckNames(json: string): string[] {
+  try {
+    const rows = JSON.parse(json) as Array<{ bucket?: string; name?: string }>
+    if (!Array.isArray(rows)) return []
+    return rows.filter(r => r.bucket === 'fail' || r.bucket === 'cancel').map(r => r.name ?? '?')
+  } catch {
+    return []
+  }
+}
+
+// `gh pr view --json labels`: how many version:* labels the PR carries (undefined when unreadable).
+export function versionLabelCount(json: string): number | undefined {
+  try {
+    const v = JSON.parse(json) as { labels?: Array<{ name?: string }> }
+    if (!Array.isArray(v.labels)) return undefined
+    return v.labels.filter(l => typeof l.name === 'string' && l.name.startsWith('version:')).length
+  } catch {
+    return undefined
+  }
+}
+
+// A PR with no version:* label whose one failed required check is `version-label`: the branch
+// cannot pass it, and which label the change takes (major, minor, patch or skip) is a person's
+// decision (AGT-3396), so no fix goal is opened. The PR is left for a person the way a PR that
+// changes protected files is: labelled, told, and polled as awaiting-human; other milestones go on.
+async function awaitVersionLabel($: EngineInterface, r: AutoRecord, item: ShipItem, repo: string[], wt: string): Promise<{ r: AutoRecord; item: ShipItem }> {
+  await run($, ['gh', 'label', 'create', NEEDS_HUMAN_LABEL, ...repo, '--color', 'B60205', '--description', 'auto-claude held this PR for a person', '--force'], wt, 30_000)
+  await run($, ['gh', 'pr', 'edit', String(item.pr), ...repo, '--add-label', NEEDS_HUMAN_LABEL], wt, 30_000)
+  await run($, ['gh', 'pr', 'comment', String(item.pr), ...repo, '--body', `[auto-claude] This PR has no version:* label, and \`version-label\` is the one failed required check. auto-claude does not open a fix goal for it and does not choose the label itself: add exactly one of \`version:major\`, \`version:minor\`, \`version:patch\` or \`version:skip\`, then type \`/${COMMAND} approve ${item.pr ?? ''}\` in a Claude Code session of this repository, merge it on GitHub, or close it.`], wt, 30_000)
+  await appendLog($, r.root, { event: 'awaiting-human', run: r.startedAt, goal: item.goal, ...(item.pr !== undefined ? { pr: item.pr } : {}), files: [] })
+  await tell($, r, `PR #${item.pr ?? '?'} has no version:* label and \`version-label\` is its one failed required check: it waits for a person to add version:major, version:minor, version:patch or version:skip and merge it; other milestones go on`, 'attention')
+  r = await agentMoment($, r, { kind: 'awaiting-human', goal: item.goal, reason: 'No version:* label: a person chooses version:major, version:minor, version:patch or version:skip', ...(await prLink($, r, item.pr)) })
+
+  return { r, item: { ...item, state: 'awaiting-human', since: await $.clock.now(), note: undefined } }
+}
+
 // The diff gate (1.12.0), run after verifyFresh and before anything lands:
 // what the branch's diff did to the tests and their runner, the check re-run
 // with those files put back as the base had them, and a judge reading the
@@ -1139,7 +1185,12 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     const pushed = await run($, ['git', '-C', wt, 'push', '-u', target, `${item.branch}:${item.headRef}`, ...(item.branch !== item.headRef || item.rebased === true ? ['--force-with-lease'] : [])], wt)
     if (pushed.exitCode !== 0) return { r, item: update({ note: `push failed: ${out(pushed)}` }) }
     if (item.pr !== undefined) return { r, item: update({ state: 'ci', since: now, note: undefined, rerunAt: undefined, ciActiveAt: undefined, ciBlindAt: undefined }) }
-    const made = await run($, ['gh', 'pr', 'create', ...repo, '--head', item.headRef, '--base', r.defaultBranch, '--title', item.goal.slice(0, 120), '--body', `Milestone of an auto-claude run.\n\nCheck: \`${item.check ?? '-'}\`\n\nPlan: .claude/auto-plan.md (local to the run).`], wt)
+    // A goal line that names its version label (`label version:skip`) has it put on the PR. The
+    // label is made first, the way the holds make theirs, so `gh pr create --label` can name it; a
+    // line without the token gets no label (which version a change is stays a person's choice).
+    const want = goalLabel(item.goal)
+    const label = want === undefined ? undefined : (await run($, ['gh', 'label', 'create', want, ...repo, '--color', '0E8A16', '--description', 'version label named on the goal line', '--force'], wt, 30_000)).exitCode === 0 ? want : undefined
+    const made = await run($, ['gh', 'pr', 'create', ...repo, '--head', item.headRef, '--base', r.defaultBranch, '--title', item.goal.slice(0, 120), '--body', `Milestone of an auto-claude run.\n\nCheck: \`${item.check ?? '-'}\`\n\nPlan: .claude/auto-plan.md (local to the run).`, ...(label !== undefined ? ['--label', label] : [])], wt)
     const pr = prNumber(made.stdout + made.stderr)
     if (pr === undefined) return { r, item: update({ note: `gh pr create failed: ${out(made)}` }) }
     await tell($, r, `opened PR #${pr}: ${item.goal.slice(0, 80)}`)
@@ -1148,6 +1199,8 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
 
   if (item.judgeAgainAt !== undefined && (await $.clock.now()) < item.judgeAgainAt) return { r, item }
   let failure: string | undefined
+  // A red CI that only `version-label` failed, on a PR carrying no version:* label.
+  let versionOnly = false
   if (noChange) {
     // Nothing to verify or push: the milestone's check passed on this very tree, which is the default branch's.
   } else if (r.ciMode === 'local') {
@@ -1226,8 +1279,9 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
         }
       }
       // Only required checks decide; with none required, every check does.
-      let asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--required', '--json', 'bucket'], wt)
-      if (noRequired(asked)) asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--json', 'bucket'], wt)
+      let asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--required', '--json', 'bucket,name'], wt)
+      const askedRequired = !noRequired(asked)
+      if (!askedRequired) asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--json', 'bucket,name'], wt)
       const checks = parseChecks(asked.stdout)
       if (checks === 'pending') return { r, item: update({ note: undefined }) }
       // The runs the driver cancelled to re-run them read as cancelled for a while.
@@ -1236,6 +1290,10 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       // its checks yet: that is pending too, until the grace runs out.
       if (checks === 'none' && now - item.since < NO_CI_GRACE_MS) return { r, item: update({ note: undefined }) }
       if (checks === 'red') failure = 'CI failed (gh pr checks --required)'
+      if (checks === 'red' && askedRequired && failedCheckNames(asked.stdout).join('|') === 'version-label') {
+        const labels = await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'labels'], wt, 30_000)
+        versionOnly = labels.exitCode === 0 && versionLabelCount(labels.stdout) === 0
+      }
       if (failure === undefined) {
         // Looked at again right before merging.
         const viewed = (await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt)).stdout
@@ -1354,6 +1412,9 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
 
   // A PR the run did not build is never pushed to: it is let go, and its work carried if planned.
   if (item.adopted !== undefined) return dropAdopted($, r, item, failure, repo)
+  // No version:* label and `version-label` the one failed required check: no fix goal can turn it
+  // green, and which label it takes is a person's decision (AGT-3396). The PR waits for a person.
+  if (versionOnly) return awaitVersionLabel($, r, item, repo, wt)
   const red = item.red + 1
   if (red >= MAX_RED) return hold($, r, { ...item, red }, `after ${red} failures: ${failure.slice(0, 160)}`)
   // A fix goal on top of the milestone's branch; the loop picks it up next.
