@@ -45,7 +45,7 @@ goal-mode merged into auto-claude in 1.0.0 (see "From goal-mode" below). Its loo
    - The line gets its own worktree, `worktrees/goal-NN-…` on branch `goal/NN-…`, made from `origin/<default>`, or from the line's `:: base:`.
    - Claude gets a kickoff prompt. At every stop, the loop runs the line's check in the worktree and refuses uncommitted changes. Then an independent evaluator (`claude-sonnet-5-5`) judges the milestone from the transcript.
    - The loop marks the line `[x]` or `[!]`. It logs to `.claude/goal-loop.log`, which is also where the driver reads what happened.
-3. **Ship.** This runs as auto-claude's own process calls, never as a model turn. Every step that is ready runs in the same tick. While CI is pending it is looked at every 10 s. A PR that reports no checks yet is waited on for 90 s before "no checks" counts as a repository without CI.
+3. **Ship.** This runs as auto-claude's own process calls, never as a model turn. Every step that is ready runs in the same tick. While CI is pending it is looked at every 10 s, and after half an hour every poll (`ciPollSec`, 30 s): a CI that takes hours, or a diff judge that stays silent, would else cost some thousand calls to GitHub an hour. A PR that reports no checks yet is waited on for 90 s before "no checks" counts as a repository without CI.
    - **github**: push, `gh pr create`, wait for `gh pr checks --required`, re-read the PR state, then `gh pr merge --squash --delete-branch`.
      - Only required checks decide. A failing check that is not required does not block the merge. Where no check is required, every check counts.
      - A merge whose reply is lost (a 502 after GitHub merged it) is looked up again and counts as merged.

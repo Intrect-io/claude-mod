@@ -549,7 +549,7 @@ describe('a run, local CI', () => {
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s)')
   })
 
-  test('CI that is still running after 2 h no longer holds the final check: the failure counts', { timeoutMs: 180_000 }, async ($, on) => {
+  test('CI that is still running after 2 h no longer holds the final check: the failure counts', { timeoutMs: 180_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await meet($, w)
@@ -808,7 +808,7 @@ describe('a run, local CI', () => {
     expect((await cmd($, 'status')).text).not.toContain('every tick fails')
   })
 
-  test('the time cap is counted on the engine\'s clock: 24 h after the start the run stops', { timeoutMs: 60_000 }, async ($, on) => {
+  test('the time cap is counted on the engine\'s clock: 24 h after the start the run stops', { timeoutMs: 60_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const run = (startedAt: number) => ({ on: true, phase: 'run', root: '/repo', sessionId: 'me', hint: '', round: 1, startedAt, remote: 'origin', defaultBranch: 'main', ciMode: 'local', logOffset: 0, started: 0, finished: 0, worktrees: {}, ships: [], fixes: {}, merges: 0, held: 0, queueEmpty: false })
     const w = world(on, { 'auto:/repo': run(1_000 - 23 * 60 * MIN), 'loop:/repo': { repoRoot: '/repo', seq: 0, retries: 0 } })
     w.files.set(GOALS, QUEUE)
@@ -976,7 +976,7 @@ describe('a run, local CI', () => {
 
   // claude-mod 2026-12-17: Reminder 1/3 reached an idle session at 04:24:44Z; Reminder 2/3 was
   // queued at 04:40:14Z into the turn the first one opened and delivered after the plan was accepted.
-  test('the turn an idle reminder opens works for hours with no further reminder and no stop (1.69.0)', { timeoutMs: 60_000 }, async ($, on) => {
+  test('the turn an idle reminder opens works for hours with no further reminder and no stop (1.69.0)', { timeoutMs: 60_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start')
@@ -992,7 +992,7 @@ describe('a run, local CI', () => {
     expect(w.prompts.filter(p => p.includes('Reminder 2/3'))).toHaveLength(1)
   })
 
-  test('a planning turn that never ends is stopped after hours, with no prompt queued into it (1.69.0)', { timeoutMs: 180_000 }, async ($, on) => {
+  test('a planning turn that never ends is stopped after hours, with no prompt queued into it (1.69.0)', { timeoutMs: 180_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start')
@@ -1262,6 +1262,27 @@ describe('a run, github CI', () => {
     expect(w.pushes.find(p => p.includes(`${BR2}:${BR2}`))).toContain('--force-with-lease')
     for (let i = 0; i < 3; i++) await w.clock.advance(TICK)
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s). 2 merged, 0 held')
+  })
+
+  test('a pending CI is looked at every 10 s for half an hour, then at every poll (1.85.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await planned($, w)
+    await meet($, w)
+    const looks = async (min: number) => {
+      const before = w.ciLooks
+      await w.clock.advance(min * MIN)
+      return (w.ciLooks - before) / min
+    }
+    expect(await looks(5)).toBeGreaterThanOrEqual(6)
+    await w.clock.advance(27 * MIN)
+    const later = await looks(10)
+    expect(later).toBeGreaterThanOrEqual(1.9)
+    expect(later).toBeLessThanOrEqual(2.1)
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(2 * TICK)
+    expect(w.merged).toHaveLength(1)
   })
 
   // Milestone 2 built on milestone 1's branch, whose files the default branch changed too by the time 1 lands.
@@ -1673,7 +1694,7 @@ describe('the diff judge (1.12.0)', () => {
     expect(w.notifies.some(n => n.includes('held:'))).toBe(false)
   })
 
-  test('diff judge: one that stays silent for 4 h still holds the PR for a person', { timeoutMs: 300_000 }, async ($, on) => {
+  test('diff judge: one that stays silent for 4 h still holds the PR for a person', { timeoutMs: 300_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     w.github = true
     await planned($, w)
@@ -2053,7 +2074,7 @@ describe('an outage from every side (1.79.0)', () => {
     expect(await status($)).not.toContain('the API refuses')
   })
 
-  test('a planning turn that hangs open after a refused one is taken for hung as any other', { timeoutMs: 180_000 }, async ($, on) => {
+  test('a planning turn that hangs open after a refused one is taken for hung as any other', { timeoutMs: 180_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start')
@@ -2179,7 +2200,7 @@ describe('an outage from every side (1.79.0)', () => {
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
   })
 
-  test('a resume starts the run\'s clocks anew: an outage before it buys no time', { timeoutMs: 120_000, options: { maxHours: 2 } }, async ($, on) => {
+  test('a resume starts the run\'s clocks anew: an outage before it buys no time', { timeoutMs: 120_000, options: { ciPollSec: 120, maxHours: 2 } }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await refuse($)
@@ -2192,7 +2213,7 @@ describe('an outage from every side (1.79.0)', () => {
     expect(w.notifies.some(n => n.includes('time cap (2 h) was reached'))).toBe(true)
   })
 
-  test('its hours are not the run\'s: the time cap leaves them out', { timeoutMs: 120_000, options: { maxHours: 2 } }, async ($, on) => {
+  test('its hours are not the run\'s: the time cap leaves them out', { timeoutMs: 120_000, options: { ciPollSec: 120, maxHours: 2 } }, async ($, on) => {
     const w = world(on)
     await planned($, w)
     await refuse($)
@@ -2901,7 +2922,7 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect((await cmd($, 'status')).text).toContain('phase stopped')
   })
 
-  test('a CI that does not finish is re-run once, then held, and the run goes on (P1)', { timeoutMs: 180_000 }, async ($, on) => {
+  test('a CI that does not finish is re-run once, then held, and the run goes on (P1)', { timeoutMs: 180_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     w.github = true
     w.checks = '[{"bucket":"pending"}]'
@@ -2921,7 +2942,7 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect(w.adds.at(-1)).toContain(WT2)
   })
 
-  test('a CI whose jobs keep starting and finishing is neither re-run nor held, and its running job is not cancelled (1.70.0)', { timeoutMs: 300_000 }, async ($, on) => {
+  test('a CI whose jobs keep starting and finishing is neither re-run nor held, and its running job is not cancelled (1.70.0)', { timeoutMs: 300_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     w.github = true
     w.checks = '[{"bucket":"pending"}]'
@@ -2951,7 +2972,7 @@ describe('the watchdog (P2, P4, P5)', () => {
     expect(w.merged).toHaveLength(1)
   })
 
-  test('a job hung in progress is not cancelled: the runs with no job running are re-run beside it, then the PR is held (1.70.0)', { timeoutMs: 300_000 }, async ($, on) => {
+  test('a job hung in progress is not cancelled: the runs with no job running are re-run beside it, then the PR is held (1.70.0)', { timeoutMs: 300_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     w.github = true
     w.checks = '[{"bucket":"pending"}]'
@@ -3746,7 +3767,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s). 2 merged, 0 held')
   })
 
-  test('the time cap leaves the waiting out: a run that waits 6 h is not stopped at 3 h', { timeoutMs: 300_000, options: { maxHours: 3 } }, async ($, on) => {
+  test('the time cap leaves the waiting out: a run that waits 6 h is not stopped at 3 h', { timeoutMs: 300_000, options: { ciPollSec: 120, maxHours: 3 } }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     w.cmdExit.set(ALIVE, 0)
@@ -3763,7 +3784,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
   })
 
   // 2026-12-31T12:57Z: three healthy lines of a chain were offered as late 2 h in, while the line before them rendered.
-  test('a line waiting for an earlier line to land is not late while that line can still bring it; once nothing can, it is asked about', { timeoutMs: 300_000 }, async ($, on) => {
+  test('a line waiting for an earlier line to land is not late while that line can still bring it; once nothing can, it is asked about', { timeoutMs: 300_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     const LANDS = 'git cat-file -e origin/main:docs/set.json'
     w.cmdExit.set(AFTER, 1)
@@ -4225,7 +4246,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.prompts.at(-1)).toContain('Milestone #3: add() returns a+b')
   })
 
-  test('a wait with no within or alive is still asked about once after 2 h, and never held (it was 12 h: two overnight waits sat 10-11 h unasked, 2026-11-19)', { timeoutMs: 300_000 }, async ($, on) => {
+  test('a wait with no within or alive is still asked about once after 2 h, and never held (it was 12 h: two overnight waits sat 10-11 h unasked, 2026-11-19)', { timeoutMs: 300_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -5179,7 +5200,7 @@ describe('ultracode (1.7.0)', () => {
 
   // claude-mod 2026-12-17: the planning sweep was reported in flight at a Stop near 02:24:44Z and ran
   // 148 min; Reminder 1/3 came at 04:24:44Z, when the 2 h background ceiling ran out.
-  test('a planning workflow that runs 148 min with no turn open draws no reminder; one that never returns stops the run within 7 h however often a Stop reports it (1.69.0)', { timeoutMs: 180_000 }, async ($, on) => {
+  test('a planning workflow that runs 148 min with no turn open draws no reminder; one that never returns stops the run within 7 h however often a Stop reports it (1.69.0)', { timeoutMs: 180_000, options: { ciPollSec: 120 } }, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start')

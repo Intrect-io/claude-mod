@@ -217,6 +217,7 @@ const PULSE_MAX_TICK_MS = 30 * 60_000
 const MAX_NUDGES = 3
 // While a PR's CI is pending it is looked at this often, between the ticks.
 const CI_FAST_MS = 10_000
+const CI_FAST_FOR_MS = 30 * 60_000
 // Ready steps one tick takes a milestone through (push, PR, CI, landing).
 const MAX_STEPS = 4
 // A PR that reports no checks yet may only be slow to register them: it is
@@ -2540,7 +2541,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
 
     // A pending CI is looked at again soon, between the ticks.
     const waiting = inFlight(r.ships)
-    if (waiting?.state === 'ci' && r.ciMode === 'github' && !fastTick) {
+    if (waiting?.state === 'ci' && r.ciMode === 'github' && !fastTick && tickStartedAt - waiting.since < CI_FAST_FOR_MS) {
       fastTick = true
       $.clock.after(CI_FAST_MS, () => {
         fastTick = false
