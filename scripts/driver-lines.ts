@@ -64,7 +64,6 @@ for (let n = 0; n < N; n++) {
   const items = parseQueue(line)
   const tail = { 'fix of a PR': 'once this is met', 'fix of a branch': 'once this is met' }[kind]
   const whole = items.length === 1 && !line.includes('\n') && (tail === undefined || items[0].condition.endsWith(tail)) && items[0].note === undefined && (!/fix of|carried|deploy/.test(kind) || items[0].base !== undefined) && items[0].after === undefined && items[0].pr === undefined
-  // A line written twice for the same cause, and one done before.
   const queue = `- [ ] a planned line :: check: true\n${line}\n${rnd(3) === 0 ? `${line.replace('- [ ]', '- [x]')}\n` : ''}`
   const own = [...items.map((i: { condition: string }) => i.condition)]
   const verdicts = [validatePlan(PLAN, queue, false, false, true, own), validatePlan(PLAN, queue, false, false, false, own), validatePlan(PLAN, queue, false, false, true)]
@@ -82,7 +81,6 @@ for (let n = 0; n < N; n++) {
     `- [ ] [AX-5] mul(): what Linear AX-6 asks is resolved on this branch`,
   ])
   judge("a planner's own fault", !validatePlan(PLAN, `- [ ] a planned line :: check: true\n${own1}\n`, false, false, true, []).ok, own1, 'accepted')
-  // The planner borrows the driver's wording for a line the driver did not write.
   judge("a planner's copy of a driver line", !validatePlan(PLAN, `- [ ] a planned line :: check: true\n- [ ] ${items[0]?.condition.replace(/ :: .*/, '')}\n`, false, false, true, []).ok, line, 'accepted')
 }
 console.log(`driver-lines: ${right}/${lines} right${Object.keys(wrong).length > 0 ? ` (wrong: ${Object.entries(wrong).map(([k, v]) => `${k} ${v}`).join(', ')})` : ''}`)
