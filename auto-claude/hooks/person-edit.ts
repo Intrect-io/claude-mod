@@ -1,32 +1,18 @@
-// What the person just said may be written into the run's plan while a milestone is built.
-//
-// A milestone writes only in its worktree, and .claude/auto-plan.md and goals.md lie outside
-// it, so a decision the person typed during a milestone reached neither. On 2026-12-31 the edit
-// of one such decision was refused 26 s after it was typed; the plan went on saying the opposite
-// until the person started the run over. In five days 20 such edits were refused. Now the main
-// thread may make them, with Edit or Write, in a turn in which the person spoke, and the whole
-// result is checked: only ## Decisions and pending lines may differ.
-
 import { deployOf, finalCheckOf, goalSection, validatePlan } from './plan'
 import { parseQueue } from './queue'
 
-// A message of the person, until the model has had it.
 export type Said = { text: string; at: number }
 
-// A bare command asks nothing of the plan, and neither do this plugin's own.
 export const isWord = (text: string, command: { name: string; args: string } | undefined, own: string): boolean =>
   text.trim() !== '' && (command === undefined || (command.args.trim() !== '' && command.name.replace(/^.*:/, '') !== own))
 
-// The messages a turn opens with. Several queued ones open one turn together, so each is looked
-// for on lines of its own: a short one ("go on") is part of many a prompt the run writes.
+// Claude Code opens one turn with all queued messages, each on lines of its own.
 export const openedBy = (turn: string, said: readonly Said[]): Said[] => said.filter(m => `\n${turn.trim()}\n`.includes(`\n${m.text.trim()}\n`))
 
-// A message typed into a running turn is read with the result of the next tool call; without
-// one it opens the turn after.
+// Claude Code delivers a message typed mid-turn with the next tool result; without one it opens the next turn.
 export const wasRead = (m: Said, lastToolAt: number | undefined): boolean => (lastToolAt ?? 0) > m.at
 
-// The texts the call could leave; none when it names a place the file does not have. Edit takes
-// the newline along when it deletes the end of a line, so a deletion has two.
+// Claude Code's Edit also removes the newline when it deletes the end of a line.
 export function edited(before: string, input: Record<string, unknown>): string[] {
   if (typeof input.content === 'string') return [input.content]
   const from = input.old_string
@@ -40,8 +26,6 @@ const DECISIONS = /^## Decisions\b[^\n]*(?:\n[\s\S]*?)?(?=^## |(?![\s\S]))/m
 const outsideDecisions = (plan: string) => plan.replace(DECISIONS, '').trim()
 const STANDS = '## Goal, the Final check, Deploy and the milestones stand until the plan is made again'
 
-// What validatePlan says of the result and did not say before: a fault the file already had, or
-// one in a line the driver wrote, is not this edit's.
 const newFaults = (was: readonly [string | undefined, string | undefined], now: readonly [string | undefined, string | undefined]): string | undefined => {
   const faults = (v: ReturnType<typeof validatePlan>) => (v.ok ? [] : v.errors)
   const old = new Set(faults(validatePlan(was[0], was[1], false, false, true)))
@@ -51,14 +35,11 @@ const newFaults = (was: readonly [string | undefined, string | undefined], now: 
 export function planEditError(before: string, after: string, queue?: string): string | undefined {
   if (!DECISIONS.test(after)) return 'the ## Decisions section is gone'
   if (outsideDecisions(before) !== outsideDecisions(after)) return `only ## Decisions may change here; ${STANDS}`
-  // The driver reads these lines wherever they stand, the first one first: one written under
-  // ## Decisions ahead of the real one would replace it.
   const reads = (plan: string) => JSON.stringify([goalSection(plan), finalCheckOf(plan), deployOf(plan)])
   if (reads(before) !== reads(after)) return `a line under ## Decisions would be read as the Goal, the Final check or Deploy; ${STANDS}`
   return newFaults([before, queue], [after, queue])
 }
 
-// `held`: lines the driver counts on word for word (the one being built, its own fix lines).
 export function queueEditError(before: string, after: string, held: readonly string[], plan?: string): string | undefined {
   const raw = (text: string) => {
     const lines = text.split('\n')

@@ -3453,14 +3453,10 @@ async function protectedGlobs($: EngineInterface, r: AutoRecord | undefined): Pr
   return globs
 }
 
-// What the person typed and the model has not had yet, and since when this turn has their word
-// (undefined: it does not; -1: their message opened it): with it the model may write what they decided into the run's plan.
+const OPENED_BY_PERSON = -1
 let said: Said[] = []
 let spokeAt: number | undefined
 
-// A main-thread Edit or Write of the plan files while a milestone is built: allowed when the
-// person spoke in this turn and only ## Decisions or pending lines change; undefined for any
-// other call, which the worktree rule judges.
 async function personPlanEdit($: EngineInterface, e: Record<string, unknown>, r: AutoRecord): Promise<{ ok: true } | { ok: false; why: string } | undefined> {
   if (e.agentId !== undefined || (e.tool !== 'Edit' && e.tool !== 'Write') || typeof e.file_path !== 'string') return undefined
   const f = FILES(r.root)
@@ -3471,7 +3467,7 @@ async function personPlanEdit($: EngineInterface, e: Record<string, unknown>, r:
   const [plan, queue, loop] = await Promise.all([readText($, f.plan), readText($, f.queue), readLoop($, r.root)])
   const before = (path === f.plan ? plan : queue) ?? ''
   const results = edited(before, e)
-  // Edit also takes a near match (curly quotes for straight ones), whose result is not known here.
+  // Claude Code's Edit also matches curly quotes for straight ones.
   if (results.length === 0) return no(`old_string is not in ${path} as written there; read the file and copy the text exactly.`)
   const building = loop?.current?.condition
   const held = [...(building !== undefined ? [building] : []), ...Object.keys(r.fixes), ...(r.repair !== undefined ? [r.repair] : []), ...adoptedOpen(r.ships).map(i => i.goal)]
@@ -3483,7 +3479,6 @@ async function personPlanEdit($: EngineInterface, e: Record<string, unknown>, r:
   return { ok: true }
 }
 
-// Bash's effect on these files is not known beforehand, so it is pointed to the tools whose effect is.
 const PLAN_BY_BASH = ' What the person decided in this turn goes into .claude/auto-plan.md (## Decisions) and .claude/goals.md (pending lines) with the Edit tool.'
 const namesPlan = (e: Record<string, unknown>) => e.tool === 'Bash' && /\.claude\/(?:auto-plan|goals)\.md/.test(String(e.command))
 
@@ -3723,7 +3718,7 @@ export const register: Register = (on, options) => {
       watch.lastTurnStartAt = watch.turnSince
       turnFailed = false
       const opening = openedBy(e.text, said)
-      spokeAt = opening.length > 0 ? -1 : undefined
+      spokeAt = opening.length > 0 ? OPENED_BY_PERSON : undefined
       said = said.filter(m => !opening.includes(m))
       if (checkIn?.state === 'queued' && e.text.includes(CHECK_HEAD)) await setCheck($, { ...checkIn, state: 'told', at: watch.turnSince })
     }
