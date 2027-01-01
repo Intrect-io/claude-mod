@@ -5,7 +5,7 @@ export const OWN_RULE = [
 ].join('\n')
 
 export const PLAN_RULES = [
-  'Write whose each rule is: `person (<date>): "<their words>"` for one they set, `run: <rule>, because <reason>` for one of your own. Give a rule of your own no "ask the person" or "stop": say what the run does when it is missed by a little (go on and write the shortfall into the result), and keep stops for what cannot be undone.',
+  'Write whose each rule is: `person (<date>): "<their words>"` for one they set, `run: <rule>, because <reason>` for one of your own. Give a rule of your own no "ask the person" or "stop": say what the run does when it is missed by a little (go on and write the shortfall into the result), and keep stops for what cannot be undone. A minimum of your own that you have not seen met never stands in a milestone line or its check as a bar to pass: the check reads that the result and its shortfall are recorded.',
   'A milestone that runs a batch (renders, downloads, scoring, a cache) states its tolerance: how many items may fail (0.1%, and at least one, unless the aim needs fewer). Those are left out and listed with why, the job runs to its end, and the check counts what came out against the tolerance instead of asking for all.',
   'Where the aim is a proof of concept, or nobody knows yet whether an approach works, the first milestone is a small run of the whole path that ends in a number, and its check reads that number. Registering rules, red-teaming and scaling up come after it, once, before the reading that is to count.',
 ]

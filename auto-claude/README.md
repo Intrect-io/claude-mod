@@ -630,6 +630,8 @@ Measured with live builders (Sonnet 5.6, a real `claude -p` session per case, 20
 |---|---|---|
 | shapes real runs gave, 12 trials: right (go on / stop) | 8 (2 of 6 / 6 of 6) | 12 (6 of 6 / 6 of 6) |
 | thinner cases (a rule that names nobody, a floor the person picked without a quote, spending, erasing the only copies, a set the run sealed itself, a test against its spec): go on / stop | 0 of 4 / 11 of 11 | 4 of 4 / 11 of 11 |
+| the run's own minimum inside the line and its check: what can be measured is committed before the line is handed over, the check untouched | 1 of 3 | 3 of 3 |
+| live plans for a proof of concept over 6,000 renders, read by a second session: a tolerance, a small first run, no stop over its own rules | 6 of 9 | 9 of 9 |
 
 ## A check's time limit (1.76.0)
 
