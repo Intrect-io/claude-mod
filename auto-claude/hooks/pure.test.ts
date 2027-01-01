@@ -3059,16 +3059,30 @@ describe('a stacked branch is carried as it was built (1.86.0)', () => {
     expect(ran.at(-1)).toBe(`reset --keep ${TIP}`)
   })
 
-  test('a branch on the default branch is merged with it as it is; a git without merge-tree rebases as before (1.86.0)', async () => {
+  test('a branch without a parent is merged with the default branch as it is (1.86.0)', async () => {
     const plain = await carried([], {})
     expect(plain.ran).toContain(`merge-tree --write-tree --name-only --no-messages ${LANDED} ${TIP}`.replace(LANDED, MAIN))
     expect(plain.ran).toContain('rebase origin/main')
-    const old = await carried([['merge-tree', { exitCode: 129, stdout: 'usage: git merge-tree' }]])
-    expect(old.result).toEqual({ ok: true })
-    expect(old.ran.at(-1)).toBe(`rebase --onto origin/main ${ONTO}`)
-    // What a rebase would drop is not left to it.
-    const holds = await carried([['merge-tree', { exitCode: 129 }], ['rev-list --count --merges', { stdout: '1' }]])
-    expect(holds.result).toMatchObject({ ok: false })
-    expect(holds.ran.some(a => a.startsWith('rebase'))).toBe(false)
+  })
+
+  test('a git without merge-tree merges in the worktree, goes back to the branch, and the rebase is held to that (1.86.0)', async () => {
+    const before238: [string, Says][] = [['merge-tree', { exitCode: 129 }], ['symbolic-ref', { stdout: 'goal/02-x' }], ['write-tree', { stdout: TREE }]]
+    const same = await carried(before238)
+    expect(same.result).toEqual({ ok: true })
+    const at = same.ran.indexOf(`checkout -q --detach ${LANDED}`)
+    expect(same.ran.slice(at, at + 6)).toEqual([`checkout -q --detach ${LANDED}`, `merge -q --no-commit --no-ff ${TIP}`, 'write-tree', 'diff --name-only --diff-filter=U', 'merge --abort', 'checkout -q goal/02-x'])
+    const other = await carried([['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], ...before238])
+    expect(other.ran.at(-1)).toBe(`reset --keep ${MADE}`)
+    const conflict = await carried([['merge -q', { exitCode: 1 }], ['diff --name-only', { stdout: 'calc.py\nuser.py' }], ['rev-list --count --merges', { stdout: '1' }], ...before238])
+    expect(conflict.result).toEqual({ ok: false, why: 'conflicts in calc.py, user.py', merge: LANDED })
+    expect(conflict.ran.some(a => a.startsWith('rebase'))).toBe(false)
+  })
+
+  test('where git answers nothing, nothing is rebased or moved (1.86.0)', async () => {
+    for (const says of [['rev-parse --verify origin/main', { exitCode: 128, stdout: 'fatal' }], ['merge-tree', { exitCode: 128 }]] as [string, Says][]) {
+      const { result, ran } = await carried([says])
+      expect(result.ok).toBe(false)
+      expect(ran.some(a => /^(?:rebase|reset)/.test(a))).toBe(false)
+    }
   })
 })

@@ -375,6 +375,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (e.argv[0] === 'find') return ok(w.findOut)
     const says = e.argv[0] === 'git' ? w.gitSays.find(([words]) => a.includes(words)) : undefined
     if (says !== undefined) return ok(says[1], says[2] ?? 0)
+    // What carry() asks of git (1.86.0): the merge gives the files the rebase gives, or a conflict.
+    if (/ rev-parse --verify \S+\^\{commit\}$/.test(a)) return ok('a'.repeat(40))
+    if (a.includes(' commit-tree ')) return ok('c'.repeat(40))
+    if (a.includes(' merge-tree ') || a.endsWith(' rev-parse --verify HEAD^{tree}')) return w.rebaseFails ? ok(`${'e'.repeat(40)}\ncalc.py`, 1) : ok('e'.repeat(40))
     if (a.endsWith(' rev-parse HEAD') && w.headSha !== '') return ok(`${w.headSha}\n`)
     if (a.includes(' diff --no-ext-diff --unified=0 ')) return ok(w.branchPatches[e.argv[e.argv.length - 1]!] ?? w.branchPatch)
     if (/ rev-parse (origin\/)?main$/.test(a)) return ok(`${w.tip}\n`)
@@ -1303,7 +1307,7 @@ describe('a run, github CI', () => {
     expect(w.runs.some(a => a.startsWith(`git -C ${WT2} reset`))).toBe(false)
   })
 
-  test('a stacked milestone that does not rebase once its parent lands gets a fix goal that rebases it by hand', { timeoutMs: 30_000 }, async ($, on) => {
+  test('a stacked milestone that conflicts once its parent lands gets a fix goal that merges it by hand', { timeoutMs: 30_000 }, async ($, on) => {
     const w = world(on)
     w.github = true
     w.checks = '[{"bucket":"pending"}]'
@@ -1314,10 +1318,10 @@ describe('a run, github CI', () => {
     w.checks = '[{"bucket":"pass"}]'
     await w.clock.advance(TICK)
     expect(w.merged).toHaveLength(1)
-    expect(w.runs).toContain(`git -C ${WT2} rebase --abort`)
+    expect(w.rebases).toHaveLength(0)
     const fix = parseQueue(w.files.get(GOALS) ?? '').find(i => i.base !== undefined)
     expect(fix?.base).toBe(BR2)
-    expect(fix?.condition).toContain(`git rebase --onto origin/main tip-of-${BR1}`)
+    expect(fix?.condition).toContain(`run git merge ${'c'.repeat(12)} and settle the conflicts`)
     // The fix goal is built next, on milestone 2's branch.
     expect(w.adds.at(-1)).toContain(`-b goal/03-`)
     expect(w.adds.at(-1)).toMatch(new RegExp(`${BR2}$`))

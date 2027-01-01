@@ -7,10 +7,10 @@
 //   merge; a commit that reached the default branch early and was changed again; a mistake and its undo.
 //   In one of five both sides changed one line and nobody settled it: the
 //   carry must refuse, leave the branch as it was, and the merge it names must settle it.
-// Dependencies: bun, git 2.38 or later
+// Dependencies: bun, git
 // Test Status: run by hand
 //
-// usage: bun scripts/carry-cases.ts [n] [--seed s]   prints `carry-cases: <right>/<n>`, exits 1 on a wrong one
+// usage: bun scripts/carry-cases.ts [n] [--seed s] [--old-git]   --old-git: as with a git before 2.38; prints `carry-cases: <right>/<n>`, exits 1 on a wrong one
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { carry } from '../auto-claude/hooks/carry'
@@ -21,7 +21,10 @@ const seed = seedAt < 0 ? 1 : Number(process.argv[seedAt + 1])
 const root = mkdtempSync(`${tmpdir()}/carry-cases-`)
 const env = { PATH: process.env.PATH!, HOME: root, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', LC_ALL: 'C' }
 
+const oldGit = process.argv.includes('--old-git')
+
 async function run(argv: string[], cwd: string) {
+  if (oldGit && argv[3] === 'merge-tree') return { exitCode: 129, stdout: '', stderr: 'usage: git merge-tree <base-tree> <branch1> <branch2>' }
   const p = Bun.spawn(argv, { cwd, env, stdout: 'pipe', stderr: 'pipe' })
   const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
   return { exitCode: await p.exited, stdout, stderr }

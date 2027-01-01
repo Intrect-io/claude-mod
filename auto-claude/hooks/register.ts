@@ -1155,7 +1155,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     await fetchRemote($, r, wt)
     const carried = await carry((argv, cwd) => run($, argv, cwd), { worktree: wt, ref: refOf(r) })
     if (!carried.ok) {
-      failure = `does not rebase onto ${r.defaultBranch}; ${howToCarry(r, carried, undefined)}`
+      failure = `does not go onto ${r.defaultBranch}; ${howToCarry(carried)}`
     } else {
       // The rebased commit is what lands, so that is what the check judges.
       const head = (await run($, ['git', '-C', wt, 'rev-parse', 'HEAD'], wt)).stdout.trim()
@@ -1710,15 +1710,15 @@ async function unstack($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
   const now = await $.clock.now()
   const { onto: _done, ...rest } = item
   if (carried.ok) return { r, item: { ...rest, state: 'push', since: now, rebased: true } }
-  const failure = `its parent milestone landed or was held, and it does not go onto ${r.defaultBranch}; ${howToCarry(r, carried, onto)}`
+  const failure = `its parent milestone landed or was held, and it does not go onto ${r.defaultBranch}; ${howToCarry(carried)}`
   const line = fixLine(item.goal, undefined, failure, item.check, item.branch)
   await appendQueueLine($, r.root, line)
   return { r: { ...r, fixes: { ...r.fixes, [parseQueue(line)[0]!.condition]: item.headRef } }, item: { ...rest, state: 'fixing', red: item.red + 1, note: failure, since: now } }
 }
 
-function howToCarry(r: AutoRecord, carried: { why: string; merge?: string }, onto: string | undefined): string {
-  const command = carried.merge !== undefined ? `git merge ${carried.merge.slice(0, 12)}` : onto !== undefined ? `git rebase --onto ${refOf(r)} ${onto}` : `git rebase ${refOf(r)}`
-  return `run ${command} and settle the conflicts: ${out({ exitCode: 1, stdout: carried.why, stderr: '' }).slice(0, 120)}`
+function howToCarry(carried: { why: string; merge?: string }): string {
+  const why = out({ exitCode: 1, stdout: carried.why, stderr: '' }).slice(0, 120)
+  return carried.merge === undefined ? why : `run git merge ${carried.merge.slice(0, 12)} and settle the conflicts: ${why}`
 }
 
 // An error that keeps coming back is treated, not just retried.
