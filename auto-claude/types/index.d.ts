@@ -41,11 +41,8 @@ export type ShipItem = {
   mergeWaitAt?: number
   // The head judged before a merge refused for running checks.
   mergeWaitHead?: string
-  // The head the run pushed last, and the newest head once GitHub answers for it (1.88.0).
   pushed?: string
   headSeen?: string
-  // Required checks are green and other workflow runs are not done: since when. And since when
-  // GitHub has not said which runs there are.
   runsWaitAt?: number
   runsBlindAt?: number
   landing?: string

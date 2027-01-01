@@ -224,7 +224,6 @@ const MAX_STEPS = 4
 // A PR that reports no checks yet may only be slow to register them: it is
 // waited on this long before "no checks" means the repository has no CI.
 const NO_CI_GRACE_MS = 90_000
-// A PR that shows another head than the branch for this long is not behind any more.
 const HEAD_LAG_MAX_MS = 10 * 60_000
 // Deploys failing in a row before the run stops: what is live stays broken.
 const MAX_DEPLOY_FAILS = 3
@@ -307,7 +306,6 @@ async function readRecord($: EngineInterface, root: string): Promise<AutoRecord 
 
 let recordWrites: Promise<unknown> = Promise.resolve()
 async function writeRecord($: EngineInterface, r: AutoRecord): Promise<void> {
-  // One at a time: between the look at the stored record and the write another one would be lost (1.88.0).
   const write = recordWrites.then(async () => {
     // A tick still holding a run that a newer start replaced (1.18.0: start over
     // a live run) must not write the old run back over the new one.
@@ -1129,8 +1127,7 @@ async function commitOf($: EngineInterface, r: AutoRecord, ref: string): Promise
   return (await run($, ['git', '-C', r.root, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`], r.root, 15_000)).stdout.trim()
 }
 
-// For some seconds after a push GitHub answers for the PR's head before it: its red checks, its
-// conflict. 'behind' while it does; the head once it shows the newest; undefined when it does not say.
+// For some seconds after a push GitHub answers for the PR's head before it: its red checks, its conflict.
 async function headSeen($: EngineInterface, r: AutoRecord, item: ShipItem, repo: string[], wt: string, now: number): Promise<string | 'behind' | undefined> {
   if (item.headSeen !== undefined) return item.headSeen
   const viewed = await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,headRefOid'], wt, 30_000)
@@ -1139,9 +1136,8 @@ async function headSeen($: EngineInterface, r: AutoRecord, item: ShipItem, repo:
   if (head === item.pushed) return head
   await run($, ['git', '-C', r.root, 'fetch', '-q', r.remote, item.headRef], r.root)
   const onRemote = head === (await commitOf($, r, `${r.remote}/${item.headRef}`))
-  // Someone else may have pushed on top of what the run pushed.
-  const ours = item.pushed === undefined || item.pushed === '' || (await run($, ['git', '-C', r.root, 'merge-base', '--is-ancestor', item.pushed, head], r.root, 15_000)).exitCode === 0
-  if (onRemote && ours) return head
+  const holdsOurPush = item.pushed === undefined || item.pushed === '' || (await run($, ['git', '-C', r.root, 'merge-base', '--is-ancestor', item.pushed, head], r.root, 15_000)).exitCode === 0
+  if (onRemote && holdsOurPush) return head
   return now - item.since < HEAD_LAG_MAX_MS ? 'behind' : onRemote ? head : undefined
 }
 
@@ -1152,9 +1148,8 @@ async function headMoved($: EngineInterface, r: AutoRecord, item: ShipItem): Pro
   return head !== '' && head !== item.headSeen
 }
 
-// The workflow runs of a head whose checks read green: a later job, or a later workflow, has no
-// check until it is made. undefined: none is left, go on; else the milestone as it waits.
-async function runsDone($: EngineInterface, r: AutoRecord, item: ShipItem, repo: string[], wt: string, now: number, requiredGreen: boolean, view: string): Promise<ShipItem | undefined> {
+// GitHub lists no check for a job that `needs:` another, or for a later workflow, until it is made.
+async function waitForRuns($: EngineInterface, r: AutoRecord, item: ShipItem, repo: string[], wt: string, now: number, requiredGreen: boolean, view: string): Promise<ShipItem | undefined> {
   if (item.headSeen === undefined) return undefined
   const listed = await run($, ['gh', 'run', 'list', ...repo, '--commit', item.headSeen, '--json', 'databaseId,status,workflowName', '--limit', '50'], wt, 30_000)
   const runs = listed.exitCode === 0 ? parseRuns(listed.stdout) : undefined
@@ -1168,8 +1163,8 @@ async function runsDone($: EngineInterface, r: AutoRecord, item: ShipItem, repo:
     await tell($, r, `PR #${item.pr ?? '?'} waits for ${open.length} workflow run(s) not done yet (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''})`)
   }
   const waiting: ShipItem = { ...item, note: undefined, mergeWaitAt: item.mergeWaitAt ?? now, runsBlindAt: undefined, ...(requiredGreen ? { runsWaitAt: item.runsWaitAt ?? now } : {}) }
-  // No runner takes a run that is not required: it would keep the finished milestone for good.
-  if (!requiredGreen || open.length === 0 || open.some(x => x.status === 'in_progress') || now - waiting.runsWaitAt! < CI_QUEUED_MS) return waiting
+  const noRunnerTakesThem = open.length > 0 && !open.some(x => x.status === 'in_progress') && now - (waiting.runsWaitAt ?? now) >= CI_QUEUED_MS
+  if (!requiredGreen || !noRunnerTakesThem) return waiting
   for (const x of open) await run($, ['gh', 'run', 'cancel', String(x.databaseId), ...repo], wt, 30_000)
   await tell($, r, `PR #${item.pr ?? '?'}: every required check passed and no runner took ${names.slice(0, 3).join(', ')} in ${Math.round(CI_QUEUED_MS / 60_000)} min; cancelled, so that the milestone can land`)
   return { ...waiting, runsWaitAt: now }
@@ -1268,7 +1263,6 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       if (item.adopted === undefined) await tellPastHead($, r, item)
       const seen = await headSeen($, r, item, repo, wt, now)
       if (seen === 'behind') return { r, item: update({ note: undefined }) }
-      // Its CI begins now, not at the push.
       if (seen !== undefined && seen !== item.headSeen) item = { ...item, headSeen: seen, since: now }
       // A CI that does not finish (no runner takes it) is re-run once, then held.
       const queued = !ciMoving(item, now) && now - (item.rerunAt ?? item.since) >= CI_QUEUED_MS ? await allQueued($, wt, repo, item.headRef) : false
@@ -1329,7 +1323,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
             required = await requiredChecks($, r, item, slug, wt, now)
           const pending = requiredPending(viewed, required.names) ?? []
           if (pending.length > 0) return waitOnChecks($, r, { ...item, required }, pending, undefined, now)
-          const runs = await runsDone($, r, { ...item, required }, repo, wt, now, requiredDecide && checks === 'green', viewed)
+          const runs = await waitForRuns($, r, { ...item, required }, repo, wt, now, requiredDecide && checks === 'green', viewed)
           if (runs !== undefined) return { r, item: runs }
           // CI judged the PR; the milestone's own check is judged on the pushed head too.
           await run($, ['git', '-C', r.root, 'fetch', '-q', r.remote, item.headRef], r.root)
