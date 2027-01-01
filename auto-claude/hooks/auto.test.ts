@@ -109,6 +109,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
     repo: true,
     // The PR branch's head on the remote, when it should read other than its default.
     prHead: undefined as string | undefined,
+    // The head GitHub shows for the PR (`gh pr view --json headRefOid`); undefined: it does not say.
+    oid: undefined as string | undefined,
+    conflict: false,
+    runListFails: false,
     // What `gh pr view --json headRefName,...` says of a PR the run did not build (1.25.0).
     extState: 'OPEN',
     // Run once, in the middle of a tick, when a command starting with `match` runs.
@@ -126,7 +130,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     deployDead: false,
     deployJobs: 0,
     // Run when the run's record is read for the `at`th time from now.
-    onGet: undefined as { at: number; go: () => void } | undefined,
+    onGet: undefined as { at: number; go: () => void | Promise<void> } | undefined,
     // A process whose argv starts with this never returns: the tick that ran it hangs.
     hang: undefined as string | undefined,
     origin: true,
@@ -191,7 +195,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
   for (const [k, v] of Object.entries(store)) w.store.set(k, clone(v))
   on('store.get', (_, e) => {
     const value = clone(w.store.get(e.key))
-    if (e.key === 'auto:/repo' && w.onGet !== undefined && --w.onGet.at === 0) w.onGet.go()
+    if (e.key === 'auto:/repo' && w.onGet !== undefined && --w.onGet.at === 0) {
+      const until = w.onGet.go()
+      if (until !== undefined) return until.then(() => ({ value }))
+    }
     return { value }
   })
   on('store.set', (_, e) => {
@@ -364,7 +371,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     }
     if (a.startsWith('gh pr view') && a.includes('headRefName')) return ok(JSON.stringify({ state: w.extState, headRefName: 'feat/x', headRefOid: 'abc', isCrossRepository: false, title: 'Feat X' }))
     if (a.startsWith('gh pr view') && a.includes('statusCheckRollup') && w.rollupFails) return ok('', 1, 'GraphQL: API rate limit exceeded')
-    if (a.startsWith('gh pr view')) return ok(JSON.stringify({ state: w.prState, mergeable: 'MERGEABLE', ...(a.includes('statusCheckRollup') ? { mergeStateStatus: w.mergeRefused ? 'BLOCKED' : 'CLEAN', statusCheckRollup: w.rollup } : {}) }))
+    if (a.startsWith('gh pr view')) return ok(JSON.stringify({ state: w.prState, mergeable: w.conflict ? 'CONFLICTING' : 'MERGEABLE', ...(a.includes('headRefOid') && w.oid !== undefined ? { headRefOid: w.oid } : {}), ...(a.includes('statusCheckRollup') ? { mergeStateStatus: w.mergeRefused ? 'BLOCKED' : 'CLEAN', statusCheckRollup: w.rollup } : {}) }))
     if (a.startsWith('gh api repos/o/r/rules/branches/')) return ok(w.rules)
     if (a.startsWith('gh api repos/o/r/branches/') && a.endsWith('/protection/required_status_checks')) return ok('{"message":"Not Found"}', 1)
     if (a.startsWith('gh pr merge')) {
@@ -380,7 +387,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
       w.prState = 'OPEN'
       return ok()
     }
-    if (a.startsWith('gh run list')) return ok(w.runList)
+    if (a.startsWith('gh run list')) return w.runListFails ? ok('', 1, 'HTTP 502') : ok(w.runList)
     if (a.startsWith('gh issue list')) return ok(w.issueList)
     if (e.argv[0] === 'find') return ok(w.findOut)
     const says = e.argv[0] === 'git' ? w.gitSays.find(([words]) => a.includes(words)) : undefined
@@ -1574,6 +1581,130 @@ describe('a run, github CI', () => {
     await meet($, w)
     expect(w.merged).toHaveLength(0)
     expect(parseQueue(w.files.get(GOALS) ?? '').find(i => i.base !== undefined)?.condition).toContain('CI failed')
+  })
+
+  // GitHub after a push (1.88.0): for some seconds it answers for the head before. Here the
+  // branch's tip is `tip-of-<branch>`, and w.oid is the head GitHub shows.
+  const FIX1 = /The cause of PR #7's failure/g
+  const fixesIn = (w: W) => (w.files.get(GOALS) ?? '').match(FIX1)?.length ?? 0
+  const TIP1 = `tip-of-${BR1}`
+  async function opened($: Engine, w: W, oid: string) {
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    w.oid = oid
+    w.prHead = oid
+    await planned($, w)
+    await meet($, w)
+  }
+  const mergedAt = (w: W) => w.merged.map(m => /--match-head-commit (\S+)/.exec(m)?.[1])
+  const shipOf = (w: W) => (w.store.get('auto:/repo') as { ships: Array<{ state: string; red: number; note?: string; headSeen?: string }> }).ships[0]!
+
+  test('red checks and a conflict of the head before the push are not read as the new one\'s (intrect #2427, 1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.conflict = true
+    await opened($, w, 'the-head-before')
+    w.prHead = TIP1
+    w.checks = '[{"bucket":"fail"}]'
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    w.checks = '[{"bucket":"pass"}]'
+    for (let i = 0; i < 2; i++) await w.clock.advance(TICK)
+    expect(fixesIn(w)).toBe(0)
+    expect(w.merged).toEqual([])
+    // GitHub shows the new head: its own checks count, red ones too.
+    w.oid = TIP1
+    w.conflict = false
+    w.checks = '[{"bucket":"fail"}]'
+    await w.clock.advance(TICK)
+    expect(fixesIn(w)).toBe(1)
+    expect(shipOf(w)).toMatchObject({ state: 'fixing', red: 1 })
+  })
+
+  test('a head is merged once its workflow runs are done, and only that head (1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.runList = '[{"databaseId":5,"status":"in_progress","workflowName":"CI"}]'
+    await opened($, w, TIP1)
+    w.checks = '[{"bucket":"pass"}]'
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(w.merged).toEqual([])
+    expect(w.notifies.filter(n => n.includes('PR #7 waits for 1 workflow run(s) not done yet (CI)'))).toHaveLength(1)
+    w.runList = '[{"databaseId":5,"status":"completed","workflowName":"CI"}]'
+    await w.clock.advance(TICK)
+    expect(mergedAt(w)).toEqual([TIP1])
+    expect(w.runs.some(r => r.startsWith(`gh run list --repo o/r --commit ${TIP1} `))).toBe(true)
+  })
+
+  test('a head someone else pushed on top is judged and merged as the PR\'s (1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.ancestors = [`${TIP1} theirs`]
+    await opened($, w, 'theirs')
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(TICK)
+    expect(mergedAt(w)).toEqual(['theirs'])
+  })
+
+  test('a head that moves after its checks were asked for is looked at anew (1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.ancestors = [`${TIP1} theirs`]
+    await opened($, w, TIP1)
+    expect(shipOf(w).headSeen).toBe(TIP1)
+    w.checks = '[{"bucket":"fail"}]'
+    w.prHead = 'theirs'
+    await w.clock.advance(TICK)
+    expect(fixesIn(w)).toBe(0)
+    w.oid = 'theirs'
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(TICK)
+    expect(mergedAt(w)).toEqual(['theirs'])
+  })
+
+  test('a merge refused because the head moved is looked at anew, not counted as an error (1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await opened($, w, TIP1)
+    w.mergeRefused = true
+    w.refusal = 'GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)'
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(TICK)
+    expect(shipOf(w).note).toBeUndefined()
+    w.mergeRefused = false
+    await w.clock.advance(TICK)
+    expect(mergedAt(w)).toEqual([TIP1])
+  })
+
+  test('a PR that shows another head for 10 min is judged as before: nothing waits for good (1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await opened($, w, 'forced-over')
+    w.checks = '[{"bucket":"pass"}]'
+    for (let i = 0; i < 10; i++) await w.clock.advance(TICK)
+    expect(w.merged).toEqual([])
+    for (let i = 0; i < 14; i++) await w.clock.advance(TICK)
+    expect(mergedAt(w)).toEqual(['forced-over'])
+  })
+
+  test('when GitHub does not say which runs there are, a green head lands after 5 min (1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.runListFails = true
+    await opened($, w, TIP1)
+    w.checks = '[{"bucket":"pass"}]'
+    for (let i = 0; i < 6; i++) await w.clock.advance(TICK)
+    expect(w.merged).toEqual([])
+    for (let i = 0; i < 8; i++) await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(1)
+  })
+
+  test('with every required check green, a run no runner takes is cancelled after 30 min and the milestone lands; it is never held for it (1.88.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.runList = '[{"databaseId":9,"status":"queued","workflowName":"Windows"}]'
+    w.required = '[{"bucket":"pending"}]'
+    await opened($, w, TIP1)
+    w.required = '[{"bucket":"pass"}]'
+    for (let i = 0; i < 50; i++) await w.clock.advance(TICK)
+    expect(w.merged).toEqual([])
+    expect(w.runs.some(r => r.startsWith('gh run cancel'))).toBe(false)
+    for (let i = 0; i < 16; i++) await w.clock.advance(TICK)
+    expect(w.runs.filter(r => r.startsWith('gh run cancel 9 '))).toHaveLength(1)
+    w.runList = '[{"databaseId":9,"status":"completed","workflowName":"Windows"}]'
+    await w.clock.advance(TICK)
+    expect(mergedAt(w)).toEqual([TIP1])
   })
 
   test('no checks reported right after the PR opens waits for the grace, then counts as no CI', { timeoutMs: 30_000 }, async ($, on) => {
@@ -3475,6 +3606,33 @@ describe('a run that deploys (P6)', () => {
     expect(w.store.get('auto:/repo')).toMatchObject({ phase: 'run' })
     expect(w.prompts.some(p => p.includes('Reminder'))).toBe(false)
     expect(w.adds[0]).toContain(WT1)
+  })
+
+  test('a plan accepted while a tick is writing the record is not lost (1.88.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN_DEPLOY)
+    w.files.set(GOALS, QUEUE)
+    await w.clock.advance(200)
+    const planning = JSON.parse(JSON.stringify(w.store.get('auto:/repo')))
+    for (let at = 1; at <= 6; at++) {
+      w.store.set('auto:/repo', { ...planning, phaseAt: undefined })
+      let accepted: Promise<unknown> | undefined
+      // The `at`th look at the record hangs while the plan is accepted.
+      w.onGet = {
+        at,
+        go: async () => {
+          accepted = ready($)
+          for (let i = 0; i < 3_000; i++) await Promise.resolve()
+        },
+      }
+      await w.clock.advance(TICK)
+      await accepted
+      await w.clock.advance(50)
+      if (accepted !== undefined) expect([at, (w.store.get('auto:/repo') as { phase: string }).phase]).toEqual([at, 'run'])
+      w.onGet = undefined
+    }
   })
 
   test('a scan that fails with output the run brought in blocks the deploy and queues its repair; once it passes the deploy runs', { timeoutMs: 30_000 }, async ($, on) => {

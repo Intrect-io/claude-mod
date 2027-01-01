@@ -33,7 +33,7 @@ import type { Installed, Loaded } from './self'
 import { carry } from './carry'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
-import { checksInProgress, ciActivity, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
+import { checksInProgress, ciActivity, headOidOf, parseRuns, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
@@ -224,6 +224,7 @@ const MAX_STEPS = 4
 // A PR that reports no checks yet may only be slow to register them: it is
 // waited on this long before "no checks" means the repository has no CI.
 const NO_CI_GRACE_MS = 90_000
+const HEAD_LAG_MAX_MS = 10 * 60_000
 // Deploys failing in a row before the run stops: what is live stays broken.
 const MAX_DEPLOY_FAILS = 3
 // Milestones held in a row for one cause before the run stops (ship.ts causeOf).
@@ -303,14 +304,20 @@ async function readRecord($: EngineInterface, root: string): Promise<AutoRecord 
   return typeof v === 'object' && v !== null ? (v as AutoRecord) : undefined
 }
 
+let recordWrites: Promise<unknown> = Promise.resolve()
 async function writeRecord($: EngineInterface, r: AutoRecord): Promise<void> {
-  // A tick still holding a run that a newer start replaced (1.18.0: start over
-  // a live run) must not write the old run back over the new one.
-  const stored = await readRecord($, r.root)
-  if (stored !== undefined && stored.startedAt > r.startedAt) return
-  const planAcceptedSince = stored?.startedAt === r.startedAt && r.phase === 'plan' && (stored.planAt ?? 0) > (r.planAt ?? 0)
-  if (planAcceptedSince) return
-  await $.store.set(STORE(r.root), r)
+  const write = recordWrites.then(async () => {
+    // A tick still holding a run that a newer start replaced (1.18.0: start over
+    // a live run) must not write the old run back over the new one.
+    const stored = await readRecord($, r.root)
+    if (stored !== undefined && stored.startedAt > r.startedAt) return false
+    const planAcceptedSince = stored?.startedAt === r.startedAt && r.phase === 'plan' && (stored.planAt ?? 0) > (r.planAt ?? 0)
+    if (planAcceptedSince) return false
+    await $.store.set(STORE(r.root), r)
+    return true
+  })
+  recordWrites = write.catch(() => undefined)
+  if (!(await write)) return
   // Other plugins cannot read this store: this file tells them a run owns the
   // repository.
   // A run standing by owns nothing: the person may work in the repository meanwhile.
@@ -1116,6 +1123,53 @@ function applyDeploy(r: AutoRecord, next: AutoRecord, fixed: boolean, deploy: Pl
   return { next: { ...next, deploy: undefined, deployNone: deploy.reason, scanKnown: undefined }, note: `; deploys nothing (${deploy.reason})`, changed: r.deploy !== undefined || r.deployNone !== deploy.reason }
 }
 
+async function commitOf($: EngineInterface, r: AutoRecord, ref: string): Promise<string> {
+  return (await run($, ['git', '-C', r.root, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`], r.root, 15_000)).stdout.trim()
+}
+
+// For some seconds after a push GitHub answers for the PR's head before it: its red checks, its conflict.
+async function headSeen($: EngineInterface, r: AutoRecord, item: ShipItem, repo: string[], wt: string, now: number): Promise<string | 'behind' | undefined> {
+  if (item.headSeen !== undefined) return item.headSeen
+  const viewed = await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,headRefOid'], wt, 30_000)
+  const head = headOidOf(viewed.stdout)
+  if (head === undefined || !mergeable(viewed.stdout).open) return undefined
+  if (head === item.pushed) return head
+  await run($, ['git', '-C', r.root, 'fetch', '-q', r.remote, item.headRef], r.root)
+  const onRemote = head === (await commitOf($, r, `${r.remote}/${item.headRef}`))
+  const holdsOurPush = item.pushed === undefined || item.pushed === '' || (await run($, ['git', '-C', r.root, 'merge-base', '--is-ancestor', item.pushed, head], r.root, 15_000)).exitCode === 0
+  if (onRemote && holdsOurPush) return head
+  return now - item.since < HEAD_LAG_MAX_MS ? 'behind' : onRemote ? head : undefined
+}
+
+async function headMoved($: EngineInterface, r: AutoRecord, item: ShipItem): Promise<boolean> {
+  if (item.headSeen === undefined) return false
+  const fetched = await run($, ['git', '-C', r.root, 'fetch', '-q', r.remote, item.headRef], r.root)
+  const head = fetched.exitCode === 0 ? await commitOf($, r, `${r.remote}/${item.headRef}`) : ''
+  return head !== '' && head !== item.headSeen
+}
+
+// GitHub lists no check for a job that `needs:` another, or for a later workflow, until it is made.
+async function waitForRuns($: EngineInterface, r: AutoRecord, item: ShipItem, repo: string[], wt: string, now: number, requiredGreen: boolean, view: string): Promise<ShipItem | undefined> {
+  if (item.headSeen === undefined) return undefined
+  const listed = await run($, ['gh', 'run', 'list', ...repo, '--commit', item.headSeen, '--json', 'databaseId,status,workflowName', '--limit', '50'], wt, 30_000)
+  const runs = listed.exitCode === 0 ? parseRuns(listed.stdout) : undefined
+  if (runs === undefined) return now - (item.runsBlindAt ?? now) >= CI_ASK_MS ? undefined : { ...item, note: undefined, runsBlindAt: item.runsBlindAt ?? now }
+  const notListedYet = runs.length === 0 && /\/actions\/runs\//.test(view) && now - item.since < NO_CI_GRACE_MS
+  const open = runs.filter(x => x.status !== 'completed')
+  if (open.length === 0 && !notListedYet) return undefined
+  const names = [...new Set(open.map(x => x.workflowName ?? String(x.databaseId)))]
+  if (open.length > 0 && item.mergeWaitAt === undefined) {
+    await appendLog($, r.root, { event: 'merge-waits', run: r.startedAt, goal: item.goal, pr: item.pr, running: names.slice(0, 10) })
+    await tell($, r, `PR #${item.pr ?? '?'} waits for ${open.length} workflow run(s) not done yet (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''})`)
+  }
+  const waiting: ShipItem = { ...item, note: undefined, mergeWaitAt: item.mergeWaitAt ?? now, runsBlindAt: undefined, ...(requiredGreen ? { runsWaitAt: item.runsWaitAt ?? now } : {}) }
+  const noRunnerTakesThem = open.length > 0 && !open.some(x => x.status === 'in_progress') && now - (waiting.runsWaitAt ?? now) >= CI_QUEUED_MS
+  if (!requiredGreen || !noRunnerTakesThem) return waiting
+  for (const x of open) await run($, ['gh', 'run', 'cancel', String(x.databaseId), ...repo], wt, 30_000)
+  await tell($, r, `PR #${item.pr ?? '?'}: every required check passed and no runner took ${names.slice(0, 3).join(', ')} in ${Math.round(CI_QUEUED_MS / 60_000)} min; cancelled, so that the milestone can land`)
+  return { ...waiting, runsWaitAt: now }
+}
+
 async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promise<{ r: AutoRecord; item: ShipItem }> {
   const update = (patch: Partial<ShipItem>) => ({ ...item, ...patch })
   if (item.state !== 'push' && item.state !== 'ci' && item.state !== 'awaiting-human') return { r, item }
@@ -1145,6 +1199,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     const target = (item.tried ?? []).includes('https-push') && slug !== undefined ? httpsOf(slug) : r.remote
     const pushed = await run($, ['git', '-C', wt, 'push', '-u', target, `${item.branch}:${item.headRef}`, ...(item.branch !== item.headRef || item.rebased === true ? ['--force-with-lease'] : [])], wt)
     if (pushed.exitCode !== 0) return { r, item: update({ note: `push failed: ${out(pushed)}` }) }
+    item = { ...item, pushed: await commitOf($, r, item.branch), headSeen: undefined, runsWaitAt: undefined, runsBlindAt: undefined }
     if (item.pr !== undefined) return { r, item: update({ state: 'ci', since: now, note: undefined, rerunAt: undefined, ciActiveAt: undefined, ciBlindAt: undefined }) }
     const made = await run($, ['gh', 'pr', 'create', ...repo, '--head', item.headRef, '--base', r.defaultBranch, '--title', item.goal.slice(0, 120), '--body', `Milestone of an auto-claude run.\n\nCheck: \`${item.check ?? '-'}\`\n\nPlan: .claude/auto-plan.md (local to the run).`], wt)
     const pr = prNumber(made.stdout + made.stderr)
@@ -1206,9 +1261,12 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     let required: { at: number; names: string[] } | undefined
     if (!byHand) {
       if (item.adopted === undefined) await tellPastHead($, r, item)
+      const seen = await headSeen($, r, item, repo, wt, now)
+      if (seen === 'behind') return { r, item: update({ note: undefined }) }
+      if (seen !== undefined && seen !== item.headSeen) item = { ...item, headSeen: seen, since: now }
       // A CI that does not finish (no runner takes it) is re-run once, then held.
       const queued = !ciMoving(item, now) && now - (item.rerunAt ?? item.since) >= CI_QUEUED_MS ? await allQueued($, wt, repo, item.headRef) : false
-      if (ciAction(item, now, queued) !== undefined) {
+      if (item.runsWaitAt === undefined && ciAction(item, now, queued) !== undefined) {
         const ask = item.ciBlindAt === undefined || now - item.ciBlindAt >= CI_ASK_MS
         const viewed = ask ? await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt) : undefined
         const view = viewed?.exitCode === 0 ? viewed.stdout : ''
@@ -1234,7 +1292,8 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       }
       // Only required checks decide; with none required, every check does.
       let asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--required', '--json', 'bucket'], wt)
-      if (noRequired(asked)) asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--json', 'bucket'], wt)
+      const requiredDecide = !noRequired(asked)
+      if (!requiredDecide) asked = await run($, ['gh', 'pr', 'checks', String(item.pr), ...repo, '--json', 'bucket'], wt)
       const checks = parseChecks(asked.stdout)
       if (checks === 'pending') return { r, item: update({ note: undefined }) }
       // The runs the driver cancelled to re-run them read as cancelled for a while.
@@ -1242,6 +1301,7 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
       // Asked right after the PR was opened, GitHub has usually not registered
       // its checks yet: that is pending too, until the grace runs out.
       if (checks === 'none' && now - item.since < NO_CI_GRACE_MS) return { r, item: update({ note: undefined }) }
+      if (await headMoved($, r, item)) return { r, item: update({ headSeen: undefined, note: undefined }) }
       if (checks === 'red') failure = 'CI failed (gh pr checks --required)'
       if (failure === undefined) {
         // Looked at again right before merging.
@@ -1263,6 +1323,8 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
             required = await requiredChecks($, r, item, slug, wt, now)
           const pending = requiredPending(viewed, required.names) ?? []
           if (pending.length > 0) return waitOnChecks($, r, { ...item, required }, pending, undefined, now)
+          const runs = await waitForRuns($, r, { ...item, required }, repo, wt, now, requiredDecide && checks === 'green', viewed)
+          if (runs !== undefined) return { r, item: runs }
           // CI judged the PR; the milestone's own check is judged on the pushed head too.
           await run($, ['git', '-C', r.root, 'fetch', '-q', r.remote, item.headRef], r.root)
           const guarded = await protectedFor($, r, `${r.remote}/${item.headRef}`)
@@ -1272,13 +1334,15 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
             return awaitHuman($, r, item, guarded.hits, repo, wt)
           }
           // The head that is judged is the head that lands (--match-head-commit below).
-          judged = (await run($, ['git', '-C', r.root, 'rev-parse', '--verify', '--quiet', `${r.remote}/${item.headRef}^{commit}`], r.root, 15_000)).stdout.trim()
+          const fetched = await commitOf($, r, `${r.remote}/${item.headRef}`)
+          judged = item.headSeen ?? fetched
+          const ref = judged === fetched ? `${r.remote}/${item.headRef}` : judged
           const rejudge = item.mergeWaitHead === undefined || item.mergeWaitHead !== judged || judged === ''
           if (!rejudge && (unfinishedChecks(viewed) ?? ['?']).length > 0) return { r, item: update({ required }) }
-          if (rejudge && !provedFor(item, judged)) failure = await verifyFresh($, r, item, `${r.remote}/${item.headRef}`)
+          if (rejudge && !provedFor(item, judged)) failure = await verifyFresh($, r, item, ref)
           // A PR the person asked to merge is theirs to judge, as a merge by hand would be.
           if (rejudge && failure === undefined && item.adopted !== 'person') {
-            const gate = await diffGate($, r, item, `${r.remote}/${item.headRef}`, judged)
+            const gate = await diffGate($, r, item, ref, judged)
             if (gate.later !== undefined) return { r, item: gate.later }
             if (gate.hold !== undefined) return item.adopted !== undefined ? dropAdopted($, r, item, gate.hold, repo) : hold($, r, item, gate.hold)
             if (gate.note !== undefined) await tell($, r, gate.note)
@@ -1286,13 +1350,14 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
         }
         if (failure === undefined && !state.merged) {
           if (await superseded($, r)) return { r, item }
-          // A branch the run did not make is not deleted, and lands only at the head judged.
-          const how = item.adopted !== undefined ? (judged !== '' ? ['--match-head-commit', judged] : []) : ['--delete-branch']
+          // A branch the run did not make is not deleted.
+          const how = [...(item.adopted === undefined ? ['--delete-branch'] : []), ...(judged !== '' ? ['--match-head-commit', judged] : [])]
           const merged = await run($, ['gh', 'pr', 'merge', String(item.pr), ...repo, '--squash', ...how], wt)
           if (merged.exitCode !== 0) {
             // The reply may be lost after GitHub merged it (measured: a 502): asked again before it counts as a failure.
             const after = (await run($, ['gh', 'pr', 'view', String(item.pr), ...repo, '--json', 'state,mergeable,statusCheckRollup'], wt)).stdout
             if (!mergeable(after).merged) {
+              if (/head (branch|sha|ref)[^.]*(modified|changed|match)/i.test(out(merged))) return { r, item: update({ headSeen: undefined, note: undefined }) }
               const running = [...new Set([...(unfinishedChecks(after) ?? []), ...(requiredPending(after, required?.names ?? []) ?? [])])]
               if (running.length > 0) return waitOnChecks($, r, { ...item, ...(required !== undefined ? { required } : {}) }, running, out(merged), now, judged)
               return { r, item: update({ note: `merge failed: ${out(merged)}`, ...(required !== undefined ? { required } : {}) }) }

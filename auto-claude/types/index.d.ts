@@ -41,6 +41,10 @@ export type ShipItem = {
   mergeWaitAt?: number
   // The head judged before a merge refused for running checks.
   mergeWaitHead?: string
+  pushed?: string
+  headSeen?: string
+  runsWaitAt?: number
+  runsBlindAt?: number
   landing?: string
   // The default branch's required checks and when they were read.
   required?: { at: number; names: string[] }
