@@ -2987,7 +2987,7 @@ describe('a stacked branch is carried as it was built (1.86.0)', () => {
       ['rev-parse --verify HEAD^{commit}', { stdout: TIP }],
       [`commit-tree ${MAIN}^{tree} -p ${MAIN} -p ${ONTO}`, { stdout: LANDED }],
       ['merge-tree', { stdout: TREE }],
-      ['rev-parse HEAD^{tree}', { stdout: TREE }],
+      ['rev-parse --verify HEAD^{tree}', { stdout: TREE }],
       ['log --reverse', { stdout: 'first\n\nsecond\n' }],
       [`commit-tree ${TREE} -p ${MAIN}`, { stdout: MADE }],
     ]
@@ -3010,7 +3010,7 @@ describe('a stacked branch is carried as it was built (1.86.0)', () => {
   })
 
   test('a rebase that gives other files, or fails, gives way to the merged result with the messages (1.86.0)', async () => {
-    for (const says of [['rev-parse HEAD^{tree}', { stdout: OTHER }], ['rebase --onto', { exitCode: 1 }]] as [string, Says][]) {
+    for (const says of [['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], ['rebase --onto', { exitCode: 1 }]] as [string, Says][]) {
       const { result, ran } = await carried([says])
       expect(result).toEqual({ ok: true })
       expect(ran).toContain(`commit-tree ${TREE} -p ${MAIN} -m first\n\nsecond`)
@@ -3025,16 +3025,36 @@ describe('a stacked branch is carried as it was built (1.86.0)', () => {
     expect(ran.some(a => /^(?:rebase|reset)/.test(a))).toBe(false)
   })
 
-  test('without a merge in the branch a clean rebase settles what the merge could not, and a failed one is undone (1.86.0)', async () => {
-    const none: [string, Says][] = [['merge-tree', CONFLICT], ['rev-list --count --merges', { stdout: '0' }]]
-    expect((await carried(none)).result).toEqual({ ok: true })
-    const { result, ran } = await carried([...none, ['rebase --onto', { exitCode: 1 }]])
+  // Two commits whose whole conflicts; each by itself, on what the ones before it gave, does as told.
+  const [ONE, TWO, AFTER_ONE, BEFORE_ONE, BEFORE_TWO] = ['2', '3', '4', '5', '6'].map(id) as [string, string, string, string, string]
+  const steps = (two: Says): [string, Says][] => [
+    [`merge-tree --write-tree --name-only --no-messages ${LANDED}`, CONFLICT],
+    ['rev-list --count --merges', { stdout: '0' }],
+    ['rev-list --reverse', { stdout: `${ONE}\n${TWO}` }],
+    [`commit-tree ${MAIN}^{tree} -p ${ONE}^`, { stdout: BEFORE_ONE }],
+    [`merge-tree --write-tree --name-only --no-messages ${BEFORE_ONE} ${ONE}`, { stdout: AFTER_ONE }],
+    [`commit-tree ${AFTER_ONE} -p ${TWO}^`, { stdout: BEFORE_TWO }],
+    [`merge-tree --write-tree --name-only --no-messages ${BEFORE_TWO} ${TWO}`, two],
+    [`rev-parse --verify ${TREE}`, { stdout: TREE }],
+  ]
+
+  test('a branch without merges that conflicts as a whole is merged commit by commit, and the rebase is held to that (1.86.0)', async () => {
+    const same = await carried(steps({ stdout: TREE }))
+    expect(same.result).toEqual({ ok: true })
+    expect(same.ran.some(a => a.startsWith('reset'))).toBe(false)
+    const other = await carried([['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], ...steps({ stdout: TREE })])
+    expect(other.result).toEqual({ ok: true })
+    expect(other.ran.at(-1)).toBe(`reset --keep ${MADE}`)
+  })
+
+  test('a commit that conflicts by itself is a real conflict: no rebase is tried, and nothing moved (1.86.0)', async () => {
+    const { result, ran } = await carried(steps(CONFLICT))
     expect(result).toEqual({ ok: false, why: 'conflicts in calc.py, user.py', merge: LANDED })
-    expect(ran.at(-1)).toBe('rebase --abort')
+    expect(ran.some(a => /^(?:rebase|reset)/.test(a))).toBe(false)
   })
 
   test('a result that cannot be committed puts the branch back (1.86.0)', async () => {
-    const { result, ran } = await carried([['rev-parse HEAD^{tree}', { stdout: OTHER }], [`commit-tree ${TREE}`, { exitCode: 128 }]])
+    const { result, ran } = await carried([['rev-parse --verify HEAD^{tree}', { stdout: OTHER }], [`commit-tree ${TREE}`, { exitCode: 128 }]])
     expect(result).toMatchObject({ ok: false, merge: LANDED })
     expect(ran.at(-1)).toBe(`reset --keep ${TIP}`)
   })
@@ -3046,5 +3066,9 @@ describe('a stacked branch is carried as it was built (1.86.0)', () => {
     const old = await carried([['merge-tree', { exitCode: 129, stdout: 'usage: git merge-tree' }]])
     expect(old.result).toEqual({ ok: true })
     expect(old.ran.at(-1)).toBe(`rebase --onto origin/main ${ONTO}`)
+    // What a rebase would drop is not left to it.
+    const holds = await carried([['merge-tree', { exitCode: 129 }], ['rev-list --count --merges', { stdout: '1' }]])
+    expect(holds.result).toMatchObject({ ok: false })
+    expect(holds.ran.some(a => a.startsWith('rebase'))).toBe(false)
   })
 })

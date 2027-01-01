@@ -4,7 +4,8 @@
 //   A plugin test cannot start git, so this stands beside the tests of carry.ts.
 //   Histories: built on a parent milestone (landed as one commit, landed with later fixes, or held) or on
 //   the default branch; the default branch merged in or not, conflicts settled and fixes made inside that
-//   merge; a mistake and its undo. In one of five both sides changed one line and nobody settled it: the
+//   merge; a commit that reached the default branch early and was changed again; a mistake and its undo.
+//   In one of five both sides changed one line and nobody settled it: the
 //   carry must refuse, leave the branch as it was, and the merge it names must settle it.
 // Dependencies: bun, git 2.38 or later
 // Test Status: run by hand
@@ -97,7 +98,17 @@ async function history(i: number): Promise<string | undefined> {
     main[k] = `other ${k}`
     await commit(main, `other ${k}`)
   }
-  if (chance(0.55)) {
+  const takesMain = chance(0.55)
+  if (!takesMain && chance(0.5)) {
+    const k = take()
+    await git('checkout', '-q', 'child')
+    await edit(k, 'child, landed early')
+    await edit(k, 'child on top of it')
+    await git('checkout', '-q', 'main')
+    main[k] = 'child, landed early'
+    await commit(main, 'one commit of the child, landed early')
+  }
+  if (takesMain) {
     await git('checkout', '-q', 'child')
     const clash = chance(0.6) ? others[pick(others.length)]! : undefined
     if (clash !== undefined) await edit(clash, 'child first')
