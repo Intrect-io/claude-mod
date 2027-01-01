@@ -131,7 +131,11 @@ claude plugin install refactor@claude-mod
 
 Add the clone instead (`claude plugin marketplace add /path/to/claude-mod`). Installed plugins are then read from that folder directly, and after an edit `/reload-plugins` in a session picks it up. No reinstall or version bump is needed.
 
-- `scripts/reload-sessions.sh --apply [--host <ssh host>]` sends the reload to every idle session in tmux, here or on another machine, but never to the session running the script.
+- `scripts/reload-sessions.sh --apply [--host <ssh host>]` sends the reload to every idle session in tmux, here or on another machine, but never to the session running the script. Without `--apply` it only lists.
+  - A session's name may hold anything. Until 2027-01-02 it was split at its first space and the rest was taken for the session's state, so a session with a space in its name was never reached: two unattended runs drove auto-claude 1.76.1 through eleven later versions.
+  - Left alone, and named with the reason: a session at work or asking the person something, one that runs in the background, a window someone reads back in or whose input box is not on screen, and a window with a message half written in it. Before, the script emptied the box first, and the message was gone. What Claude Code suggests in an empty box is not taken for a message.
+  - The command is sent only once the box holds it and nothing else, so what a person types in the same moment stays and is not sent.
+  - Measured with real Claude Code windows in a tmux server of their own: eight idle ones with seeded names (spaces, Korean, quotes, shell characters, none), and one for each state above. Of the 13 cases that existed then the old script got 5 right; now all 19 are right, with two seeds.
 - `scripts/deploy.sh` does the whole deploy: it fast-forwards the checkout here and on vela, updates every installed mod, and reloads idle sessions. auto-claude runs it after each merge in this repository (`.claude/auto-deploy.json`).
 
 </details>
