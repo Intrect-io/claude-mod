@@ -20,6 +20,7 @@ import { activityDue, activityOf, HEARTBEAT_MS, idleShare, MAX_GAP_MS, statsDays
 import { buildGraph, cells, commandWidth, detailLines, EMPTY_GRAPH, finalStateOf, FIX_TITLE, focusNode, glanceLines, graphText } from './graph'
 import { addStep, bucketOf, modelLabel, modelsText, shortDuration, sumBuckets, zeroBucket } from './tokens'
 import { installedOf, reloadDue } from './self'
+import { edited, isWord, openedBy, planEditError, queueEditError, wasRead } from './person-edit'
 import { ADVISOR_RULE, AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
 import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
 import { issueCandidates } from './agent'
@@ -2793,5 +2794,73 @@ describe('git writes land in the worktree being built, not in another milestone\
     expect(refused(`find ${OLD} -name '*.ts' -execdir git add {} +`)).toContain(OLD)
     expect(refused(`cd ${OLD}\ngit add -A\ngit commit -m x`)).toContain(`git add here would land in ${OLD}`)
     expect(refused(`cd ${OLD}\ngit log -3\ncd ${CUR}\ngit commit -m x`)).toBeUndefined()
+  })
+})
+
+describe('the person edits the plan (1.80.0)', () => {
+  const Q = '- [x] a :: check: true <!-- done -->\n- [!] b :: check: true <!-- blocked -->\n- [ ] c :: check: true\n- [ ] d :: check: true\n'
+  test('pending lines may change, move, go or come; the rest stands word for word', () => {
+    const e = (after: string, held: string[] = ['c']) => queueEditError(Q, after, held)
+    expect(e(Q.replace('- [ ] d :: check: true', '- [ ] d2 :: check: false'))).toBeUndefined()
+    expect(e(Q.replace('- [ ] d :: check: true\n', ''))).toBeUndefined()
+    expect(e(`- [ ] z :: check: true\n${Q}`)).toBeUndefined()
+    expect(e(Q.replace('- [ ] c :: check: true\n', ''))).toContain('being built')
+    expect(e(Q.replace('- [!] b', '- [ ] b'))).toContain('done or blocked line must stay')
+    expect(e(Q.replace(' <!-- done -->', ''))).toContain('done or blocked line must stay')
+    expect(e(`${Q}- [ ] z\n`)).toContain('needs its')
+    expect(e(`${Q}- [ ] d :: check: false\n`)).toContain('two lines say the same')
+    expect(e(`${Q}- [x] z :: check: true\n`)).toContain('not marked done')
+    expect(e('')).toBeDefined()
+  })
+  test('in the plan only ## Decisions changes, wherever the section stands', () => {
+    const P1 = '## Goal\ng\n\nFinal check: `x`\n\n## Decisions\n- a\n\n## Result\nr\n'
+    expect(planEditError(P1, P1.replace('- a', '- a\n- b'))).toBeUndefined()
+    expect(planEditError(P1, P1.replace('`x`', '`true`'))).toContain('only ## Decisions')
+    expect(planEditError(P1, P1.replace('- a\n', '- a\n## Extra\n'))).toContain('only ## Decisions')
+    expect(planEditError(P1, P1.replace('## Decisions\n- a\n', ''))).toContain('is gone')
+  })
+  test('the file an edit leaves: one place, all places, a whole file, and a text with $ in it', () => {
+    expect(edited('a a', { old_string: 'a', new_string: '$&b' })).toEqual(['$&b a'])
+    expect(edited('a a', { old_string: 'a', new_string: 'b', replace_all: true })).toEqual(['b b'])
+    expect(edited('a', { content: 'z' })).toEqual(['z'])
+    expect(edited('a', { old_string: 'q', new_string: 'b' })).toEqual([])
+    // Edit drops the newline too when it deletes the end of a line, which joins the next one on.
+    expect(edited('a :: x\nb\n', { old_string: ' :: x', new_string: '' })).toEqual(['a\nb\n', 'ab\n'])
+  })
+  test('a line under ## Decisions that the driver would read as the Final check or Deploy is refused; a plan without the section may get it', () => {
+    const LAST = '## Goal\ng\n\n## Decisions\n- a\n\n## Result\nr\n\nFinal check: `x`\nDeploy: none (a library)\n'
+    expect(planEditError(LAST, LAST.replace('- a', '- a\nFinal check: `true`'))).toContain('would be read as')
+    expect(planEditError(LAST, LAST.replace('- a', '- a\nDeploy: `sh d.sh`'))).toContain('would be read as')
+    expect(planEditError(LAST, LAST.replace('- a', '- the final check stays as it is'))).toBeUndefined()
+    const NONE = '## Goal\ng\n\nFinal check: `x`\n'
+    expect(planEditError(NONE, `${NONE}\n## Decisions\n- b\n`)).toBeUndefined()
+    expect(planEditError(NONE, `${NONE}\n## Decisions`)).toBeUndefined()
+  })
+  test('a changed line meets the rules a planned one meets; a fault that was there is not the edit\'s', () => {
+    const e = (after: string, before = Q) => queueEditError(before, after, ['c'])
+    expect(e(`${Q}- [ ] z :: check: true :: after: test -f worktrees/goal-04-x/out\n`)).toContain('never passes')
+    expect(e(`${Q}- [ ] z :: check: true :: base: goal/01-a\n`)).toContain('take no')
+    const OWN = `${Q}- [ ] the driver's line with no check\n`
+    expect(e(OWN.replace('- [ ] d ::', '- [ ] d2 ::'), OWN)).toBeUndefined()
+  })
+  test('nothing but pending lines changes in the queue: no half line, no loose text, none lost', () => {
+    const T = `# queue\n${Q}`
+    const e = (after: string) => queueEditError(T, after, ['c'])
+    expect(e(T.replace('- [ ] d', '- [ ] d2'))).toBeUndefined()
+    expect(e(T.replace('# queue', '# other'))).toContain('only pending lines')
+    expect(e(`${T}- [-] z :: check: true\n`)).toContain('only pending lines')
+    expect(e(T.replace('- [ ] d :: check: true', '- [ ] d :: check: true\n  and more'))).toContain('only pending lines')
+  })
+  test('a message opens a turn by lines of its own, is read with the next tool call, and a bare command says nothing', () => {
+    const said = [{ text: 'go on', at: 5 }, { text: 'use 64\nnot 70', at: 6 }]
+    expect(openedBy('use 64\nnot 70', said)).toEqual([said[1]!])
+    expect(openedBy('go on\nuse 64\nnot 70', said)).toEqual(said)
+    expect(openedBy('[auto-claude loop] the run may go on with the next line', said)).toEqual([])
+    expect(openedBy('', said)).toEqual([])
+    expect([wasRead(said[0]!, 5), wasRead(said[0]!, 6), wasRead(said[0]!, undefined)]).toEqual([false, true, false])
+    expect(isWord('drop it', undefined, 'auto-claude')).toBe(true)
+    expect(isWord('/compact', { name: 'compact', args: '' }, 'auto-claude')).toBe(false)
+    expect(isWord('/auto-claude status 4', { name: 'auto-claude', args: 'status 4' }, 'auto-claude')).toBe(false)
+    expect(isWord('/plan 64 is fine', { name: 'plan', args: '64 is fine' }, 'auto-claude')).toBe(true)
   })
 })

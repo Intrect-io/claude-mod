@@ -602,6 +602,18 @@ The guard now follows the command in order (`hooks/landed.ts`), and reads a pyth
 
 The random commands write, copy and move; they never remove, so the rules for `rm` rest on the unit tests and the reviews' cases. One hand wrote the random commands and the code, and both missed the same shapes, so two independent reviews ran commands of their own in the real bash. The first found ten kinds of write that 1.75.0 refused and the first version let through. The second, on the rewrite, found 44 more commands of that sort and 63 false alarms. `auto-claude/eval/guard-cases.json` keeps every one of them with what bash wrote.
 
+## The person's word reaches the plan (1.80.0)
+
+A milestone writes only in its worktree, so until now nothing the person said during one could be written to `.claude/auto-plan.md` or `.claude/goals.md`. From 2026-12-26 to 2026-12-31 20 such edits were refused, and five runs reported it. One decision was refused 26 s after it was typed; the plan kept saying the opposite until the person started the run over.
+
+In a turn in which the person spoke, the main thread may now change both files with the Edit or Write tool (`hooks/person-edit.ts`).
+
+- **When.** Their message opened the turn or was typed into it, or they opened a check-in. Only what the engine stamps as typed by the person counts: no plugin's or other session's message, no bare command. A message typed while the last answer is on its way opens the next turn, and counts there. Once the loop has judged the turn and sends the model on, the turn is the run's own again.
+- **What.** In the plan only `## Decisions`, and no line there that would be read as the Goal, the Final check or Deploy. In the queue only pending lines, each under the rules a planned line meets. Done and blocked lines, the line being built, its fix lines and any text between the lines stay word for word.
+- **How it is checked.** The whole file the call would leave is judged before it is written. An `old_string` the file does not hold exactly is refused: Edit also takes curly quotes for straight ones, and then the result is not known. So is Bash, whose effect is not known beforehand; its refusal names the Edit tool. Subagents get the worktree rule as before.
+
+Measured with a real `claude` in a terminal, its keys typed by a script and its model played by a fake API (2027-01-01): 4 of 7 cases right on 1.79.0, which refuses all three edits the person asked for, and 7 of 7 on 1.80.0. A live Sonnet 5.6 tries these edits by itself when told a decision, and none when only asked how far it is (6 of 6 on both versions): the refusal was all that stood in the way. Each accepted edit is a `person-edit` event in the log.
+
 ## A check's time limit (1.76.0)
 
 A milestone's check runs the real thing, and a real suite is slow: one takes about 540 s with the machine to itself (2026-12-24), so any load pushes it past the 10-minute limit and the milestone loses a turn. The limit cannot simply be raised: the engine refuses a `process.run` longer than 10 minutes (`init.timeoutMs is a whole number of ms, 1 to …`), which is why the final check runs as a job of its own instead (1.72.0). Since 1.76.0 the loop, the fresh checkout before a landing and the diff judge's base re-run take their ceiling from one constant, `CHECK_MS`, and a check that still cannot finish is recorded as `the check could not run (…)`. The retry prompt now says that instead of telling the model its premise had been refuted: a timeout refutes nothing, and the way out is to make the run fit the time, not to change what it proves. A milestone whose check cannot fit the limit needs the job-of-its-own path the final check has.

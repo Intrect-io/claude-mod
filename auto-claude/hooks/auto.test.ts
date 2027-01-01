@@ -2284,6 +2284,118 @@ describe('an outage from every side (1.79.0)', () => {
   })
 })
 
+describe('the person\'s word reaches the plan (1.80.0)', () => {
+  const PLANF = '/repo/.claude/auto-plan.md'
+  const NOT_SAID = 'no message of theirs opened this turn'
+  const call = async ($: Engine, input: Record<string, unknown>) => (await $.tool.call(input as never)) as { deny?: string; context?: readonly string[] }
+  const edit = async ($: Engine, file_path: string, old_string: string, new_string: string, agentId?: string) => (await call($, { tool: 'Edit', file_path, old_string, new_string, ...(agentId !== undefined ? { agentId } : {}) })).deny
+  const decide = ($: Engine, agentId?: string) => edit($, PLANF, '## Decisions\n', '## Decisions\n- the person: floats too\n', agentId)
+  const types = ($: Engine, text: string, kind = 'composer', command?: { name: string; args: string }) => $.prompt.submit({ text, origin: { kind, name: 'x' }, ...(command !== undefined ? { command } : {}) } as never)
+  const opens = ($: Engine, text: string) => $.turn.start({ text, turnId: 't' } as never)
+  const bash = async ($: Engine, command = 'git status') => (await call($, { tool: 'Bash', command })).deny
+
+  // 2026-12-31T09:12Z: a decision was typed into a milestone's turn, and its edit of the plan was refused 26 s later.
+  test('with Edit or Write, pending lines and Decisions only, and only in that turn', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    expect(await decide($)).toContain(NOT_SAID)
+    await types($, 'handle floats too, stop asking')
+    expect(await decide($)).toBeUndefined()
+    expect(await edit($, PLANF, 'add and sub work', 'add works')).toContain('only ## Decisions may change')
+    expect(await edit($, PLANF, '“Decisions”', 'x')).toContain('copy the text exactly')
+    expect(await edit($, GOALS, 'sub() returns a-b ::', 'sub() returns a-b for floats too ::')).toBeUndefined()
+    expect(await edit($, GOALS, 'add() returns a+b', 'add() exists')).toContain('the line being built')
+    expect(await edit($, GOALS, '- [ ] sub()', '- [x] sub()')).toContain('not marked done')
+    const write = async (content: string) => (await call($, { tool: 'Write', file_path: GOALS, content })).deny
+    expect(await write(`${w.files.get(GOALS)}- [ ] mul() returns a*b :: check: true\n`)).toBeUndefined()
+    expect(await write('- [ ] mul() returns a*b :: check: true\n')).toContain('the line being built')
+    expect(await edit($, '/repo/src/a.py', 'a', 'b')).toContain("goal's worktree")
+    expect(await decide($, 'sub1')).toContain("goal's worktree")
+    expect(await bash($, `echo x >> ${GOALS}`)).toContain('with the Edit tool')
+    expect(await bash($, `mkdir -p ${WT1}/t/.claude && echo x > ${WT1}/t/.claude/goals.md`)).toBeUndefined()
+    await turnEnd($)
+    await turnStart($)
+    expect(await decide($)).toContain(NOT_SAID)
+    await turnEnd($)
+    await types($, 'drop floats')
+    await opens($, 'drop floats')
+    expect(await decide($)).toBeUndefined()
+    expect(w.files.get(LOG)).toContain('"event":"person-edit"')
+  })
+
+  test('only the person gives their word: no plugin, peer or bare command, and no prompt that happens to hold it', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    for (const kind of ['plugin', 'peer', 'task-notification', 'sdk', 'unclassified']) {
+      await types($, 'the person wants floats', kind)
+      expect(await decide($)).toContain(NOT_SAID)
+    }
+    await types($, '/auto-claude status', 'composer', { name: 'auto-claude', args: 'status' })
+    await types($, '/compact', 'composer', { name: 'compact', args: '' })
+    expect(await decide($)).toContain(NOT_SAID)
+    await turnEnd($)
+    await types($, 'go on')
+    await opens($, '[auto-claude loop] Continuing: the run may go on with this milestone')
+    expect(await decide($)).toContain(NOT_SAID)
+  })
+
+  test('a message typed as the turn ends opens the next one and counts there; one that was read does not count again', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await bash($)
+    await w.clock.advance(1_000)
+    await types($, 'use floats')
+    await turnEnd($)
+    await opens($, 'use floats')
+    expect(await decide($)).toBeUndefined()
+    await turnEnd($)
+    await opens($, 'use floats')
+    expect(await decide($)).toContain(NOT_SAID)
+    await w.clock.advance(1_000)
+    await types($, 'and ints')
+    await w.clock.advance(1_000)
+    await bash($)
+    await turnEnd($)
+    await opens($, 'and ints')
+    expect(await decide($)).toContain(NOT_SAID)
+  })
+
+  test('a Stop the loop blocks goes on as the unattended run, unless the message is still unread', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    w.checkExit = 1
+    await types($, 'use floats')
+    await opens($, 'use floats')
+    expect(await decide($)).toBeUndefined()
+    await $.classic.Stop(STOP)
+    expect(await decide($)).toContain(NOT_SAID)
+    await w.clock.advance(1_000)
+    await types($, 'and ints')
+    await $.classic.Stop(STOP)
+    expect(await decide($)).toBeUndefined()
+  })
+
+  test('an allowed edit still carries a check-in opened meanwhile, and a check-in gives their word by itself', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await turnStart($)
+    await types($, 'use floats')
+    await cmd($, 'check')
+    const ran = await call($, { tool: 'Edit', file_path: PLANF, old_string: '## Decisions\n', new_string: '## Decisions\n- x\n' })
+    expect(ran.deny).toBeUndefined()
+    expect((ran.context ?? []).join('\n')).toContain('Check-in:')
+    await turnEnd($)
+    await turnStart($)
+    expect(await decide($)).toContain(NOT_SAID)
+    await cmd($, 'check')
+    await bash($)
+    expect(await decide($)).toBeUndefined()
+  })
+})
+
 describe('the watchdog (P2, P4, P5)', () => {
   test('a milestone whose session sits idle is prompted again at 1, 3 and 6 min, then blocked, and the run goes on', { timeoutMs: 60_000 }, async ($, on) => {
     const w = world(on)

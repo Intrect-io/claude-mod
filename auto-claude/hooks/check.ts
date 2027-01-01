@@ -39,7 +39,7 @@ export function checkText(note?: string): string {
     ...(note !== undefined && note !== '' ? [`They added: ${note}`] : []),
     '1. In a few lines, in the language they write in, say what is done, what you are on, and what is blocked or waits for them.',
     '2. Ask with AskUserQuestion what is really theirs to decide: choices you made on an assumption and could still change, blockers you would defer (credentials, access, spending, an irreversible step), and forks ahead that change what gets built. Put your recommendation first and mark it "(Recommended)". Do not ask what the repository answers. If nothing is theirs to decide, say so and ask nothing.',
-    '3. Act on the answers and write them down: in the commit message while you build a milestone, else under ## Decisions in .claude/auto-plan.md. A question left unanswered gets your recommended option, or the safest when it cannot be undone.',
+    '3. Act on the answers and write them down under ## Decisions in .claude/auto-plan.md, and in the pending lines of .claude/goals.md they change, with the Edit tool (it works for both while the person is here, a milestone being built or not). A question left unanswered gets your recommended option, or the safest when it cannot be undone.',
     'Then go on with what you were doing. An answer here does not merge, release or deploy anything: those stay with auto-claude.',
   ].join('\n')
 }
