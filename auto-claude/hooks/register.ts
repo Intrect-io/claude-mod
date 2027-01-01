@@ -3541,10 +3541,8 @@ async function writeRefusal($: EngineInterface, e: Record<string, unknown>, view
   return protectedWrite([abs], pctx)
 }
 
-// The kickoff sent last, until a turn opens with it. Behind another turn it waits for that turn to
-// end; a Stop judged meanwhile would judge work nobody was asked for, and its block would build the
-// milestone in that turn, so that the kickoff came back once it was met.
-const UNREAD_STOPS = 3
+// Claude Code holds a prompt a plugin submits during a turn until that turn has ended.
+const MAX_UNREAD_STOPS = 3
 let kickoffSent: { seq: number; behind: boolean; stops: number } | undefined
 async function noteKickoff($: EngineInterface, root: string): Promise<void> {
   const seq = (await readLoop($, root))?.seq
@@ -3555,14 +3553,13 @@ async function resumeBuild($: EngineInterface, root: string, why: string): Promi
   if (await resumeLoop($, root, why)) await noteKickoff($, root)
 }
 
-// A wait or deferral of the milestone itself is applied at this turn's Stop, kickoff read or not.
-function endsMilestone<R extends { deny: string } | { result: string }>(reply: R): R {
+function judgeAtThisStopIfEnded<R extends { deny: string } | { result: string }>(reply: R): R {
   if ('result' in reply && /^(?:Wait|Deferral) recorded\./.test(reply.result)) kickoffSent = undefined
   return reply
 }
 
 async function kickoffUnread($: EngineInterface): Promise<boolean> {
-  if (kickoffSent === undefined || !kickoffSent.behind || kickoffSent.stops >= UNREAD_STOPS || activeRoot === undefined) return false
+  if (kickoffSent === undefined || !kickoffSent.behind || kickoffSent.stops >= MAX_UNREAD_STOPS || activeRoot === undefined) return false
   const rec = await readLoop($, activeRoot)
   if (rec?.current === undefined || rec.seq !== kickoffSent.seq) return false
   kickoffSent = { ...kickoffSent, stops: kickoffSent.stops + 1 }
@@ -3983,7 +3980,7 @@ export const register: Register = (on, options) => {
       return { deny: SENT_BACK }
     }
     const ground = groundOf(input)
-    return endsMilestone(await deferCall($, ground === undefined || typeof input.reason !== 'string' ? input.reason : `${input.reason.trim()} (${ground})`, input.category))
+    return judgeAtThisStopIfEnded(await deferCall($, ground === undefined || typeof input.reason !== 'string' ? input.reason : `${input.reason.trim()} (${ground})`, input.category))
   })
 
   on('tool.call', { tool: PROBLEM_TOOL_ID }, async ($, e): Promise<{ result: string } | { deny: string }> => {
@@ -4006,7 +4003,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: WAIT_TOOL_ID }, async ($, e) => {
     if ((e as unknown as { agentId?: unknown }).agentId !== undefined) return { result: AGENT_PARKS }
     const r = activeRoot === undefined ? undefined : await readRecord($, activeRoot)
-    return endsMilestone(await waitCall($, e as unknown as Record<string, unknown>, r?.on === true && r.phase === 'run' ? r.root : undefined))
+    return judgeAtThisStopIfEnded(await waitCall($, e as unknown as Record<string, unknown>, r?.on === true && r.phase === 'run' ? r.root : undefined))
   })
 
   on('tool.call', { tool: MERGE_TOOL_ID }, async ($, e): Promise<{ result: string }> => {
