@@ -151,8 +151,7 @@ export type AutoRecord = {
   planAt?: number
   planMerges?: number
   planEndings?: number
-  // Lines of goals.md a plan review was already asked to make readable.
-  unreadAsked?: string[]
+  unreadableAsked?: string[]
   // Set while a plan review is planning: why it is due, and what it may not change.
   review?: { why: string; goal: string; finalCheck: string; kept: string[] }
   worktrees: Record<string, string>

@@ -1898,7 +1898,7 @@ async function neverRead($: EngineInterface, r: AutoRecord): Promise<string> {
 }
 
 async function newUnreadable($: EngineInterface, r: AutoRecord): Promise<string[]> {
-  return unreadableLines((await readText($, FILES(r.root).queue)) ?? '').filter(l => r.unreadAsked?.includes(l) !== true)
+  return unreadableLines((await readText($, FILES(r.root).queue)) ?? '').filter(l => r.unreadableAsked?.includes(l) !== true)
 }
 
 async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> {
@@ -1916,7 +1916,7 @@ async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> 
   const queue = await readText($, f.queue)
   if (plan === undefined || queue === undefined) return false
   const merged = r.ships.filter(s => s.state === 'merged').slice(-Math.max(mergesSince, 0)).map(s => s.goal.slice(0, 80))
-  const asked = unreadable.length > 0 ? { unreadAsked: [...(r.unreadAsked ?? []), ...unreadable].slice(-50) } : {}
+  const asked = unreadable.length > 0 ? { unreadableAsked: [...(r.unreadableAsked ?? []), ...unreadable].slice(-50) } : {}
   const next: AutoRecord = { ...r, ...asked, phase: 'plan', review: { why, ...reviewSnapshot(plan, queue) }, kickoff: reviewText(why, mergesSince > 0 ? merged : [], refOf(r), undefined, unreadable), phaseAt: now, nudges: 0 }
   await noteQueuedDriverLines($, r.root)
   await writeRecord($, next)

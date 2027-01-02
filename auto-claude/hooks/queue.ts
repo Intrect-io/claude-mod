@@ -21,11 +21,6 @@
 // how far the job is (its last line is reported every `every`, 1h by
 // default); exit 2 from it asks the model to look. The three commands may come
 // in any order, as may `every` and `within`.
-//
-// People, editors and models write checklists in more ways than that. Any line
-// end, bullet (`-`, `*`, `+`, `•`, a dash, `1.`, `1)`) and amount or kind of
-// space is read as the line above would be. A line that looks like a milestone
-// and still cannot be read is named by unreadableLines, never passed over.
 
 export type QueueMark = ' ' | 'x' | '!'
 
@@ -55,20 +50,18 @@ const ITEM = new RegExp(`^(${SPACE}*${BULLET}${SPACE}*)\\[${SPACE}*([xX!]?)${SPA
 const EDGES = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g')
 const NOTE = /\s*<!--([\s\S]*?)-->\s*$/
 const LINE_END = /\r\n|[\n\r\u2028\u2029]/
-// What opens a field: `::` with a space on one side of it at least.
-const OPENS = '(?:\\s+::\\s*|::\\s+)'
-const ENDS = `(?=${OPENS}[a-z]+:|\\s*$)`
-const CHECK = new RegExp(`${OPENS}check:`, 'i')
-const BASE = new RegExp(`${OPENS}base:\\s*(\\S+)\\s*$`, 'i')
+const FIELD_OPENS = '(?:\\s+::\\s*|::\\s+)'
+const FIELD_ENDS = `(?=${FIELD_OPENS}[a-z]+:|\\s*$)`
+const CHECK = new RegExp(`${FIELD_OPENS}check:`, 'i')
+const BASE = new RegExp(`${FIELD_OPENS}base:\\s*(\\S+)\\s*$`, 'i')
 // `:: within:` and `:: every:` take one duration each, wherever they stand.
-const DURATION_FIELD = new RegExp(`${OPENS}(within|every):\\s*(\\S+)${ENDS}`, 'gi')
+const DURATION_FIELD = new RegExp(`${FIELD_OPENS}(within|every):\\s*(\\S+)${FIELD_ENDS}`, 'gi')
 // `:: pr:` takes one PR number, wherever it stands among the fields.
-const PR_FIELD = new RegExp(`${OPENS}pr:\\s*#?(\\d+)${ENDS}`, 'i')
-const COMMAND_FIELD = new RegExp(`${OPENS}(after|alive|progress):`, 'gi')
+const PR_FIELD = new RegExp(`${FIELD_OPENS}pr:\\s*#?(\\d+)${FIELD_ENDS}`, 'i')
+const COMMAND_FIELD = new RegExp(`${FIELD_OPENS}(after|alive|progress):`, 'gi')
 
 const trim = (text: string): string => text.replace(EDGES, '')
 
-// The lines of a queue and what ends each one; joined again they are the text, byte for byte.
 function splitLines(text: string): { lines: string[]; ends: string[] } {
   const parts = text.split(new RegExp(`(${LINE_END.source})`))
   return { lines: parts.filter((_, i) => i % 2 === 0), ends: parts.filter((_, i) => i % 2 === 1) }
@@ -76,13 +69,11 @@ function splitLines(text: string): { lines: string[]; ends: string[] } {
 
 export const queueLines = (text: string): string[] => splitLines(text).lines
 
-// One line replaced, by its QueueItem.line; every other byte stays.
 export function replaceLine(text: string, line: number, change: (raw: string) => string): string {
   const { lines, ends } = splitLines(text)
   return lines.map((raw, i) => `${i === line ? change(raw) : raw}${ends[i] ?? ''}`).join('')
 }
 
-// A milestone line in front of and behind the text it holds: `- [ ] ` and the rest.
 export function splitItem(raw: string): { head: string; rest: string } | undefined {
   const m = raw.match(ITEM)
   if (m === null) return undefined
@@ -176,21 +167,17 @@ const BOXES = /[\[［][^\]］]{0,4}[\]］]|[☐□☑]/g
 const ODD_BOX = new RegExp(`^${SPACE}*${BULLET}${SPACE}*(?:[\\[［]${SPACE}*[^\\p{L}\\p{N}\\]］]{0,3}${SPACE}*[\\]］](?!\\()|[☐□])${SPACE}*[^\\s]`, 'u')
 const BARE_BOX = new RegExp(`^${SPACE}*(?:[\\[［]${SPACE}*[\\]］]|[☐□])${SPACE}*[^\\s(:]`)
 const LONE_FIELD = new RegExp(`^${SPACE}*::\\s*(?:check|base|pr|after|alive|progress|within|every):`, 'i')
-const HAS_FIELD = new RegExp(`${OPENS}(?:check|base|pr|after|alive|progress|within|every):(?!\\s*<)`, 'i')
+const HAS_FIELD = new RegExp(`${FIELD_OPENS}(?:check|base|pr|after|alive|progress|within|every):(?!\\s*<)`, 'i')
 const ENDS_OPEN = /(?:::|&&|\|\|?|\\|::\s*[a-z]+:)$/i
 const LISTED = new RegExp(`^${SPACE}*(?:${BULLET}|[\\[［☐□])`)
 const HAS_CHECK = new RegExp(`${CHECK.source}\\s*[^\\s<]`, 'i')
 
 const quoteLeftOpen = (command: string): boolean => /["']/.test(command.replace(/\\.|"(?:\\.|[^"\\])*"|'[^']*'/g, ''))
 
-// A pending line that stops in the middle: of a field, of a command, or before its check.
 function cutShort(item: QueueItem, raw: string): boolean {
   return ENDS_OPEN.test(trim(raw)) || [item.check, item.after, item.alive, item.progress].some(c => c !== undefined && quoteLeftOpen(c))
 }
 
-// The lines someone meant as a milestone and parseQueue cannot read: a box with another mark in it, a box
-// without a bullet, a list line with a check but no box or no end state, a field wrapped onto a line of its
-// own. Comments, code spans and prose are text.
 export function unreadableLines(text: string): string[] {
   const read = new Map(parseQueue(text).map(item => [item.line, item]))
   const shown = text.replace(/<!--[\s\S]*?-->/g, c => c.replace(/[^\n\r\u2028\u2029]/g, ' '))
