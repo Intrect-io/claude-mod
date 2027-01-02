@@ -210,6 +210,7 @@ export function renewDeny(old: string): string {
 
 // A run whose owning session has not ticked for this long is orphaned.
 const STALE_MS = 10 * 60_000
+const DEAD_OWNER_MS = 3 * 60_000
 // How long a claim on an orphaned run settles before it is read back.
 const ADOPT_SETTLE_MS = 3_000
 // A run quiet longer than this is only reported: a session opened days later
@@ -281,7 +282,7 @@ let lastTickAt: number | undefined
 // The owner's beat this session saw on its previous tick: a run is taken only
 // after the same beat was seen on two ticks in a row, a poll interval apart,
 // so this session is not the one waking from a sleep.
-let sawBeat: { root: string; beat: number; at: number } | undefined
+let sawBeat: { root: string; beat: number; dead: boolean } | undefined
 // Ticks failed in a row and the last error: a tick that throws every time
 // (an unwritable file, a broken store) moves nothing and must not stay silent.
 let tickFails = 0
@@ -608,6 +609,17 @@ async function lastBeat($: EngineInterface, r: AutoRecord): Promise<number> {
   return p?.sessionId === r.sessionId && typeof p?.at === 'number' ? Math.max(own, p.at) : own
 }
 
+async function ownerProcessGone($: EngineInterface, r: AutoRecord): Promise<boolean> {
+  const beat = (await $.store.get(BEAT(r.root)).catch(() => undefined)) as { sessionId?: unknown; pid?: unknown } | undefined
+  return beat?.sessionId === r.sessionId && typeof beat?.pid === 'string' && (await processGone($, r.root, beat.pid))
+}
+
+async function inMainCheckout($: EngineInterface): Promise<boolean> {
+  const { used } = await sessionRoot($)
+  const dirs = (await run($, ['git', 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], used, 15_000)).stdout.trim().split('\n')
+  return dirs.length === 2 && dirs[0] === dirs[1]
+}
+
 // A run whose owner stopped ticking (the session exited, was replaced after a
 // reboot, or the person went on in another session) is taken over by a session
 // of the same repository once it is free, without anyone typing resume. The
@@ -618,14 +630,18 @@ async function adoptOrphan($: EngineInterface, r: AutoRecord, prevTickAt: number
   const now = await $.clock.now()
   const beat = await lastBeat($, r)
   const seen = sawBeat
-  sawBeat = { root: r.root, beat, at: now }
-  if (now - beat < STALE_MS || now - beat > ADOPT_MAX_MS || !sessionQuiet(now)) return false
+  const dead = now - beat >= DEAD_OWNER_MS && (await ownerProcessGone($, r))
+  sawBeat = { root: r.root, beat, dead }
+  const soon = dead && seen?.dead === true && (await inMainCheckout($))
+  if (now - beat < (soon ? DEAD_OWNER_MS : STALE_MS) || now - beat > ADOPT_MAX_MS || !sessionQuiet(now)) return false
   // Seen quiet on this session's previous tick too, and that tick was recent: not a wake from sleep.
   if (seen?.root !== r.root || seen.beat !== beat || prevTickAt === undefined || now - prevTickAt > 3 * pollMs) return false
   // A stop file the person left is theirs to clear: the run is reported, not taken.
   if (await $.fs.exists(FILES(r.root).stop).catch(() => true)) return false
   const me = await $.session.id()
   const was = r.sessionId
+  const unclaimed = await readRecord($, r.root)
+  if (unclaimed === undefined || unclaimed.sessionId !== was || !unclaimed.on || (await lastBeat($, unclaimed)) !== beat) return false
   adopting = true
   try {
     await $.store.set(STORE(r.root), { ...r, sessionId: me, beatAt: now })

@@ -587,6 +587,17 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## A run whose session is gone goes on in the main checkout (1.95.0)
+
+After a reboot not every session may be opened again. A run whose own session was missing stood still for 10 minutes, and then went to whichever session of the repository looked first: once to one that did other work in a worktree of its own, while one in the main checkout stood idle.
+
+- **Dead is known.** The beat of a driving process names it, with the time it began. Once that process is gone and its last beat is 3 minutes old, a free session in the main checkout takes the run over. It has to find the process gone on two ticks in a row. A pid that was given out again is no sign of life.
+- **The main checkout first.** A session that stands in a worktree of its own takes the run only after the 10 minutes of before, so it gets one that nobody in the main checkout took.
+- **An owner keeps its run** when its session is opened again, or wakes, before anyone took it. One whose process lives but is silent waits the 10 minutes, as before: a silent process may have gone on to another session.
+- **One session gets it.** A session reads the record again right before it claims the run, and after the claim has settled.
+
+Measured with real sessions: the process that drives a run is killed, beside a session in the main checkout and one in a worktree of its own, in three orders. With 1.92.0 each run stood still for 600 s, and two of the three went to the worktree. With 1.95.0 all three went on in the main checkout, after 188 s at most, and finished. Of four sessions in the main checkout one took the run, and an owner opened again after 100 s kept it.
+
 ## A landed milestone's folder stays until the shell has left it (1.94.0)
 
 Claude Code keeps the shell where its last command left it, and that is the milestone's worktree. Once the milestone had landed, auto-claude removed that folder. The next command was then not run (`Working directory … no longer exists, so this command was not run`), and the builder had to send it again with its whole context. In the transcripts of one machine 98 commands were lost that way in eight days, beside 222 milestones met.
@@ -954,7 +965,7 @@ A run never asks the person to look at `status` or to run a command. When someth
 | The same cause holds two milestones in a row (no runner, gh not logged in) | The run stops and names the cause, instead of holding every later milestone. |
 | A tick that fails 3 times in a row | Reported once with its error. `stalled: every tick fails` stays in `status` until a tick gets through. |
 | Nothing started, shipped or merged for 15 min | The person is told the cause and that the watchdog is on it: at 15 min, 30 min later, and once more. |
-| The owning session goes quiet for 10 min (exited, replaced after a reboot, or the person moved to another session) | Any session of the same repository takes the run over by itself, with the milestone being built, once it has been free for 2 min (no turn running), and says so. A busy session only reports the run as orphaned, until it is free: its status piece reads `!auto·orphaned 22m` and its open graph pane is redrawn with `!stalled: orphaned 22m` under the header (1.46.0). A `.claude/auto-claude.stop` left in place keeps it reported, not taken. Two sessions claiming at once: the claim still in the store after 3 s goes on. `/auto-claude resume` takes it over at once. |
+| The owning session goes quiet for 10 min (exited, replaced after a reboot, or the person moved to another session); 3 min where its process is known to be dead and a session stands in the main checkout (1.95.0) | Any session of the same repository takes the run over by itself, with the milestone being built, once it has been free for 2 min (no turn running), and says so. A busy session only reports the run as orphaned, until it is free: its status piece reads `!auto·orphaned 22m` and its open graph pane is redrawn with `!stalled: orphaned 22m` under the header (1.46.0). A `.claude/auto-claude.stop` left in place keeps it reported, not taken. Two sessions claiming at once: the claim still in the store after 3 s goes on. `/auto-claude resume` takes it over at once. |
 
 `/auto-claude status` ends with a `stalled:` line naming the cause whenever the run is not moving. Only the owning session receives the unattended rules. Progress shows in the status line piece and in notifications.
 

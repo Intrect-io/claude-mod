@@ -126,6 +126,10 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // file system makes them; undefined: every mkdir succeeds. Opt-in, as `gh pr create` names
     // every PR #7 here and the landed claim would read a second #7 as landed already.
     dirs: undefined as Set<string> | undefined,
+    // The session stands in a worktree of its own, not in the main checkout (1.95.0).
+    ownWorktree: false,
+    // What another session does while this one asks git where it stands.
+    whileLooking: undefined as (() => void) | undefined,
     // The processes of the host by pid, each with what it began at (1.90.0); `self` is the session's.
     processes: {} as Record<string, string>,
     // How long a `bash -lc <command>` takes on the clock, and how many of them ran at once at most.
@@ -313,6 +317,11 @@ function world(on: On, store: Record<string, unknown> = {}) {
     const cwd = String(e.init?.cwd ?? '')
     // git cannot start in a directory that is gone (Bun: posix_spawn ENOENT).
     if (cwd !== '' && removed(cwd)) return ok('', -1)
+    if (a.includes('--git-dir --git-common-dir')) {
+      w.whileLooking?.()
+      w.whileLooking = undefined
+      return ok(`${w.ownWorktree ? '/repo/.git/worktrees/paper' : '/repo/.git'}\n/repo/.git\n`)
+    }
     if (a.includes('--git-common-dir')) return w.repo ? ok('/repo/.git\n') : ok('', 128)
     if (w.dirs !== undefined && e.argv[0] === 'mkdir' && e.argv[1] !== '-p') {
       const dir = String(e.argv[1])
@@ -1151,6 +1160,82 @@ describe('a run, local CI', () => {
     for (let i = 0; i < 12; i++) await w.clock.advance(TICK)
     await w.clock.advance(5_000)
     expect(w.notifies.some(n => n.includes('took the run over'))).toBe(true)
+  })
+
+  // 1.95.0: the process that drove the run is known to be dead.
+  const TOOK = 'took the run over'
+  function orphaned(on: On, more: { beatAt?: number; ownWorktree?: boolean; owner?: string } = {}) {
+    const other = { on: true, phase: 'run', root: '/repo', sessionId: 'gone-owner', hint: '', round: 1, startedAt: 0, beatAt: more.beatAt ?? 0, remote: 'origin', defaultBranch: 'main', ciMode: 'local', logOffset: 0, started: 1, finished: 1, worktrees: {}, ships: [], fixes: {}, merges: 0, held: 0, queueEmpty: false }
+    const w = world(on, { 'auto:/repo': other, 'beat:/repo': { sessionId: 'gone-owner', at: more.beatAt ?? 0, process: 'p0', pid: '200 7' } })
+    w.processes = { self: '100 5', ...(more.owner !== undefined ? { 200: more.owner } : {}) }
+    w.ownWorktree = more.ownWorktree ?? false
+    w.files.set(GOALS, QUEUE)
+    return { w, took: () => w.notifies.filter(n => n.includes(TOOK)).length, owner: () => (w.store.get('auto:/repo') as { sessionId?: string }).sessionId }
+  }
+  const opened = ($: Engine) => $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const pass = async (w: W, ms: number) => {
+    for (let t = 0; t < ms; t += TICK) await w.clock.advance(TICK)
+  }
+
+  test('a free session in the main checkout takes a run over 3 min after its process died, not before (1.95.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const { w, took, owner } = orphaned(on)
+    await opened($)
+    await pass(w, 2.5 * MIN)
+    expect(owner()).toBe('gone-owner')
+    await pass(w, 1.5 * MIN)
+    await w.clock.advance(5_000)
+    expect(owner()).toBe('me')
+    expect(took()).toBe(1)
+  })
+
+  test('its pid given to another process is no sign of life (1.95.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const { w, owner } = orphaned(on, { owner: '200 99' })
+    await opened($)
+    await pass(w, 4 * MIN)
+    expect(owner()).toBe('me')
+  })
+
+  for (const [who, more] of [['a session in a worktree of its own', { ownWorktree: true }], ['a session beside an owner whose process lives, silent or asleep,', { owner: '200 7' }]] as const) {
+    test(`${who} takes the run only after the 10 min it always waited (1.95.0)`, { timeoutMs: 30_000 }, async ($, on) => {
+      const { w, owner } = orphaned(on, more)
+      await opened($)
+      await pass(w, 9.5 * MIN)
+      expect(owner()).toBe('gone-owner')
+      await pass(w, 1.5 * MIN)
+      expect(owner()).toBe('me')
+    })
+  }
+
+  test('an owner that is opened again, or wakes, before anyone took its run keeps it (1.95.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const { w, took, owner } = orphaned(on)
+    await opened($)
+    await pass(w, 2.5 * MIN)
+    w.processes[300] = '300 9'
+    for (let i = 0; i < 30; i++) {
+      w.store.set('beat:/repo', { sessionId: 'gone-owner', at: w.clock.now(), process: 'p3', pid: '300 9' })
+      await w.clock.advance(TICK)
+    }
+    expect(owner()).toBe('gone-owner')
+    expect(took()).toBe(0)
+  })
+
+  test('a host that slept takes nothing on waking: the owner has a tick of its own first (1.95.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const { w, owner } = orphaned(on, { beatAt: -60 * MIN, owner: '200 7' })
+    await opened($)
+    await pass(w, MIN)
+    w.store.set('beat:/repo', { sessionId: 'gone-owner', at: w.clock.now(), process: 'p0', pid: '200 7' })
+    await pass(w, 2 * MIN)
+    expect(owner()).toBe('gone-owner')
+  })
+
+  test('of two sessions one gets the run: a claim made while this one looked is left alone (1.95.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const { w, took, owner } = orphaned(on)
+    w.whileLooking = () => w.store.set('auto:/repo', { ...(w.store.get('auto:/repo') as object), sessionId: 'rival', beatAt: w.clock.now() })
+    await opened($)
+    await pass(w, 4 * MIN)
+    await w.clock.advance(5_000)
+    expect(owner()).toBe('rival')
+    expect(took()).toBe(0)
   })
 
   test('a run quiet for more than 12 h is only reported, not taken', async ($, on) => {
