@@ -6,20 +6,25 @@ const NAMES = ['goals.md', 'auto-plan.md', 'goal-loop.log'] as const
 type Name = (typeof NAMES)[number]
 const FILE = (root: string, name: Name) => `${root}/.claude/${name}`
 const COPY = (root: string, name: Name) => `${LOCKS(root)}/copies/${name}`
-const WRITTEN_WITHIN_MS = 60_000
+const BEING_WRITTEN = (root: string, name: Name) => `${COPY(root, name)}.writing`
+const SIGNS_OF_LIFE_APART_MS = 60_000
+const ONE_WRITE_TAKES_MS = 5_000
 
 const copied = new Map<string, string>()
 let readyFor: string | undefined
 let copying: Promise<void> = Promise.resolve()
 
-async function makeDurable($: EngineInterface, root: string, path: string, text: string): Promise<boolean> {
+async function writeDurably($: EngineInterface, root: string, path: string, text: string): Promise<boolean> {
   try {
-    await $.fs.write(`${path}.new`, text)
+    await $.fs.write(path, text)
   } catch {
     return false
   }
-  if ((await run($, ['sync', `${path}.new`], root, 30_000)).exitCode !== 0) return false
-  return (await run($, ['mv', '-f', `${path}.new`, path], root, 15_000)).exitCode === 0
+  return (await run($, ['sync', path], root, 30_000)).exitCode === 0
+}
+
+async function makeDurable($: EngineInterface, root: string, path: string, text: string): Promise<boolean> {
+  return (await writeDurably($, root, `${path}.new`, text)) && (await run($, ['mv', '-f', `${path}.new`, path], root, 15_000)).exitCode === 0
 }
 
 async function copyChanged($: EngineInterface, root: string): Promise<void> {
@@ -40,14 +45,26 @@ export function keepCopies($: EngineInterface, root: string): Promise<void> {
   return copying
 }
 
+export async function copyAhead($: EngineInterface, root: string, file: string, text: string): Promise<(written: boolean) => Promise<void>> {
+  const name = NAMES.find(n => FILE(root, n) === file)
+  if (readyFor !== root || name === undefined) return () => Promise.resolve()
+  const ahead = BEING_WRITTEN(root, name)
+  const made = await writeDurably($, root, ahead, text)
+  return async written => {
+    if (made && written) await run($, ['touch', ahead], root, 15_000)
+    await run($, made && written ? ['mv', '-f', ahead, COPY(root, name)] : ['rm', '-f', ahead], root, 15_000)
+    if (made && written) copied.set(COPY(root, name), text)
+    else await keepCopies($, root)
+  }
+}
+
 export type Finding = 'whole' | 'damaged' | 'unclear'
 
-export function damageTo(copy: string, now: string, notWrittenSinceCopied = false): Finding {
+export function damageTo(copy: string, now: string, notWrittenSinceCopied: boolean): Finding {
   if (now.includes('\0')) return 'damaged'
-  if (copy === '' || now === copy) return 'whole'
-  if (now === '') return 'damaged'
-  const endsInsideLine = copy.endsWith('\n') && !now.endsWith('\n')
-  if (copy.startsWith(now)) return endsInsideLine || notWrittenSinceCopied ? 'damaged' : 'unclear'
+  const linesAreGone = now !== copy && copy.startsWith(now)
+  if (linesAreGone) return notWrittenSinceCopied ? 'damaged' : 'unclear'
+  const endsInsideLine = copy.endsWith('\n') && now !== '' && !now.endsWith('\n')
   return endsInsideLine ? 'unclear' : 'whole'
 }
 
@@ -68,6 +85,9 @@ export function wholeLog(copy: string, now: string): string {
   return `${[...had, ...has.filter(l => !known.has(l) && isEntry(l))].join('\n')}\n`
 }
 
+const logDamage = (now: string, whole: string, notWrittenSinceCopied: boolean): Finding =>
+  whole === now ? 'whole' : notWrittenSinceCopied || now.split('\n').some(l => l !== '' && !isEntry(l)) ? 'damaged' : 'unclear'
+
 export function pendingGone(copy: string, now: string): string[] {
   const has = new Set(parseQueue(now).map(i => i.condition))
   return parseQueue(copy).filter(i => i.mark === ' ' && !has.has(i.condition)).map(i => queueLines(copy)[i.line]!)
@@ -75,18 +95,31 @@ export function pendingGone(copy: string, now: string): string[] {
 
 export type PutBack = { name: string; finding: 'damaged' | 'unclear'; copy: string; aside: string; gone: string[] }
 
+type Seen = { root: string; writtenAt: number }
+let logFound: Seen | undefined
+
+export async function noteLogFound($: EngineInterface, root: string): Promise<void> {
+  const at = await $.fs.stat(FILE(root, 'goal-loop.log')).then(s => s.mtimeMs, () => undefined)
+  logFound = at === undefined ? undefined : { root, writtenAt: at }
+}
+
 export async function putBackDamaged($: EngineInterface, root: string, lastSignOfFormerDriver: number): Promise<PutBack[]> {
   const found: PutBack[] = []
   for (const name of NAMES) {
     const path = FILE(root, name)
-    const [copy, now] = [await readText($, COPY(root, name)), await readText($, path)]
-    if (copy === undefined || now === undefined) continue
+    const now = await readText($, path)
     const isLog = name === 'goal-loop.log'
-    const changedAt = (p: string) => $.fs.stat(p).then(s => s.mtimeMs, () => undefined)
-    const [written = Infinity, copiedAt = -Infinity] = [await changedAt(path), await changedAt(COPY(root, name))]
-    const sinceChangedByHand = !isLog && written > lastSignOfFormerDriver + WRITTEN_WITHIN_MS
+    const stat = async (p: string) => $.fs.stat(p).then(s => s.mtimeMs, () => undefined)
+    const written = (isLog && logFound?.root === root ? logFound.writtenAt : await stat(path)) ?? Infinity
+    const ahead = await stat(BEING_WRITTEN(root, name))
+    const cutWhileDriverWrote = ahead !== undefined && written >= ahead && written - ahead < ONE_WRITE_TAKES_MS
+    const copy = await readText($, cutWhileDriverWrote ? BEING_WRITTEN(root, name) : COPY(root, name))
+    if (copy === undefined || now === undefined) continue
+    const notWrittenSinceCopied = cutWhileDriverWrote || written < ((await stat(COPY(root, name))) ?? -Infinity)
+    const writtenAfterTheBreak = written > lastSignOfFormerDriver + SIGNS_OF_LIFE_APART_MS
     const whole = isLog ? wholeLog(copy, now) : copy
-    const finding: Finding = sinceChangedByHand ? 'whole' : isLog ? (whole === now ? 'whole' : 'damaged') : damageTo(copy, now, written < copiedAt)
+    const judged = isLog ? logDamage(now, whole, notWrittenSinceCopied) : damageTo(copy, now, notWrittenSinceCopied)
+    const finding: Finding = judged === 'unclear' && writtenAfterTheBreak ? 'whole' : judged
     if (finding === 'whole') continue
     const aside = `${COPY(root, name)}.damaged`
     if (finding === 'damaged') {
@@ -95,6 +128,7 @@ export async function putBackDamaged($: EngineInterface, root: string, lastSignO
     }
     found.push({ name, finding, copy: COPY(root, name), aside, gone: finding === 'unclear' && name === 'goals.md' ? pendingGone(copy, now) : [] })
   }
+  await run($, ['rm', '-f', ...NAMES.map(n => BEING_WRITTEN(root, n))], root, 15_000)
   return found
 }
 

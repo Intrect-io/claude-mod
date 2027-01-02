@@ -34,7 +34,7 @@ import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Installed, Loaded } from './self'
 import { carry } from './carry'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
-import { keepCopies, putBackDamaged, startCopying } from './copies'
+import { copyAhead, keepCopies, noteLogFound, putBackDamaged, startCopying } from './copies'
 import { heldText, isRunFile, keepLogLine, keepUnwritten, writeHeld } from './unwritten'
 import { endedForNobody, shellOwners, type ShellOwners } from './leftover'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
@@ -647,6 +647,7 @@ async function adoptOrphan($: EngineInterface, r: AutoRecord, prevTickAt: number
   const me = await $.session.id()
   const was = r.sessionId
   const unclaimed = await readRecord($, r.root)
+  await noteLogFound($, r.root)
   if (unclaimed === undefined || unclaimed.sessionId !== was || !unclaimed.on || (await lastBeat($, unclaimed)) !== beat) return false
   adopting = true
   try {
@@ -2927,6 +2928,18 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
   return r
 }
 
+// Of the milestones that should be under way, those whose branch the log does not hold at all: it was cut or cleared.
+function startsGoneFromLog(r: AutoRecord, logText: string): string[] {
+  return Object.keys(r.worktrees).slice(r.finished - r.started).filter(b => !logText.includes(`"branch":${JSON.stringify(b)}`) && !r.ships.some(s => s.branch === b) && !(r.lost ?? []).includes(b))
+}
+
+async function metFromMarks($: EngineInterface, r: AutoRecord, gone: readonly string[]): Promise<boolean> {
+  const done = parseQueue((await readText($, FILES(r.root).queue)) ?? '').filter(i => i.mark === 'x')
+  const met = gone.flatMap(branch => done.filter(i => `${i.note ?? ''},`.includes(` ${branch},`)).map(i => ({ branch, goal: i.condition })))
+  for (const m of met) await appendLog($, r.root, { event: 'met', ...m, reason: 'read from its mark in goals.md: the log does not hold it' })
+  return met.length > 0
+}
+
 // Starts no end will follow are counted finished (1.22.1; ship.ts lostStarts),
 // so a run that two processes once drove at the same time does not sit idle
 // for good with `started` above `finished`: nextOrFinish would never run its
@@ -2945,7 +2958,9 @@ async function settleLost($: EngineInterface, r: AutoRecord): Promise<AutoRecord
   // Read again: a milestone started meanwhile is being built, not lost.
   const current = (await readLoop($, r.root))?.current
   if (current !== undefined) return r
-  const found = lostStarts(logText, Object.keys(r.worktrees), undefined, pending, r.lost ?? [])
+  const gone = startsGoneFromLog(r, logText)
+  if (await metFromMarks($, r, gone)) return r
+  const found = [...lostStarts(logText, Object.keys(r.worktrees), undefined, pending, r.lost ?? []), ...gone]
   if (found.length === 0) return r
   const counted = Math.min(found.length, r.started - r.finished)
   r = { ...r, finished: r.finished + counted, lost: [...(r.lost ?? []), ...found] }
@@ -4084,6 +4099,7 @@ export const register: Register = (on, options) => {
     const root = await repoRoot($, await existingDir($, e.cwd)).catch(() => undefined)
     activeRoot = root
     const r = root === undefined ? undefined : await readRecord($, root)
+    if (r?.on === true) await noteLogFound($, r.root)
     if (r?.on === true && r.phase === 'run' && r.sessionId === (await $.session.id())) await recoverLoop($, r).catch(() => undefined)
     // A run this session owned goes on after a reload; no run draws nothing,
     // which also takes down a piece an earlier load left.
@@ -4239,13 +4255,15 @@ export const register: Register = (on, options) => {
   on('fs.write', async ($, e, next) => {
     const root = activeRoot
     if (root === undefined || e.ifVersion !== undefined || !isRunFile(root, e.path) || !owns(await readRecord($, root).catch(() => undefined))) return next(e)
+    const copyIsWhole = await copyAhead($, root, e.path, e.text)
     try {
       const done = await next(e)
       if (done === undefined || !('deny' in done)) {
-        await keepCopies($, root)
+        await copyIsWhole(true)
         return done
       }
     } catch {}
+    await copyIsWhole(false)
     await keepUnwritten($, root, e.path, e.text)
     return { value: undefined }
   })
@@ -4458,6 +4476,7 @@ export const register: Register = (on, options) => {
     }
     if (refusal === undefined) {
       const ran = await next(e)
+      if (runOn && /\.claude\/(?:auto-plan|goals)\.md/.test(`${input.file_path ?? ''} ${input.command ?? ''}`)) await keepCopies($, r!.root)
       if (input.agentId !== undefined || ran.deny !== undefined || checkIn?.state !== 'waiting') return ran
       const at = await $.clock.now()
       const c = checkIn as CheckIn | undefined

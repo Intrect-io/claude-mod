@@ -5156,16 +5156,19 @@ describe('waits on compute (:: after:, wait_until)', () => {
   const HAD = '- [x] add() returns a+b :: check: python3 -m unittest -q test_add <!-- done -->\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
   const logLine = (e: object) => `${JSON.stringify({ ts: '2027-01-02T00:00:00Z', ...e })}\n`
   const LOGGED = logLine({ event: 'start', goal: 'add() returns a+b', branch: BR1, worktree: WT1 }) + logLine({ event: 'met', goal: 'add() returns a+b', branch: BR1 })
-  async function reopened($: Engine, on: On, files: Record<string, string>, mtimes: Record<string, number> = {}) {
-    const run = { on: true, phase: 'run', root: '/repo', sessionId: 'me', hint: '', round: 1, startedAt: 0, beatAt: 0, remote: 'origin', defaultBranch: 'main', ciMode: 'local', logOffset: 2, started: 1, finished: 1, worktrees: { [BR1]: WT1 }, ships: [{ goal: 'add() returns a+b', headRef: BR1, branch: BR1, state: 'merged', red: 0, since: 0 }], fixes: {}, merges: 1, held: 0, queueEmpty: false }
-    const w = world(on, { 'auto:/repo': run, 'loop:/repo': { repoRoot: '/repo', seq: 1, retries: 0 }, 'beat:/repo': { sessionId: 'me', at: 0, process: 'p0', pid: '200 7' } })
+  async function reopened($: Engine, on: On, files: Record<string, string>, mtimes: Record<string, number> = {}, more: { run?: object; beside?: Record<string, string> } = {}) {
+    const run = { on: true, phase: 'run', root: '/repo', sessionId: 'me', hint: '', round: 1, startedAt: 0, beatAt: 0, remote: 'origin', defaultBranch: 'main', ciMode: 'local', logOffset: 2, started: 1, finished: 1, worktrees: { [BR1]: WT1 }, ships: [{ goal: 'add() returns a+b', headRef: BR1, branch: BR1, state: 'merged', red: 0, since: 0 }], fixes: {}, merges: 1, held: 0, queueEmpty: false, ...more.run }
+    const w = world(on, { 'auto:/repo': run, 'loop:/repo': { repoRoot: '/repo', seq: 2, retries: 0 }, 'beat:/repo': { sessionId: 'me', at: 0, process: 'p0', pid: '200 7' } })
     w.processes = { self: '100 5' }
-    w.mtimes = mtimes
+    // Written, copied, and nothing since: what a cut leaves keeps the time it was written at.
+    w.mtimes = Object.fromEntries(['goals.md', 'auto-plan.md', 'goal-loop.log'].flatMap(n => [[`/repo/.claude/${n}`, -2_000], [`${COPIES}/${n}`, -1_000]]))
+    Object.assign(w.mtimes, mtimes)
     const stood: Record<string, string> = { 'goals.md': HAD, 'auto-plan.md': PLAN, 'goal-loop.log': LOGGED }
     for (const [name, text] of Object.entries(stood)) {
       w.files.set(`${COPIES}/${name}`, text)
       w.files.set(`/repo/.claude/${name}`, files[name] ?? text)
     }
+    for (const [path, text] of Object.entries(more.beside ?? {})) w.files.set(path, text)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await ticks(w, 2)
     return { w, now: (name: string) => w.files.get(`/repo/.claude/${name}`) ?? '', told: w.notifies.filter(n => n.includes('last stood')) }
@@ -5185,6 +5188,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
 
   for (const [what, text, at] of [
     ['a queue the person cut down after the run broke off', '- [ ] mul() returns a*b :: check: true\n', 10 * MIN],
+    ['a queue the person emptied after the run broke off', '', 10 * MIN],
     ['a line the person changed just before', HAD.replace('sub() returns a-b', 'sub() returns b-a'), 0],
   ] as const) {
     test(`${what}: left as it is (1.97.0)`, { timeoutMs: 60_000 }, async ($, on) => {
@@ -5194,15 +5198,71 @@ describe('waits on compute (:: after:, wait_until)', () => {
     })
   }
 
+  for (const [what, name, text] of [
+    ['the queue emptied', 'goals.md', ''],
+    ['the plan cut down in the middle of a line', 'auto-plan.md', PLAN.slice(0, PLAN.indexOf('Deploy:') + 9)],
+    ['the log emptied', 'goal-loop.log', ''],
+    ['its last line taken out of the log', 'goal-loop.log', LOGGED.slice(0, LOGGED.indexOf('\n') + 1)],
+  ] as const) {
+    test(`${what} by hand in the seconds around the break is told and not undone (1.97.0)`, { timeoutMs: 60_000, options: { planReviewMerges: 0, planReviewHours: 0 } }, async ($, on) => {
+      const { now, told } = await reopened($, on, { [name]: text }, { [`/repo/.claude/${name}`]: 1_000 })
+      if (name === 'goal-loop.log') expect(now(name)).not.toContain('"event":"met"')
+      else expect(now(name)).toBe(text)
+      expect(told).toHaveLength(1)
+      expect(told[0]).toContain('it is left as it is')
+    })
+  }
+
+  const SECOND = { started: 2, finished: 1, worktrees: { [BR1]: WT1, [BR2]: WT2 }, continues: false }
+  const BOTH = `${HAD.replace('- [ ] sub()', '- [x] sub()').trimEnd()} <!-- done 2027-01-02T00:00:00Z ${BR2}, 0 failed checks -->\n`
+
+  test('a milestone whose end the log lost lands by its mark in goals.md, once, and no repair is opened (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const { w, now } = await reopened($, on, { 'goals.md': BOTH, 'goal-loop.log': '' }, { [GOALS]: 1_000, [LOG]: 1_000 }, { run: SECOND })
+    await ticks(w, 3)
+    expect(now('goal-loop.log').split('"event":"met"')).toHaveLength(2)
+    expect(w.pushes.filter(p => p.includes('HEAD:main') && p.includes(WT2))).toHaveLength(1)
+    expect(now('goals.md')).not.toContain('The cause of')
+    expect(w.notifies.some(n => n.includes('finished:') || n.includes('the final check passed'))).toBe(true)
+  })
+
+  test('a milestone whose start the log lost, with its line still open, is built again (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const { w } = await reopened($, on, { 'goal-loop.log': '' }, { [LOG]: 1_000 }, { run: SECOND })
+    await ticks(w, 2)
+    expect(w.adds.at(-1)).toContain('sub-returns-a-b')
+  })
+
+  test('a cut in the middle of a write of the run\'s own finds the copy that was made before it (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const { now, told } = await reopened($, on, { 'goals.md': '' }, { [GOALS]: 1_000, [`${COPIES}/goals.md.writing`]: 990 }, { run: SECOND, beside: { [`${COPIES}/goals.md.writing`]: BOTH } })
+    expect(now('goals.md')).toBe(BOTH)
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('is put back')
+  })
+
+  test('a log the person cleared long after the break stays cleared, though the driver writes into it as it loads (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const { now, told } = await reopened($, on, { 'goal-loop.log': '' }, { [LOG]: 10 * MIN })
+    expect(now('goal-loop.log')).not.toContain('"event":"met"')
+    expect(told).toHaveLength(0)
+  })
+
+  test('an edit of the plan or the queue is copied as soon as the tool call is done (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await $.prompt.submit({ text: 'use 64', origin: { kind: 'composer' } } as never)
+    await $.turn.start({ text: 'use 64', turnId: 'person' } as never)
+    w.files.set('/repo/.claude/auto-plan.md', `${PLAN}- 64\n`)
+    await $.tool.call({ tool: 'Bash', command: 'cat .claude/auto-plan.md' } as never)
+    expect(w.files.get(`${COPIES}/auto-plan.md`)).toBe(`${PLAN}- 64\n`)
+  })
+
   test('a file that was not written since it was copied lost its last lines to the cut, and gets them back (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
-    const { now, told } = await reopened($, on, { 'goals.md': HAD.slice(0, HAD.indexOf('\n') + 1) }, { [GOALS]: 1_000, [`${COPIES}/goals.md`]: 2_000 })
+    const { now, told } = await reopened($, on, { 'goals.md': HAD.slice(0, HAD.indexOf('\n') + 1) })
     expect(now('goals.md')).toContain(HAD)
     expect(told).toHaveLength(1)
   })
 
   test('pending lines that the person may have taken out, or a cut may have, are left out and asked about in a plan review before the run ends (1.97.0)', { timeoutMs: 60_000, options: { planReviewMerges: 0, planReviewHours: 0 } }, async ($, on) => {
     const kept = HAD.slice(0, HAD.indexOf('\n') + 1)
-    const { w, now, told } = await reopened($, on, { 'goals.md': kept })
+    const { w, now, told } = await reopened($, on, { 'goals.md': kept }, { [GOALS]: 0 })
     await ticks(w, 6)
     expect(now('goals.md')).toBe(kept)
     expect(told).toHaveLength(1)
@@ -5238,10 +5298,10 @@ describe('waits on compute (:: after:, wait_until)', () => {
 
   test('what counts as damage, and a log made whole again (1.97.0)', () => {
     const copy = 'one\ntwo\nthree\n'
-    const got = ['', 'on', 'one\ntw', 'one\n\0\0', 'one\n', 'one\ntwo\n', copy, 'one\n2\nthree\n', `${copy}four\n`, 'x', 'one\nTWO'].map(now => damageTo(copy, now))
-    expect(got).toEqual(['damaged', 'damaged', 'damaged', 'damaged', 'unclear', 'unclear', 'whole', 'whole', 'whole', 'unclear', 'unclear'])
-    expect(damageTo('', '')).toBe('whole')
-    expect(['one\n', 'one\n2\nthree\n', copy].map(now => damageTo(copy, now, true))).toEqual(['damaged', 'whole', 'whole'])
+    const got = ['', 'on', 'one\ntw', 'one\n', 'one\n\0\0', copy, 'one\n2\nthree\n', `${copy}four\n`, 'x'].map(now => [damageTo(copy, now, true), damageTo(copy, now, false)])
+    const cut = ['damaged', 'unclear'], same = ['whole', 'whole']
+    expect(got).toEqual([cut, cut, cut, cut, ['damaged', 'damaged'], same, same, same, ['unclear', 'unclear']])
+    expect(damageTo('', '', true)).toBe('whole')
     const [a, b, c] = ['{"n":1}', '{"n":2}', '{"n":3}']
     expect(wholeLog(`${a}\n${b}\n`, '')).toBe(`${a}\n${b}\n`)
     expect(wholeLog(`${a}\n${b}\n`, `${a}\n{"n"${c}\n${c}\n`)).toBe(`${a}\n${b}\n${c}\n`)
