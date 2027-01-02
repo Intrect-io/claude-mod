@@ -34,6 +34,7 @@ import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Installed, Loaded } from './self'
 import { carry } from './carry'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
+import { heldText, isRunFile, keepLogLine, keepUnwritten, writeHeld } from './unwritten'
 import { endedForNobody, shellOwners, type ShellOwners } from './leftover'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, headOidOf, parseRuns, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
@@ -184,7 +185,7 @@ async function processToken($: EngineInterface): Promise<string> {
   await $.env.set('AUTO_CLAUDE_PROCESS', made)
   return made
 }
-const EXCLUDES = ['.claude/auto-progress.md', '.claude/auto-plan.md', '.claude/auto-plan.*.md', '.claude/goals.*.md', '.claude/auto-claude.stop', '.claude/auto-claude.stop.cleared', '.claude/auto-claude.on', ...LOOP_EXCLUDES]
+const EXCLUDES = ['.claude/auto-progress.md', '.claude/auto-plan.md', '.claude/auto-plan.*.md', '.claude/goals.*.md', '.claude/auto-claude.stop', '.claude/auto-claude.stop.cleared', '.claude/auto-claude.on', '.claude/auto-claude.room', ...LOOP_EXCLUDES]
 const RELEASE_DENY = '\\bgh\\s+release\\b(?!(?:\\s+(?:-R\\s*|--repo(?:\\s+|=))\\S+)*\\s+(?:view|list|download)(?![\\w-]))'
 export const DENY = ['\\bgh\\s+pr\\s+merge\\b', RELEASE_DENY, '\\bgit\\s+push\\b.*\\bHEAD:(main|master)\\b']
 const DENY_HEADER = '# auto-claude: merging and releases are the driver\'s'
@@ -533,6 +534,8 @@ async function startWanted($: EngineInterface, r: AutoRecord, base: string, stac
   if (await superseded($, r)) return
   const current = await startNext($, r.root, base, r.remote, readyOf(r))
   if (current !== undefined) await noteKickoff($, r.root)
+  const logged = current === undefined || ((await readText($, FILES(r.root).log)) ?? '').includes(`"branch":${JSON.stringify(current.branch)}`)
+  if (!logged) await keepLogLine($, r.root, { event: 'start', goal: current!.condition, worktree: current!.worktree, branch: current!.branch })
   if (current !== undefined && stacked) await writeRecord($, { ...r, onto: { ...r.onto, [current.branch]: tip } })
 }
 
@@ -2719,6 +2722,19 @@ async function leaveOutageOut($: EngineInterface, r: AutoRecord): Promise<AutoRe
   return { ...r, waitedMs: (r.waitedMs ?? 0) + more, movingWaitedMs: (r.movingWaitedMs ?? 0) + more, downTickAt: down ? now : undefined }
 }
 
+let unwritableTold = false
+async function canRecord($: EngineInterface, r: AutoRecord): Promise<boolean> {
+  const got = await writeHeld($, r.root)
+  if ('stillFails' in got) {
+    if (!unwritableTold) await tell($, r, `nothing can be written in ${r.root}/.claude (${got.stillFails.slice(0, 160)}): no milestone starts or lands until it can; what the run has to record is kept`, 'attention')
+    unwritableTold = true
+    return false
+  }
+  if (unwritableTold) await tell($, r, `writing in ${r.root}/.claude works again: the run goes on${got.filesWritten > 0 ? `, and what it had to record is written (${got.filesWritten} file(s))` : ''}`)
+  unwritableTold = false
+  return true
+}
+
 async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<void> {
   if (ticking || activeRoot === undefined) return
   ticking = true
@@ -2747,6 +2763,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
       await stopRun($, r, '.claude/auto-claude.stop appeared')
       return
     }
+    if (!(await canRecord($, r))) return
     const before = r.landedFolders?.length
     r = await removeLanded($, r, 'left by the shell')
     if (r.landedFolders?.length !== before) await writeRecord($, r)
@@ -4195,6 +4212,22 @@ export const register: Register = (on, options) => {
   })
 
   // Where the shell stands, for relative Bash writes (1.22.0).
+  // The engine shows this hook what the plugin writes while it answers another hook (a Stop, a tool call), not what its timers write.
+  on('fs.write', async ($, e, next) => {
+    const root = activeRoot
+    if (root === undefined || e.ifVersion !== undefined || !isRunFile(root, e.path) || !owns(await readRecord($, root).catch(() => undefined))) return next(e)
+    try {
+      const done = await next(e)
+      if (done === undefined || !('deny' in done)) return done
+    } catch {}
+    await keepUnwritten($, root, e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', async ($, e, next) => {
+    const held = activeRoot === undefined || e.as !== 'text' || e.offset !== undefined || e.length !== undefined ? undefined : heldText(activeRoot, e.path)
+    return held === undefined ? next(e) : { value: held }
+  })
+
   on('classic.CwdChanged', async ($, e, next) => {
     const to = (e as { new_cwd?: unknown }).new_cwd
     if (typeof to === 'string' && to.startsWith('/') && (e as { agent_id?: unknown }).agent_id === undefined) {

@@ -587,6 +587,17 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## A run picks up by itself after nothing could be written (1.96.0)
+
+A full disk or a quota that is used up refuses every write for a while. The run lost what it had to record in that time: a milestone that was met stayed open in `goals.md` and had no end in the log, so the run stood still for good. Or a milestone was started, its start could not be marked, and the same one was started again on every tick.
+
+- **Nothing of a milestone's end is lost.** Its mark in `goals.md` and its line in `goal-loop.log`, a wait or a deferral too, are kept when the write fails, in the session and in the plugin's store, and written once writing works again. What someone else wrote into the file meanwhile stays; a file the failed write left cut short is put right.
+- **Nothing starts meanwhile.** Each tick first writes 64 KB beside the run's files and removes them. While that fails, no milestone starts, lands or is checked, so none is built twice.
+- **The person is told once**, with the system's reason, and again when the run goes on.
+- Lines that only inform, such as the token counts, are not kept.
+
+Measured with real sessions whose `.claude` takes no write for 20 s, while a milestone is met, while one lands, while a wait ends, and while the last one is built: 1.95.0 picks up in 0 of 4 (two stand still, two build 8 milestones for 3), 1.96.0 in 4 of 4, and finishes at most 30 s after writing works again. The same where the session dies in that time and is opened again, and where the plugin's store cannot be written either: 4 of 4 each. In the last case a milestone that was met in that time may be judged a second time.
+
 ## A run whose session is gone goes on in the main checkout (1.95.0)
 
 After a reboot not every session may be opened again. A run whose own session was missing stood still for 10 minutes, and then went to whichever session of the repository looked first: once to one that did other work in a worktree of its own, while one in the main checkout stood idle.

@@ -6,6 +6,7 @@ import { deployMerged } from './deploy-run'
 import { cells } from './graph'
 import { endedForNobody, shellOwners } from './leftover'
 import { parseQueue } from './plan'
+import { mergeLog, mergeQueue } from './unwritten'
 
 type On = Parameters<TestBody>[1]
 type Engine = Parameters<TestBody>[0]
@@ -68,6 +69,9 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // The job's process group is gone (killed from outside) while its exit file
     // was never written (1.72.0).
     finalJobDead: false,
+    // Nothing can be written beside the run's files (1.96.0).
+    diskFull: false,
+    onAdd: undefined as (() => void) | undefined,
     // git as it is over a worktree with uncommitted changes: it refuses to remove one.
     keepsFolders: false,
     dirty: '',
@@ -271,6 +275,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
   })
   on('fs.exists', (_, e) => ({ value: exists(e.path) }))
   on('fs.write', (_, e) => {
+    if (w.diskFull && e.path.startsWith('/repo/.claude/')) return { deny: `ENOSPC: no space left on device, write ${e.path}` }
     if (w.unwritable.has(e.path)) return { deny: `EACCES ${e.path}` }
     w.files.set(e.path, e.text)
     w.writes.set(e.path, (w.writes.get(e.path) ?? 0) + 1)
@@ -431,6 +436,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.includes(' rebase --onto') && w.rebaseFails) return ok('', 1, 'CONFLICT (content): Merge conflict in calc.py')
     if (w.keepsFolders && /worktree remove \/repo\/worktrees\/goal-/.test(a)) return ok("fatal: contains modified or untracked files, use --force to delete it", 128)
     if (a.includes('worktree add') && !a.includes('--detach')) {
+      w.onAdd?.()
       w.adds.push(a)
       w.gone.delete(String(e.argv[5]))
     }
@@ -5133,6 +5139,82 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(endedForNobody(then, jobEnded('built'), 3)).toEqual(['built'])
     expect(endedForNobody(then, jobEnded('built'), undefined)).toEqual(['built'])
     expect(endedForNobody(undefined, jobEnded('built'), undefined)).toEqual([])
+  })
+
+  // 1.96.0: a full disk, a quota that is used up.
+  const unwritten = (w: W) => w.store.get('unwritten:/repo') as object | null | undefined
+
+  test('a milestone that ends while nothing can be written is marked, logged and landed once writing works again; nothing starts meanwhile, and the person is told once (1.96.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    w.diskFull = true
+    expect((await meet($, w)).block).toBeUndefined()
+    await ticks(w, 6)
+    expect(w.files.get(GOALS)).toContain('- [ ] add() returns a+b')
+    expect(logCount(w, 'met')).toBe(0)
+    expect(w.adds).toHaveLength(1)
+    expect(w.pushes).toHaveLength(0)
+    expect(w.notifies.filter(n => n.includes('nothing can be written in /repo/.claude') && n.includes('ENOSPC'))).toHaveLength(1)
+    w.diskFull = false
+    await ticks(w, 2)
+    expect(w.files.get(GOALS)).toMatch(/- \[x\] add\(\) returns a\+b .*<!-- done .* goal\/01-add-returns-a-b/)
+    expect(logCount(w, 'met')).toBe(1)
+    expect(w.pushes.some(p => p.includes('HEAD:main'))).toBe(true)
+    expect(w.adds).toHaveLength(2)
+    expect(w.adds.at(-1)).toContain(WT2)
+    expect(w.notifies.filter(n => n.includes('works again: the run goes on, and what it had to record is written (2 file(s))'))).toHaveLength(1)
+    expect(unwritten(w)).toBeNull()
+  })
+
+  test('what could not be written outlives the session: the one that is opened again writes it and lands the milestone (1.96.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const run = { on: true, phase: 'run', root: '/repo', sessionId: 'me', hint: '', round: 1, startedAt: 0, beatAt: 0, remote: 'origin', defaultBranch: 'main', ciMode: 'local', logOffset: 0, started: 0, finished: 0, worktrees: {}, ships: [], fixes: {}, merges: 0, held: 0, queueEmpty: false }
+    const event = (e: object) => `${JSON.stringify({ ts: '2027-01-02T00:00:00Z', goal: 'add() returns a+b', branch: BR1, ...e })}\n`
+    const began = event({ event: 'start', worktree: WT1 })
+    const marked = QUEUE.replace('- [ ] add()', '- [x] add()')
+    const w = world(on, { 'auto:/repo': run, 'loop:/repo': { repoRoot: '/repo', seq: 1, retries: 0 }, 'unwritten:/repo': { [GOALS]: { base: QUEUE, text: marked }, [LOG]: { base: began, text: `${began}${event({ event: 'met' })}` } } })
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE)
+    w.files.set(LOG, began)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await ticks(w, 3)
+    expect(w.files.get(GOALS)).toContain('- [x] add() returns a+b')
+    expect(logCount(w, 'met')).toBe(1)
+    expect(w.pushes.some(p => p.includes('HEAD:main'))).toBe(true)
+    expect(w.adds.at(-1)).toContain('sub-returns-a-b')
+    expect(unwritten(w)).toBeNull()
+  })
+
+  test('a start that could not be logged is logged later, and a wait recorded meanwhile stands (1.96.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    const GO = 'test -f /data/go'
+    w.cmdExit.set(GO, 1)
+    w.onAdd = () => w.unwritable.add(LOG)
+    await planned($, w)
+    expect(w.adds).toHaveLength(1)
+    expect(logCount(w, 'start')).toBe(0)
+    w.onAdd = undefined
+    w.unwritable.delete(LOG)
+    await ticks(w, 1)
+    expect(logCount(w, 'start')).toBe(1)
+    w.diskFull = true
+    expect(String((await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: GO, reason: 'the cache' } as never)).result)).toContain('Wait recorded')
+    await $.classic.Stop(STOP)
+    w.diskFull = false
+    await ticks(w, 2)
+    expect(parseQueue(w.files.get(GOALS)!)[0]).toMatchObject({ mark: ' ', condition: 'add() returns a+b', after: GO })
+    expect(logCount(w, 'waiting')).toBe(1)
+    expect(w.adds.at(-1)).toContain(WT2)
+  })
+
+  test('what was written meanwhile by someone else stands beside what the run kept (1.96.0)', () => {
+    const base = '- [ ] a :: check: t\n- [ ] b :: check: t\n', text = '- [x] a :: check: t <!-- done -->\n- [ ] b :: check: t\n'
+    expect(mergeQueue(base, { base, text })).toBe(text)
+    for (const cut of ['', '- [ ] a', text.slice(0, 20)]) expect(mergeQueue(cut, { base, text })).toBe(text)
+    expect(mergeQueue('- [ ] b2 :: check: u\r\n- [ ] a :: check: t\r\n', { base, text })).toBe('- [ ] b2 :: check: u\r\n- [x] a :: check: t <!-- done -->\r\n')
+    expect(mergeQueue('- [!] a :: check: t\n', { base, text })).toBe('- [!] a :: check: t\n')
+    expect(mergeLog('1\n2\n9\n', { base: '1\n2\n', text: '1\n2\n3\n' })).toBe('1\n2\n9\n3\n')
+    for (const cut of ['', '1\n', '1\n2\n']) expect(mergeLog(cut, { base: '1\n2\n', text: '1\n2\n3\n' })).toBe('1\n2\n3\n')
+    expect(mergeLog('1\n2\n3\n9\n', { base: '1\n2\n', text: '1\n2\n3\n' })).toBe('1\n2\n3\n9\n')
   })
 
   // 1.94.0: Claude Code runs no command while the folder its shell stands in is gone.
