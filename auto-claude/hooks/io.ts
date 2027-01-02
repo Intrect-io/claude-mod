@@ -69,9 +69,19 @@ const PROCESS = 'id=$1; [ -n "$id" ] || id=$PPID; if [ -r "/proc/$id/stat" ]; th
 async function processOf($: EngineInterface, root: string, pid = ''): Promise<string> {
   return (await run($, ['bash', '-c', PROCESS, '_', pid], root, 15_000)).stdout.trim()
 }
+let ownProcess = ''
+export async function thisProcess($: EngineInterface, root: string): Promise<string> {
+  if (ownProcess === '') ownProcess = await processOf($, root)
+  return ownProcess
+}
+export async function processGone($: EngineInterface, root: string, held: string): Promise<boolean> {
+  const pid = /^\d+(?= )/.exec(held)?.[0]
+  if (pid === undefined || (await thisProcess($, root)) === '') return false
+  return (await processOf($, root, pid)) !== held
+}
 async function self($: EngineInterface, root: string): Promise<string> {
   loadId ??= `${await $.clock.now()}-${Math.floor(Math.random() * 1e9)}`
-  const me = await processOf($, root)
+  const me = await thisProcess($, root)
   return me === '' ? '' : `${me}\n${loadId}`
 }
 async function holderOf($: EngineInterface, root: string, dir: string): Promise<Holder> {
@@ -79,12 +89,10 @@ async function holderOf($: EngineInterface, root: string, dir: string): Promise<
   const beingMade = owner === undefined
   if (beingMade) return 'alive'
   const [, held = '', load = ''] = owner.split('\n')
-  const pid = /^\d+(?= )/.exec(held)?.[0]
-  if (pid === undefined) return 'unknown'
   const me = await self($, root)
-  if (me === '') return 'unknown'
+  if (!/^\d+ /.test(held) || me === '') return 'unknown'
   if (me.split('\n')[0] === held) return load === loadId ? 'alive' : 'gone'
-  return (await processOf($, root, pid)) === held ? 'alive' : 'gone'
+  return (await processGone($, root, held)) ? 'gone' : 'alive'
 }
 export const lockPath = (root: string, name: string) => `${LOCKS(root)}/${name}.lock`
 export type Lock = { claim: Claim; token?: string }

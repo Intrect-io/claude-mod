@@ -17,7 +17,7 @@ import type { KeepJob } from './deploy-run'
 import { awaitJob, jobId, jobStop, startJob } from './job'
 import type { JobStep } from './job'
 import { bootstrapRepo } from './bootstrap'
-import { claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, refOf, repoRoot, run, tell, tellFailOpen, tellHere, tellUrgent, unlockDir } from './io'
+import { claimDir, ensureLines, feed, FILES, fetchRemote, LOCAL, LOCKS, lockDir, out, readText, processGone, refOf, repoRoot, run, tell, tellFailOpen, tellHere, tellUrgent, thisProcess, unlockDir } from './io'
 import { DECIDE_MS, offerToken, postOffer, readDecisions, slackActionsOn, TAP_MS } from './decide'
 import type { Decision, WaitWhy } from './decide'
 import { groundOf, SENT_BACK, sendBack } from './caution'
@@ -235,6 +235,10 @@ const MAX_HOLD_STREAK = 2
 // WAIT_PROBE_MS; `:: alive:` failing this many polls in a row means the job
 // it waits for died.
 const WAIT_POLL_MS = 3 * 60_000
+const FIRST_TICK_AFTER_LOAD_MS = 2_000
+const JUST_UNDER_A_TICK_MS = 25_000
+const LOOK_PAUSE_PER_COST = 10
+const WAIT_LOOKS_AT_ONCE = 4
 const WAIT_PROBE_MS = 30_000
 // A final check that failed while CI still ran on the merged head is not a
 // failed round: CI is asked again this often, for at most this long, and the
@@ -547,7 +551,7 @@ async function pulse($: EngineInterface): Promise<void> {
       const proc = await processToken($)
       const by = beatProcess(await $.store.get(BEAT(r.root)).catch(() => undefined))
       if (by !== undefined && by !== proc) return
-      await $.store.set(BEAT(r.root), { sessionId: me, at: now, process: proc })
+      await $.store.set(BEAT(r.root), { sessionId: me, at: now, process: proc, pid: await thisProcess($, r.root) })
     }
     // The piece is redrawn between ticks too: its ages move, and a quiet session shows.
     if (r?.on === true && r.sessionId === me && r.root === activeRoot) await show($, r)
@@ -578,12 +582,13 @@ let asideTold: string | undefined
 
 async function drives($: EngineInterface, r: AutoRecord): Promise<boolean> {
   const proc = await processToken($)
-  const beat = (await $.store.get(BEAT(r.root)).catch(() => undefined)) as { sessionId?: unknown; at?: unknown } | undefined
+  const beat = (await $.store.get(BEAT(r.root)).catch(() => undefined)) as { sessionId?: unknown; at?: unknown; pid?: unknown } | undefined
   const by = beatProcess(beat)
   const now = await $.clock.now()
   if (by === proc) return true
   const fresh = beat?.sessionId === r.sessionId && typeof beat?.at === 'number' && now - beat.at < processGoneMs()
-  if (by !== undefined && fresh) {
+  const gone = typeof beat?.pid === 'string' && (beat.pid === (await thisProcess($, r.root)) || (await processGone($, r.root, beat.pid)))
+  if (by !== undefined && fresh && !gone) {
     if (asideTold !== by) {
       asideTold = by
       await tell($, r, 'another Claude Code process of this session drives the run, so this one stands aside (close one of them; this one takes over once the other is gone)', 'attention')
@@ -591,7 +596,7 @@ async function drives($: EngineInterface, r: AutoRecord): Promise<boolean> {
     return false
   }
   asideTold = undefined
-  await $.store.set(BEAT(r.root), { sessionId: r.sessionId, at: now, process: proc })
+  await $.store.set(BEAT(r.root), { sessionId: r.sessionId, at: now, process: proc, pid: await thisProcess($, r.root) })
   return true
 }
 
@@ -2053,6 +2058,7 @@ function readyOf(r: Pick<AutoRecord, 'waits'>): (item: QueueItem) => boolean {
 // build, so a run never ends, or sits stopped, while compute it waits for is
 // still running. A wait that looks dead (alive failing) or late (past its
 // `within`) goes to the model once; past twice its `within` it is blocked.
+let freshLoad = false
 async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
   if (r.phase !== 'run') return r
   const now = await $.clock.now()
@@ -2065,24 +2071,47 @@ async function pollWaits($: EngineInterface, r: AutoRecord): Promise<AutoRecord>
   const waits: Record<string, WaitState> = {}
   const landing = bringsLanding(parseQueue(queueText), building, unfinished(r.ships).length > 0 || r.ships.some(i => i.state === 'awaiting-human'))
   let blocked = 0
-  let fetched = false
   // Decisions tapped on Slack for the offers whose line is polled now (one Worker call).
-  const due = (item: QueueItem) => now - (old[item.condition]?.checkedAt ?? 0) >= WAIT_POLL_MS
+  const priorOf = (item: QueueItem): WaitState => {
+    const prior = old[item.condition]
+    const key = waitKey(item)
+    return prior !== undefined && (prior.key === undefined || prior.key === key) ? { ...prior, key } : { since: now, key }
+  }
+  const due = (item: QueueItem) => now - (priorOf(item).checkedAt ?? 0) >= WAIT_POLL_MS
+  const lookDue = (item: QueueItem) => {
+    const w = priorOf(item)
+    return building === undefined && (freshLoad || now - (w.lookedAt ?? w.checkedAt ?? 0) >= Math.max(JUST_UNDER_A_TICK_MS, LOOK_PAUSE_PER_COST * (w.lookMs ?? 0)))
+  }
+  const asked = items.filter(i => priorOf(i).ok !== true && (due(i) || lookDue(i)))
+  freshLoad = false
+  const ofRemote = (item: QueueItem) => r.remote !== LOCAL && item.after!.includes(`${r.remote}/`)
+  let fetchMs = 0
+  if (asked.some(ofRemote)) {
+    const from = await $.clock.now()
+    await fetchRemote($, r, r.root)
+    fetchMs = (await $.clock.now()) - from
+  }
+  const answers = new Map<string, { ran: Run; ms: number }>()
+  const askNext = async (left: QueueItem[]): Promise<void> => {
+    for (let item = left.shift(); item !== undefined; item = left.shift()) {
+      const from = await $.clock.now()
+      const ran = await run($, ['bash', '-lc', item.after!], r.root, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
+      answers.set(item.condition, { ran, ms: (await $.clock.now()) - from + (ofRemote(item) ? fetchMs : 0) })
+    }
+  }
+  const left = [...asked]
+  await Promise.all(Array.from({ length: WAIT_LOOKS_AT_ONCE }, () => askNext(left)))
   const tokens = items.filter(due).flatMap(item => (old[item.condition]?.pending !== undefined ? [old[item.condition]!.pending!.token] : []))
   const decisions = tokens.length > 0 ? await readDecisions($, r.root, tokens) : {}
   for (const item of items) {
     const after = item.after!
-    const key = waitKey(item)
-    const prior = old[item.condition]
-    let w: WaitState = prior !== undefined && (prior.key === undefined || prior.key === key) ? { ...prior, key } : { since: now, key }
+    let w = priorOf(item)
     if (unread.has(item.condition)) w = { ...w, askedDead: false, askedLate: false, askedStalled: false, askedBroken: false, anomalyOut: undefined }
-    if (w.ok !== true && now - (w.checkedAt ?? 0) >= WAIT_POLL_MS) {
-      // A wait on what reached the remote (`git cat-file -e origin/main:x`) sees it fetched.
-      if (!fetched && r.remote !== LOCAL && after.includes(`${r.remote}/`)) {
-        await fetchRemote($, r, r.root)
-        fetched = true
-      }
-      const ran = await run($, ['bash', '-lc', after], r.root, WAIT_PROBE_MS).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
+    const answer = answers.get(item.condition)
+    if (answer !== undefined) w = { ...w, lookedAt: now, lookMs: answer.ms }
+    const onlyLooked = answer !== undefined && !due(item) && answer.ran.exitCode !== 0
+    if (answer !== undefined && !onlyLooked) {
+      const ran = answer.ran
       const lost = down ? now - Math.max(w.checkedAt ?? w.since, watch.outage?.since ?? now) : 0
       w = { ...w, checkedAt: now, ...(lost > 0 ? { clockAt: (w.clockAt ?? w.since) + lost } : {}) }
       if (ran.exitCode === 0) {
@@ -3177,7 +3206,8 @@ async function waitLines($: EngineInterface, r: AutoRecord, queue: readonly Queu
       const w = r.waits?.[i.condition]
       if (w === undefined) return `- waiting: ${i.condition.slice(0, 60)} on \`${i.after!.slice(0, 80)}\` (not polled yet)`
       if (w.ok === true) return `- wait over: ${i.condition.slice(0, 60)} (starts next)`
-      const checked = w.checkedAt !== undefined ? `, last poll ${Math.round((now - w.checkedAt) / 60_000)} min ago` : ''
+      const polledAt = w.lookedAt ?? w.checkedAt
+      const checked = polledAt !== undefined ? `, last poll ${Math.round((now - polledAt) / 60_000)} min ago` : ''
       const progress = w.progressOut !== undefined && w.progressAt !== undefined ? ` · ${w.progressOut.slice(0, 80)} (${Math.round((now - w.progressAt) / 60_000)} min ago${(w.progressSame ?? 0) > 0 ? `, unchanged ${w.progressSame}x` : ''})` : ''
       const offered = w.pending !== undefined ? ` · asked on Slack ${Math.round((now - w.pending.at) / 60_000)} min ago (${w.pending.why})` : ''
       return `- waiting ${hours(now - w.since)}: ${i.condition.slice(0, 60)} on \`${i.after!.slice(0, 80)}\`${checked}${(w.aliveFails ?? 0) > 0 ? `, alive failing ${w.aliveFails}x` : ''}${progress}${offered}`
@@ -3913,6 +3943,7 @@ export const register: Register = (on, options) => {
     planSeen = undefined
     updateHeld = undefined
     kickoffSent = undefined
+    freshLoad = true
     checkIn = parseCheck(await $.store.get(CHECK(await $.session.id())).catch(() => undefined))
     Object.assign(watch, { outage: await keptOutage($), lastTurnStartAt: undefined, turnActive: false, turnSince: undefined, lastToolAt: undefined, lastMainToolAt: undefined, lastTurnEndAt: undefined, judging: false, retryUntil: 0, backgroundSince: undefined, loadedAt: await $.clock.now() })
     // A reload while a workflow runs: the session still waits on it.
@@ -3938,6 +3969,7 @@ export const register: Register = (on, options) => {
       void pulse($)
       void tick($, caps, pollMs)
     })
+    if (r?.on === true && r.sessionId === (await $.session.id())) $.clock.after(FIRST_TICK_AFTER_LOAD_MS, () => void tick($, caps, pollMs))
     return started
   })
 

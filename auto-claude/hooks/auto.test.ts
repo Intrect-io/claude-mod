@@ -123,6 +123,13 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // file system makes them; undefined: every mkdir succeeds. Opt-in, as `gh pr create` names
     // every PR #7 here and the landed claim would read a second #7 as landed already.
     dirs: undefined as Set<string> | undefined,
+    // The processes of the host by pid, each with what it began at (1.90.0); `self` is the session's.
+    processes: {} as Record<string, string>,
+    // How long a `bash -lc <command>` takes on the clock, and how many of them ran at once at most.
+    cmdTakes: new Map<string, number>(),
+    cmdsNow: 0,
+    later: [] as Array<{ at: number; go: () => void }>,
+    cmdsAtOnce: 0,
     // How the next check jobs end (1.89.0): an exit, 'hangs' (its files appear when a test writes
     // them), or 'dies' without an exit. None left: as the check does.
     checkJob: [] as Array<number | 'hangs' | 'dies'>,
@@ -481,6 +488,20 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('scan-tool')) {
       const s = cwd.endsWith('/worktrees/auto-scan-base') ? w.scanBase : w.scanHead
       return ok(s.out, s.code)
+    }
+    if (e.argv[0] === 'bash' && String(e.argv[2]).startsWith('id=$1;')) {
+      const pid = String(e.argv[4]) === '' ? 'self' : String(e.argv[4])
+      return ok(w.processes[pid] ?? '', w.processes[pid] === undefined ? 1 : 0)
+    }
+    const takes = e.argv[0] === 'bash' ? w.cmdTakes.get(String(e.argv[2])) : undefined
+    if (takes !== undefined) {
+      w.cmdsAtOnce = Math.max(w.cmdsAtOnce, ++w.cmdsNow)
+      return new Promise(resolve => {
+        w.later.push({ at: w.clock.now() + takes, go: () => {
+          w.cmdsNow--
+          resolve(ok('', w.cmdExit.get(String(e.argv[2])) ?? 0))
+        } })
+      })
     }
     if (e.argv[0] === 'bash' && w.cmdExit.has(String(e.argv[2]))) return ok(w.cmdOut.get(String(e.argv[2])) ?? '', w.cmdExit.get(String(e.argv[2]))!)
     if (e.argv[0] === 'bash') return ok('', cwd.endsWith('/worktrees/auto-verify') && w.freshExit !== undefined ? w.freshExit : w.checkExit)
@@ -4058,6 +4079,95 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(w.notifies.at(-1)).toContain('finished: the final check passed after 1 round(s). 2 merged, 0 held')
   })
 
+  // 1.90.0: how soon a wait that is over is seen.
+  const asks = (w: W, after = AFTER) => w.runs.filter(r => r === `bash -lc ${after}`).length
+  async function waiting($: Engine, w: W, queue = WAITQ) {
+    w.cmdExit.set(AFTER, 1)
+    w.cmdExit.set(ALIVE, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, queue)
+    await ready($)
+    await w.clock.advance(1_200)
+  }
+  // Moves the clock a second at a time, so commands that take time end on it.
+  const run = async (w: W, ms: number) => {
+    for (let i = 0; i < ms; i += 1_000) {
+      await w.clock.advance(1_000)
+      for (const l of w.later.filter(x => x.at <= w.clock.now())) {
+        w.later.splice(w.later.indexOf(l), 1)
+        l.go()
+      }
+      for (let k = 0; k < 50; k++) await Promise.resolve()
+    }
+  }
+
+  test('a condition that is cheap to ask is asked on every tick while nothing is built, and every 3 min while something is (1.90.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    let before = asks(w)
+    await turnStart($)
+    for (let i = 0; i < 12; i++) await w.clock.advance(TICK)
+    expect(asks(w) - before).toBe(2)
+    await turnEnd($)
+    await meet($, w)
+    before = asks(w)
+    for (let i = 0; i < 12; i++) await w.clock.advance(TICK)
+    expect(asks(w) - before).toBeGreaterThanOrEqual(11)
+    w.cmdExit.set(AFTER, 0)
+    await w.clock.advance(TICK)
+    await w.clock.advance(200)
+    expect(w.adds.at(-1)).toContain('goal-02-record-the-cache')
+  })
+
+  test('the sign that a job lives is looked at every 3 min as before: two misses in a row are not one minute apart (1.90.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    await meet($, w)
+    await w.clock.advance(3 * MIN)
+    const before = asks(w, ALIVE)
+    w.cmdExit.set(ALIVE, 1)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(asks(w, ALIVE) - before).toBe(1)
+    expect(w.prompts.some(p => p.includes('looks dead'))).toBe(false)
+    await w.clock.advance(3 * MIN + TICK)
+    expect(w.prompts.some(p => p.includes('looks dead'))).toBe(true)
+  })
+
+  test('a condition that takes 12 s is asked every 2 min beside its poll, and eight of them are asked four at a time beside a cheap one (1.90.0)', { timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    const slow = Array.from({ length: 8 }, (_, i) => `ssh box test -f done-${i}`)
+    for (const s of slow) {
+      w.cmdExit.set(s, 1)
+      w.cmdTakes.set(s, 12_000)
+    }
+    await waiting($, w, WAITQ + slow.map((s, i) => `- [ ] slow line ${i} :: check: true :: after: ${s}\n`).join(''))
+    await run(w, 30_000)
+    await meet($, w)
+    await run(w, 4 * 60_000)
+    const before = asks(w, slow[0])
+    await run(w, 12 * 60_000)
+    expect(w.cmdsAtOnce).toBe(4)
+    expect(asks(w, slow[0]) - before).toBeGreaterThanOrEqual(5)
+    expect(asks(w, slow[0]) - before).toBeLessThanOrEqual(8)
+    w.cmdExit.set(AFTER, 0)
+    await run(w, 60_000)
+    expect(w.adds.at(-1)).toContain('goal-02-record-the-cache')
+  })
+
+  test('a session that is opened again looks within seconds, whenever it looked last (1.90.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    await waiting($, w)
+    await meet($, w)
+    await w.clock.advance(2 * TICK)
+    w.cmdExit.set(AFTER, 0)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await w.clock.advance(2_500)
+    await w.clock.advance(200)
+    expect(w.adds.at(-1)).toContain('goal-02-record-the-cache')
+  })
+
   test('the time cap leaves the waiting out: a run that waits 6 h is not stopped at 3 h', { timeoutMs: 300_000, options: { ciPollSec: 120, maxHours: 3 } }, async ($, on) => {
     const w = world(on)
     w.cmdExit.set(AFTER, 1)
@@ -6398,6 +6508,28 @@ describe('one landing, one deploy at a time (1.20.4)', () => {
     for (let i = 0; i < 5; i++) await w.clock.advance(TICK)
     expect(w.merged).toHaveLength(1)
     expect(((w.store.get('beat:/repo')) as { process?: string }).process).toBe('p1')
+  })
+
+  test('a session opened again drives at once when the process that drove is gone, and stands aside while it lives (1.90.0)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on)
+    w.processes = { self: '100 5', 200: '200 7' }
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await planned($, w)
+    await meet($, w)
+    w.checks = '[{"bucket":"pass"}]'
+    const beat = () => w.store.get('beat:/repo') as { process?: string; pid?: string }
+    expect(beat()).toMatchObject({ process: 'p1', pid: '100 5' })
+    w.store.set('beat:/repo', { sessionId: 'me', at: w.clock.now(), process: 'p0', pid: '200 7' })
+    await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(0)
+    expect(beat().process).toBe('p0')
+    // Its pid belongs to another process by now.
+    w.processes[200] = '200 99'
+    w.store.set('beat:/repo', { sessionId: 'me', at: w.clock.now(), process: 'p0', pid: '200 7' })
+    await w.clock.advance(TICK)
+    expect(beat()).toMatchObject({ process: 'p1', pid: '100 5' })
+    expect(w.merged).toHaveLength(1)
   })
 
   // deployMerged on a host of its own: atomic mkdir, a deploy command that answers when let
