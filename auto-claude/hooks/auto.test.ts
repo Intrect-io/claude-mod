@@ -5392,6 +5392,15 @@ describe('always on (standby)', () => {
     expect((await cmd($, 'status')).text).toContain('phase standby')
   })
 
+  test('a line that cannot be read wakes a run that stands by, and is asked for in a plan review (1.92.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await standing($, w)
+    w.files.set(GOALS, `${w.files.get(GOALS)}[ ] div() returns a/b\n`)
+    for (let i = 0; i < 8; i++) await w.clock.advance(TICK)
+    expect(w.notifies.some(n => n.includes('woke for [ ] div() returns a/b: cycle 1 starts'))).toBe(true)
+    expect(w.prompts.at(-1)).toContain('[auto-claude] Plan review: 1 line(s) of goals.md cannot be read')
+  })
+
   test('stop and resume in standby; standby turns a finished run always on', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
@@ -7770,6 +7779,90 @@ describe('plan review (1.27.0)', () => {
     await w.clock.advance(TICK)
     expect(reviewPrompts(w)).toHaveLength(1)
     expect(w.adds.some(a => a.includes(WT2))).toBe(false)
+  })
+
+  // 1.92.0: a line of goals.md that looks like a milestone and cannot be read.
+  const ODD = '- [?] div() returns a/b :: check: python3 -m unittest -q test_div'
+  const noReviews = { timeoutMs: 60_000, options: { planReviewMerges: 0, planReviewHours: 0 } }
+  const addOdd = (w: W) => w.files.set(GOALS, `${w.files.get(GOALS)}${ODD}\n`)
+  const ticks = async (w: W, n: number) => {
+    for (let i = 0; i < n; i++) await w.clock.advance(TICK)
+  }
+
+  test('a line that cannot be read is asked for in a plan review before the next milestone, and built once it is put right (1.92.0)', noReviews, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    addOdd(w)
+    await meet($, w)
+    await turnEnd($)
+    await ticks(w, 2)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    expect(reviewPrompts(w)[0]).toContain('1 line(s) of goals.md cannot be read')
+    expect(reviewPrompts(w)[0]).toContain(`> ${ODD}`)
+    expect(w.adds.some(a => a.includes(WT2))).toBe(false)
+    expect(String((await ready($)).result)).toContain(`cannot be read; write it as`)
+    w.files.set(GOALS, w.files.get(GOALS)!.replace('[?]', '[ ]'))
+    expect(String((await ready($)).result)).toContain('Plan review accepted: 2 milestone(s) pending')
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await turnEnd($)
+    await ticks(w, 1)
+    expect(w.adds.at(-1)).toContain('div-returns-a-b')
+    expect(reviewPrompts(w)).toHaveLength(1)
+  })
+
+  test('a line that comes last, or while the final check runs, keeps the run from finishing without it (1.92.0)', noReviews, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    await turnEnd($)
+    for (let i = 0; i < 6 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    expect(w.finalJobStarts).toBe(1)
+    addOdd(w)
+    w.finalJobExit = 0
+    w.files.set('/repo/worktrees/auto-final.job/exit', '0\n')
+    await ticks(w, 4)
+    expect(w.notifies.some(n => n.includes('finished:'))).toBe(false)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    w.files.set(GOALS, w.files.get(GOALS)!.replace('- [?] div', 'not now: div'))
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    await ticks(w, 4)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed')
+    expect(w.notifies.at(-1)).not.toContain('cannot be read')
+  })
+
+  test('a readable line added while the final check runs is built before the run finishes (1.92.0)', noReviews, async ($, on) => {
+    const w = world(on)
+    w.finalJobExit = null
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    await meet($, w)
+    for (let i = 0; i < 6 && w.finalJobStarts === 0; i++) await w.clock.advance(TICK)
+    w.files.set(GOALS, `${w.files.get(GOALS)}${ODD.replace('[?]', '[ ]')}\n`)
+    w.finalJobExit = 0
+    w.files.set('/repo/worktrees/auto-final.job/exit', '0\n')
+    await ticks(w, 3)
+    expect(w.notifies.some(n => n.includes('finished:'))).toBe(false)
+    expect(w.adds.at(-1)).toContain('div-returns-a-b')
+  })
+
+  test('a review that never puts the line right is not asked for again, and the end of the run names the line (1.92.0)', { ...noReviews, timeoutMs: 120_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    await w.clock.advance(TICK)
+    addOdd(w)
+    await meet($, w)
+    await turnEnd($)
+    for (let i = 0; i < 400 && !w.notifies.some(n => n.includes('finished:')); i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    expect(w.notifies.some(n => n.includes('the plan review was not accepted') && n.includes(ODD.slice(0, 60)))).toBe(true)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed')
+    expect(w.notifies.at(-1)).toContain(`1 line(s) of goals.md cannot be read and were not built: "${ODD.slice(0, 60)}`)
   })
 
   // artifact-meter, 2026-12-15 (~/.cache/auto-claude/problems-20261215/): the run began with this scan, which

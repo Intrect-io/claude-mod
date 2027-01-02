@@ -25,7 +25,7 @@ import { groundOf, OWN_RULE, PLAN_RULES, REVIEW_RULES, SENT_BACK, sendBack } fro
 import { driverLine, inLine } from './driver-line'
 import { edited, isWord, openedBy, planEditError, queueEditError, wasRead } from './person-edit'
 import { ADVISOR_RULE, AMBITION_LADDER, deployFixLine, deployOf, finalCheckOf, fixLine, goalSection, kickoffText, POLICY, replanText, reviewChanges, reviewDue, reviewSnapshot, reviewText, validatePlan, worktreeRefs } from './plan'
-import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, waitingItems } from './queue'
+import { markItem, nextPending, parseDuration, parseQueue, requeueItem, slugify, summarize, unreadableLines, waitingItems } from './queue'
 import { issueCandidates } from './agent'
 import { age, liveLabel } from './live'
 import type { LiveFacts } from './live'
@@ -551,6 +551,57 @@ describe('queue', () => {
     expect(nextPending(items)?.condition).toBe('plain goal without check')
     expect(nextPending(parseQueue('- [ ] milestone 3 :: check: x\n- [ ] fix PR #2 :: check: y :: base: goal/02-b\n'))?.condition).toBe('fix PR #2')
     expect(markItem(QUEUE_DOC, 'nope', '!', 'x')).toBe(QUEUE_DOC)
+  })
+
+  const WRITTEN = ['- [ ] a :: check: t', '* [ ] a :: check: t', '+ [ ] a :: check: t', '• [ ] a :: check: t', '– [ ] a :: check: t', '1. [ ] a :: check: t', '12) [ ] a :: check: t', '-[ ]a :: check: t', '-   [  ]   a   ::   check:   t', '\t-\t[ ]\ta\t:: check:\tt\t', '-\u00a0[\u00a0]\u00a0a\u00a0:: check:\u00a0t', '- [] a ::check: t', '- [ ] a:: Check: t', '\ufeff- [ ] a :: check: t', '-\u200b [ ] \u200ba :: check: t', '　- [ ] a :: check: t']
+
+  test('a milestone is read as it was meant, whatever its bullet, its spaces and its line end (1.92.0)', () => {
+    for (const raw of WRITTEN) for (const end of ['\n', '\r\n', '\r', '\u2028']) {
+      const text = `# queue${end}${raw}${end}- [x] b :: check: u${end}`
+      expect([raw, end, parseQueue(text)]).toEqual([raw, end, [{ line: 1, mark: ' ', condition: 'a', check: 't', note: undefined }, { line: 2, mark: 'x', condition: 'b', check: 'u', note: undefined }]])
+      expect(unreadableLines(text)).toEqual([])
+    }
+    expect(parseQueue('* [X ] a\n1) [ ! ] b').map(i => i.mark)).toEqual(['x', '!'])
+    const waits = '+ [ ] a  ::check: t ::after: test -f x\u00a0:: Alive: pgrep y :: within:2h ::  every: 5m ::base: goal/01-a\r\n'
+    expect(parseQueue(waits)[0]).toMatchObject({ condition: 'a', check: 't', after: 'test -f x', alive: 'pgrep y', withinMs: 7_200_000, everyMs: 300_000, base: 'goal/01-a' })
+    expect(parseQueue('- [ ] std::check: is gone :: check: grep -q a::base: f')[0]).toMatchObject({ condition: 'std::check: is gone', check: 'grep -q a::base: f' })
+  })
+
+  test('marking, putting back and tagging a line change that line only, and in it nothing but what they say (1.92.0)', () => {
+    for (const raw of WRITTEN) for (const end of ['\n', '\r\n', '\r']) {
+      const text = `\ufeff# queue${end}- [ ] z${end}\n${raw}${end}  a note  ${end}* [ ] b :: check: u`
+      const around = (after: string) => [after.startsWith(text.slice(0, text.indexOf(raw))), after.endsWith(text.slice(text.indexOf(raw) + raw.length))]
+      const marked = markItem(text, 'a', 'x', 'done')
+      expect([raw, around(marked)]).toEqual([raw, [true, true]])
+      expect(marked.length - text.length).toBe(' <!-- done -->'.length + 3 - raw.match(/\[[^\]]*\]/)![0].length)
+      expect(parseQueue(marked).map(i => [i.mark, i.condition, i.check])).toEqual([[' ', 'z', undefined], ['x', 'a', 't'], [' ', 'b', 'u']])
+      const back = requeueItem(text, 'a', { after: 'test -f x' }, 'goal/01-a', 'waits')
+      expect(around(back)).toEqual([true, true])
+      expect(parseQueue(back)[1]).toMatchObject({ mark: ' ', condition: 'a', check: 't', after: 'test -f x', base: 'goal/01-a', note: 'waits' })
+      const tagged = tagLine(text, parseQueue(text)[1]!.line, 'AX-7')
+      expect(around(tagged)).toEqual([true, true])
+      expect(parseQueue(tagged)[1]).toMatchObject({ condition: '[AX-7] a', check: 't' })
+    }
+  })
+
+  test('a line that looks like a milestone and cannot be read is refused by name; text stays text (1.92.0)', () => {
+    const odd = ['- [-] a', '- [~] a :: check: t', '* [✓] a', '- [ ] :: check: t', '- a :: check: t', '2. a ::check: t', '[ ] a', '[] a :: check: t', '[x] a :: check: t', '☐ a', '- ☐ a', '- ［ ］ a', '- [done] a :: check: t', '- (x) a :: check: t', '- [ ](a) :: check: t']
+    for (const line of odd) {
+      const verdict = validatePlan(PLAN, `- [ ] one :: check: t\r\n${line}\r\n- [ ] two :: check: t\r\n`, false)
+      expect([line, verdict.ok ? '' : verdict.errors.join('\n')]).toEqual([line, expect.stringContaining(`cannot be read; write it as "- [ ] <end state> :: check: <command>" on one line, or as plain text without bullet and box if it is no milestone: "${line}"`)])
+    }
+    expect(unreadableLines('- [ ] a long one\n  that goes on :: check: t\n')).toEqual(['that goes on :: check: t'])
+    expect(unreadableLines('- [ ] a :: check: t\n  :: after: test -f x\n')).toEqual([':: after: test -f x'])
+    for (const [first, next] of [['- [ ] a ::', 'check: t'], ['- [ ] a :: check: t &&', 'u'], ['- [ ] a :: check: t \\', '-q'], ["- [ ] a :: check: bash -c 't", "u'"], ['- [ ] a :: check: t :: after:', 'test -f x'], ['- [ ] a :: check: t', '-q :: after: test -f x']] as const) {
+      expect([first, unreadableLines(`${first}\n  ${next}\n- [ ] b :: check: t\n`)]).toEqual([first, [next]])
+      expect([first, unreadableLines(`${first} x'\n\n  ${next}\n`).includes('')]).toEqual([first, false])
+    }
+    expect(unreadableLines("- [ ] a's b :: check: grep \"it's\" f\n  a note, and more\n- [x] c :: check: t &&\n  a note\n")).toEqual([])
+    const text = ['', '# Queue', '`[ ]` pending', '[ ] pending, [x] done, [!] blocked', 'plain text [ ] with a box', 'RETIRED: a :: check: t', 'Format: <end state> :: check: <command>', '- write `- [ ] a :: check: t` here', '- each line is <end state> :: check: <command>', '- a bullet', '- [a link](http://x)', '- [x](http://x) is a link', '- [1] a source', '[x]: http://x', '- [AX-12] is done', '1. a step', '- [ ]', '---', '```', '<!-- - [-] old :: check: t -->', '<!--', '- [-] old', '-->', 'std::check: x']
+    for (const line of text) expect([line, unreadableLines(line === '-->' ? '' : line)]).toEqual([line, line === '- [-] old' ? [line] : []])
+    expect(unreadableLines(text.join('\r\n'))).toEqual([])
+    expect(parseQueue(text.join('\r\n')).length).toBe(0)
+    expect(validatePlan(PLAN, `${text.join('\n')}\n- [ ] one :: check: t\n`, false).ok).toBe(true)
   })
 
   test('slugify keeps ascii words and falls back to "goal"; seq starts above the branches there are', async () => {
@@ -2863,6 +2914,10 @@ describe('the person edits the plan (1.80.0)', () => {
     expect(e(`${Q}- [ ] d :: check: false\n`)).toContain('two lines say the same')
     expect(e(`${Q}- [x] z :: check: true\n`)).toContain('not marked done')
     expect(e('')).toBeDefined()
+    // A line nobody can read may be put right, in a file with any line end; another such line may not come (1.92.0).
+    const ODD = `${Q}- [?] z :: check: true\n`.replace(/\n/g, '\r\n')
+    expect(queueEditError(ODD, ODD.replace('[?]', '[ ]'), ['c'])).toBeUndefined()
+    expect(queueEditError(ODD, ODD.replace('- [ ] d', '- [?] d'), ['c'])).toContain('only pending lines')
   })
   test('in the plan only ## Decisions changes, wherever the section stands', () => {
     const P1 = '## Goal\ng\n\nFinal check: `x`\n\n## Decisions\n- a\n\n## Result\nr\n'

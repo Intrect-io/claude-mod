@@ -37,7 +37,7 @@ import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCa
 import { endedForNobody, shellOwners, type ShellOwners } from './leftover'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, headOidOf, parseRuns, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
-import { markItem, nextPending, waitingItems } from './queue'
+import { markItem, nextPending, unreadableLines, waitingItems } from './queue'
 import { BUILTIN_PROTECTED, classifyDiff, diffAction, judgeDiffText, parseNameStatus, parseProtected, protectedHits, restorePlan } from './verify'
 import { judgeDiff } from './evaluator'
 import { drillViewFor } from './drill'
@@ -788,7 +788,7 @@ async function stopRun($: EngineInterface, r: AutoRecord, why: string, phase: 's
   // The log is where a run's history is read back; its end was missing there.
   await logTokens($, r, undefined)
   await appendLog($, r.root, { event: `run-${phase}`, reason: why })
-  await tell($, next, `${phase === 'done' ? 'finished' : 'stopped'}: ${why}. ${summary(next)}`, 'attention')
+  await tell($, next, `${phase === 'done' ? 'finished' : 'stopped'}: ${why}. ${summary(next)}${await neverRead($, r)}`, 'attention')
   return next
 }
 
@@ -1654,6 +1654,13 @@ async function finalCheck($: EngineInterface, r: AutoRecord, caps: Caps): Promis
   if (cutOff) await tell($, r, ran.stderr, 'attention')
   if (ran.exitCode === 0) {
     r = { ...r, finalCiSince: undefined, finalCiAt: undefined }
+    const added = [...parseQueue((await readText($, FILES(r.root).queue)) ?? '').filter(i => i.mark === ' ').map(i => i.condition), ...(await newUnreadable($, r))]
+    if (added.length > 0) {
+      const back: AutoRecord = { ...r, phase: 'run' }
+      await writeRecord($, back)
+      await tell($, back, `the final check passed, but goals.md got ${added.length} line(s) while it ran (${added[0]!.slice(0, 80)}); they come first`)
+      return back
+    }
     // Done means live: a merge whose deploy was skipped or failed deploys now.
     const spec = r.deploy
     if (spec !== undefined && r.deployDue === true) {
@@ -1773,7 +1780,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
       // A review that never ends goes on with the plan it had: the run was sound before it.
       if (r.review !== undefined) {
         await writeRecord($, { ...r, phase: 'run', movedAt: now, review: undefined, ...planTaken(r, now), phaseAt: undefined, nudges: 0 })
-        await tell($, r, `the plan review was not accepted after ${MAX_NUDGES} reminders; the run goes on with the plan it had`)
+        await tell($, r, `the plan review was not accepted after ${MAX_NUDGES} reminders; the run goes on with the plan it had${await neverRead($, r)}`)
         return
       }
       await stopRun($, r, hung ? `no plan was accepted: the planning turn has been open ${openH} h` : `no plan was accepted after ${MAX_NUDGES} reminders${declined !== undefined && declined.goal === undefined ? `: ${declinedText(declined)}` : ''}`)
@@ -1885,13 +1892,23 @@ async function treat($: EngineInterface, r: AutoRecord, given: ShipItem, now: nu
 // review reads a settled queue. Its prompt waits for a free session (planTick).
 const endings = (r: AutoRecord): number => r.finished + r.merges + r.held + (r.blocked ?? 0)
 const planTaken = (r: AutoRecord, now: number) => ({ planAt: now, planMerges: r.merges, planEndings: endings(r) })
+async function neverRead($: EngineInterface, r: AutoRecord): Promise<string> {
+  const lines = unreadableLines((await readText($, FILES(r.root).queue)) ?? '')
+  return lines.length === 0 ? '' : `; ${lines.length} line(s) of goals.md cannot be read and were not built: ${lines.slice(0, 3).map(l => `"${l.slice(0, 80)}"`).join(', ')}`
+}
+
+async function newUnreadable($: EngineInterface, r: AutoRecord): Promise<string[]> {
+  return unreadableLines((await readText($, FILES(r.root).queue)) ?? '').filter(l => r.unreadableAsked?.includes(l) !== true)
+}
+
 async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> {
   if (r.buildOnly === true || r.review !== undefined || r.started > r.finished) return false
+  const unreadable = await newUnreadable($, r)
   const nothingHappenedSince = r.planEndings === endings(r)
-  if (nothingHappenedSince) return false
+  if (nothingHappenedSince && unreadable.length === 0) return false
   const now = await $.clock.now()
   const mergesSince = r.merges - (r.planMerges ?? 0)
-  const why = reviewDue(reviewCfg, now, r.planAt ?? r.startedAt, mergesSince)
+  const why = unreadable.length > 0 ? `${unreadable.length} line(s) of goals.md cannot be read` : reviewDue(reviewCfg, now, r.planAt ?? r.startedAt, mergesSince)
   if (why === undefined) return false
   if ((await readLoop($, r.root))?.current !== undefined) return false
   const f = FILES(r.root)
@@ -1899,10 +1916,11 @@ async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> 
   const queue = await readText($, f.queue)
   if (plan === undefined || queue === undefined) return false
   const merged = r.ships.filter(s => s.state === 'merged').slice(-Math.max(mergesSince, 0)).map(s => s.goal.slice(0, 80))
-  const next: AutoRecord = { ...r, phase: 'plan', review: { why, ...reviewSnapshot(plan, queue) }, kickoff: reviewText(why, mergesSince > 0 ? merged : [], refOf(r)), phaseAt: now, nudges: 0 }
+  const asked = unreadable.length > 0 ? { unreadableAsked: [...(r.unreadableAsked ?? []), ...unreadable].slice(-50) } : {}
+  const next: AutoRecord = { ...r, ...asked, phase: 'plan', review: { why, ...reviewSnapshot(plan, queue) }, kickoff: reviewText(why, mergesSince > 0 ? merged : [], refOf(r), undefined, unreadable), phaseAt: now, nudges: 0 }
   await noteQueuedDriverLines($, r.root)
   await writeRecord($, next)
-  await appendLog($, r.root, { event: 'plan-review', run: r.startedAt, why })
+  await appendLog($, r.root, { event: 'plan-review', run: r.startedAt, why, ...(unreadable.length > 0 ? { unreadable } : {}) })
   await tell($, next, `plan review: ${why}; the next milestone starts once the plan is accepted again`)
   $.clock.after(100, () => void tickNow?.())
   return true
@@ -1936,6 +1954,7 @@ async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Prom
   const building = (await readLoop($, r.root))?.current !== undefined
   // A PR awaiting a person is not done either: the final check needs what it brings.
   if (unfinished(r.ships).length === 0 && awaitingHuman(r.ships).length === 0 && adoptedOpen(r.ships).length === 0 && !adopting && !building && r.started <= r.finished) {
+    if ((await newUnreadable($, r)).length > 0 && (await startReview($, r))) return
     // The run is not done while Linear has changes it has not queued.
     const synced = await linearSync($, r, true)
     if (synced.r.linear !== r.linear) await writeRecord($, synced.r)
@@ -2581,15 +2600,16 @@ async function standbyTick($: EngineInterface, r: AutoRecord): Promise<void> {
   }
 
   const ready = parseQueue((await readText($, FILES(r.root).queue)) ?? '').filter(i => i.mark === ' ' && readyOf(r)(i))
+  const unreadable = await newUnreadable($, r)
   let woke = false
-  if (ready.length > 0) {
+  if (ready.length + unreadable.length > 0) {
     if (dayCapHit(r.mergeTimes, now, standbyCfg.maxMergesPerDay)) {
       if (r.dayCapTold !== true) {
-        await tell($, r, `${ready.length} queued line(s) wait: ${standbyCfg.maxMergesPerDay} merges in the last 24 h is the daily cap; the run wakes as older merges age out`)
+        await tell($, r, `${ready.length + unreadable.length} queued line(s) wait: ${standbyCfg.maxMergesPerDay} merges in the last 24 h is the daily cap; the run wakes as older merges age out`)
         r = { ...r, dayCapTold: true }
       }
     } else if (quiet) {
-      const ids = ready.map(i => i.condition.match(/^\[([^\]]+)\]/)?.[1] ?? i.condition.slice(0, 40))
+      const ids = ready.map(i => i.condition.match(/^\[([^\]]+)\]/)?.[1] ?? i.condition.slice(0, 40)).concat(unreadable.map(l => l.slice(0, 40)))
       r = {
         ...r,
         phase: 'run',
@@ -3089,6 +3109,8 @@ async function startCommand($: EngineInterface, hint: string, ciMode: string, bu
   if (buildOnly) {
     const queue = await readText($, FILES(root).queue)
     if (queue === undefined) return `No queue: write goals to ${FILES(root).queue}, one per line, e.g.\n- [ ] make add() return a + b :: check: pytest -q`
+    const unreadable = unreadableLines(queue)
+    if (unreadable.length > 0) return `Not started: ${unreadable.length} line(s) of ${FILES(root).queue} look like goals and cannot be read; write each as "- [ ] <end state> :: check: <command>":\n${unreadable.join('\n')}`
     if (!parseQueue(queue).some(i => i.mark === ' ')) return 'The queue has no pending goal.'
   }
   // A repository with no commit has nothing to branch milestones from.

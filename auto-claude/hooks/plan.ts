@@ -4,7 +4,7 @@
 
 import { OWN_RULE, PLAN_RULES, REVIEW_RULES } from './caution'
 import { driverLine, inLine, repairLine, untaggedCondition } from './driver-line'
-import { parseQueue } from './queue'
+import { parseQueue, unreadableLines } from './queue'
 import type { QueueItem } from './queue'
 
 export { parseQueue }
@@ -101,6 +101,8 @@ const SHIPPING = /\b(merged|merge[sd]? (in)?to|pushed|push(ed)? to|pull request|
 // and pending milestones that each carry their own runnable check.
 // `deployFixed`: .claude/auto-deploy.json decides what is deployed, so the plan need not.
 // `review`: a plan review may find nothing left to build, so it needs no pending line.
+const READABLE = 'write it as "- [ ] <end state> :: check: <command>" on one line, or as plain text without bullet and box if it is no milestone'
+
 export function validatePlan(plan: string | undefined, queue: string | undefined, firstRound: boolean, deployFixed = false, review = false, own?: readonly string[]): PlanVerdict {
   const errors: string[] = []
   if (plan === undefined) errors.push('.claude/auto-plan.md is missing.')
@@ -110,6 +112,7 @@ export function validatePlan(plan: string | undefined, queue: string | undefined
   if (deployed !== undefined) errors.push(...deployed.errors)
   if (queue === undefined) errors.push('.claude/goals.md is missing.')
   const items = queue === undefined ? [] : parseQueue(queue)
+  for (const line of unreadableLines(queue ?? '')) errors.push(`a line of goals.md looks like a milestone and cannot be read; ${READABLE}: "${line.slice(0, 120)}"`)
   const known = own === undefined ? undefined : new Set(own.map(untaggedCondition))
   const drivers = (condition: string) => driverLine(condition) && (known === undefined || known.has(untaggedCondition(condition)))
   const pending = items.filter(i => i.mark === ' ')
@@ -281,11 +284,12 @@ export function reviewChanges(snap: ReviewSnapshot, plan: string | undefined, qu
   return errors
 }
 
-export function reviewText(why: string, merged: readonly string[], defaultRef: string, advisor = advisorOn): string {
+export function reviewText(why: string, merged: readonly string[], defaultRef: string, advisor = advisorOn, unreadable: readonly string[] = []): string {
   return [
     `[auto-claude] Plan review: ${why}. Before the next milestone starts, check that the run still heads for its aim.`,
     `1. Read ## Goal and ## Decisions in .claude/auto-plan.md, .claude/goals.md, and what landed since (\`git log --oneline -20 ${defaultRef}\`).`,
     ...(merged.length > 0 ? [`   Merged since the last plan: ${merged.slice(-10).join('; ')}`] : []),
+    ...(unreadable.length > 0 ? [`   These lines of goals.md look like milestones and cannot be read, so nothing would build them. Put each one right (${READABLE}), and say under ## Decisions how you read it:`, ...unreadable.map(l => `   > ${l.slice(0, 400)}`)] : []),
     '2. Attack the premise of the pending lines: do they still lead to the Goal? Did what merged change what the rest needs? Is a line drifting from the aim, now unneeded, or missing something the Goal needs?',
     '   Then climb: is a pending line aimed lower than the Goal\'s top rung, or below what the merged work showed is possible (read the "next rung" notes in the commit messages)? Raise it the way the plan climbed: name a case the Goal\'s own words imply and the command that runs it against the real thing, run that command on the default branch first, and raise the line\'s end state and check only for a case it fails (one the default branch already survives is no raise). Ask the same of the raised line, and stop only where the next rise needs the person, or after 3 candidates in a row failed. Higher means further toward the Goal, never features it did not ask for: those you remove as drift.',
     REVIEW_RULES,

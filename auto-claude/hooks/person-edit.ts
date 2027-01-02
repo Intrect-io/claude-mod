@@ -1,5 +1,5 @@
 import { deployOf, finalCheckOf, goalSection, validatePlan } from './plan'
-import { parseQueue } from './queue'
+import { parseQueue, queueLines, unreadableLines } from './queue'
 
 export type Said = { text: string; at: number }
 
@@ -41,11 +41,12 @@ export function planEditError(before: string, after: string, queue?: string): st
 }
 
 export function queueEditError(before: string, after: string, held: readonly string[], plan?: string): string | undefined {
+  const unread = new Set(unreadableLines(before))
   const raw = (text: string) => {
-    const lines = text.split('\n')
+    const lines = queueLines(text)
     const items = parseQueue(text)
     const at = new Set(items.map(i => i.line))
-    return { items: items.map(item => ({ item, text: lines[item.line]!.trim() })), rest: lines.filter((l, i) => !at.has(i) && l.trim() !== '').map(l => l.trim()) }
+    return { items: items.map(item => ({ item, text: lines[item.line]!.trim() })), rest: lines.filter((l, i) => !at.has(i) && l.trim() !== '' && !unread.has(l.trim())).map(l => l.trim()) }
   }
   const was = raw(before)
   const now = raw(after)
