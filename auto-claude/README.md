@@ -593,7 +593,7 @@ Claude Code keeps the shell where its last command left it, and that is the mile
 
 - **Removed after the shell has left.** The folder goes at the first tick at which the shell stands neither in it nor below it. The first command of the next milestone goes to that one's worktree, so this is seconds later.
 - **None is left behind.** When the run ends, stops or begins to stand by, the remaining ones are removed wherever the shell stands. A next run of the same session takes the list with it.
-- A folder with uncommitted changes stays for a look, as before.
+- A folder with uncommitted changes stays for a look, as before, also when the run ends. Measured the same way: a file written into the folder of a milestone after it was met is still there when the run has finished, and the three other folders are gone.
 
 Measured with real sessions, three runs of four milestones back to back, one in a path with spaces and one with a plan review between milestones: 9 commands not run with 1.92.0, none with 1.94.0, and no folder left in either.
 
