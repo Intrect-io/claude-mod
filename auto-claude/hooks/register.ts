@@ -34,6 +34,7 @@ import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Installed, Loaded } from './self'
 import { carry } from './carry'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
+import { endedForNobody, shellOwners, type ShellOwners } from './leftover'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
 import { checksInProgress, ciActivity, headOidOf, parseRuns, ciMoving, CI_ASK_MS, CI_MAX_MS, CI_QUEUED_MS, idleRuns } from './ship'
 import { markItem, nextPending, waitingItems } from './queue'
@@ -1746,7 +1747,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
   // A run that went on by itself while a person used the session: its first
   // prompt waits until the session is free, and reminders count from then.
   if (r.kickoff !== undefined) {
-    if (!sessionQuiet(now)) return
+    if (!nobodyTalks(now)) return
     const text = r.kickoff
     await writeRecord($, { ...r, kickoff: undefined, phaseAt: now, nudges: 0 })
     await ensureUltracode($, r)
@@ -1771,7 +1772,7 @@ async function planTick($: EngineInterface, r: AutoRecord): Promise<void> {
     if (nudges > MAX_NUDGES) {
       // A review that never ends goes on with the plan it had: the run was sound before it.
       if (r.review !== undefined) {
-        await writeRecord($, { ...r, phase: 'run', movedAt: now, review: undefined, planAt: now, planMerges: r.merges, phaseAt: undefined, nudges: 0 })
+        await writeRecord($, { ...r, phase: 'run', movedAt: now, review: undefined, ...planTaken(r, now), phaseAt: undefined, nudges: 0 })
         await tell($, r, `the plan review was not accepted after ${MAX_NUDGES} reminders; the run goes on with the plan it had`)
         return
       }
@@ -1882,8 +1883,12 @@ async function treat($: EngineInterface, r: AutoRecord, given: ShipItem, now: nu
 
 // A plan review (1.27.0), between milestones only: nothing is being built, so the
 // review reads a settled queue. Its prompt waits for a free session (planTick).
+const endings = (r: AutoRecord): number => r.finished + r.merges + r.held + (r.blocked ?? 0)
+const planTaken = (r: AutoRecord, now: number) => ({ planAt: now, planMerges: r.merges, planEndings: endings(r) })
 async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> {
   if (r.buildOnly === true || r.review !== undefined || r.started > r.finished) return false
+  const nothingHappenedSince = r.planEndings === endings(r)
+  if (nothingHappenedSince) return false
   const now = await $.clock.now()
   const mergesSince = r.merges - (r.planMerges ?? 0)
   const why = reviewDue(reviewCfg, now, r.planAt ?? r.startedAt, mergesSince)
@@ -1899,6 +1904,7 @@ async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> 
   await writeRecord($, next)
   await appendLog($, r.root, { event: 'plan-review', run: r.startedAt, why })
   await tell($, next, `plan review: ${why}; the next milestone starts once the plan is accepted again`)
+  $.clock.after(100, () => void tickNow?.())
   return true
 }
 
@@ -1922,7 +1928,11 @@ async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Prom
   // Lines still waiting on their `:: after:`: the run is not done, and no
   // round is spent on a final check that cannot pass yet. pollWaits starts
   // them when what they wait for is done.
-  if (waitingItems(items, readyOf(r)).length > 0) return
+  if (waitingItems(items, readyOf(r)).length > 0) {
+    const shipping = unfinished(r.ships).length > 0 || adoptedOpen(r.ships).length > 0
+    if (!shipping && nobodyTalks(await $.clock.now())) await startReview($, r)
+    return
+  }
   const building = (await readLoop($, r.root))?.current !== undefined
   // A PR awaiting a person is not done either: the final check needs what it brings.
   if (unfinished(r.ships).length === 0 && awaitingHuman(r.ships).length === 0 && adoptedOpen(r.ships).length === 0 && !adopting && !building && r.started <= r.finished) {
@@ -2476,6 +2486,17 @@ async function continueRun($: EngineInterface, r: AutoRecord, why: string, resul
 }
 
 // The session is free for a wake: no turn now, and none for WAKE_QUIET_MS.
+// A plan is asked for as soon as the driver's own turn is over; WAKE_QUIET_MS is for a person in the session.
+const PERSON_STAYS_MS = 10 * 60_000
+const TURN_SETTLES_MS = 3_000
+let personSpokeAt: number | undefined
+let shells: ShellOwners | undefined
+function nobodyTalks(now: number): boolean {
+  const personHere = personSpokeAt !== undefined && now - personSpokeAt < PERSON_STAYS_MS
+  if (personHere || watch.lastTurnEndAt === undefined) return sessionQuiet(now)
+  return !watch.turnActive && !watch.judging && !backgroundBusy(now) && now - watch.lastTurnEndAt >= TURN_SETTLES_MS
+}
+
 function sessionQuiet(now: number): boolean {
   return !watch.turnActive && !watch.judging && !backgroundBusy(now) && now - (watch.lastTurnEndAt ?? watch.loadedAt) >= WAKE_QUIET_MS
 }
@@ -4058,10 +4079,19 @@ export const register: Register = (on, options) => {
       }
     }
     lastPromptOrigin = e.origin?.kind
+    if (e.origin !== undefined && PERSON_ORIGINS.has(e.origin.kind)) personSpokeAt = await $.clock.now()
     if (e.origin !== undefined && PERSON_ORIGINS.has(e.origin.kind) && isWord(e.text, e.command, COMMAND)) {
       const at = await $.clock.now()
       said = [...said, { text: e.text, at }].slice(-10)
       if (watch.turnActive) spokeAt = at
+    }
+    if (e.origin?.kind === 'task-notification' && e.turnId === undefined && activeRoot !== undefined && owns(await readRecord($, activeRoot))) {
+      const rec = await readLoop($, activeRoot)
+      const ended = endedForNobody(shells, e.text, rec?.current === undefined ? undefined : rec.seq)
+      if (ended.length > 0) {
+        await appendLog($, activeRoot, { event: 'stale-job', jobs: ended })
+        return { drop: 'auto-claude: a background command ended after its milestone was over' }
+      }
     }
     if (e.origin?.kind !== 'plugin' || activeRoot === undefined) return next(e)
     const root = activeRoot
@@ -4126,6 +4156,8 @@ export const register: Register = (on, options) => {
     // the session is waiting, not idle, and the milestone is not judged.
     const before = watch.backgroundSince
     noteBackground((e as { background_tasks?: unknown }).background_tasks, await $.clock.now())
+    const personInTurn = personSpokeAt !== undefined && personSpokeAt >= (watch.lastTurnStartAt ?? 0)
+    shells = shellOwners(shells, (e as { background_tasks?: unknown }).background_tasks, personInTurn ? undefined : turnKickoff())
     planSeen = planTasks(planSeen ?? {}, (e as { background_tasks?: unknown }).background_tasks, await $.clock.now())
     if (watch.backgroundSince !== before) await $.store.set(BG(await $.session.id()), { since: watch.backgroundSince ?? null, process: await processToken($) }).catch(() => undefined)
     if (below.block !== undefined || below.preventContinuation === true) return below
@@ -4214,7 +4246,7 @@ export const register: Register = (on, options) => {
     if (!verdict.ok || errors.length > 0) return { result: `Not ready; fix and call ${READY_TOOL} again:\n- ${errors.join('\n- ')}` }
     const now = await $.clock.now()
     if (r.review !== undefined) {
-      const kept: AutoRecord = { ...r, phase: 'run', movedAt: now, queueEmpty: false, review: undefined, kickoff: undefined, idleBlocks: 0, planAt: now, planMerges: r.merges }
+      const kept: AutoRecord = { ...r, phase: 'run', movedAt: now, queueEmpty: false, review: undefined, kickoff: undefined, idleBlocks: 0, ...planTaken(r, now) }
       const { next: reviewed, note, changed: redeployed } = applyDeploy(r, kept, fixed, verdict.deploy)
       await writeRecord($, reviewed)
       await appendLog($, r.root, { event: 'plan-reviewed', run: r.startedAt, pending: verdict.pending.length, ...(redeployed ? { deploy: reviewed.deploy ?? { none: reviewed.deployNone } } : {}) })
@@ -4223,7 +4255,7 @@ export const register: Register = (on, options) => {
       return { result: `Plan review accepted: ${verdict.pending.length} milestone(s) pending. The next milestone starts as this turn ends; tell the person in one or two lines what the review changed, and end the turn.` }
     }
     // With the Linear agent bridge configured, the accepted plan is marked for splitting into sub-issues.
-    const accepted: AutoRecord = { ...r, phase: 'run', movedAt: now, queueEmpty: false, idleBlocks: 0, planAt: now, planMerges: r.merges }
+    const accepted: AutoRecord = { ...r, phase: 'run', movedAt: now, queueEmpty: false, idleBlocks: 0, ...planTaken(r, now) }
     let next: AutoRecord = (await readAgentConfig($)) !== undefined ? markPlanAccepted(accepted, verdict.pending.map(i => i.condition)) : accepted
     // The bridge's state, logged and told once per run (1.17.2), so a silent bridge says why.
     next = await noteBridge($, next, true)
