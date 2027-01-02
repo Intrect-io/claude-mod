@@ -5047,6 +5047,51 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(endedForNobody(undefined, jobEnded('built'), undefined)).toEqual([])
   })
 
+  // 1.94.0: Claude Code runs no command while the folder its shell stands in is gone.
+  const removed = (w: W) => w.runs.filter(r => /worktree remove \/repo\/worktrees\/goal-/.test(r)).map(r => r.split(' ').at(-1))
+  const stand = ($: Engine, at: string) => $.classic.CwdChanged({ new_cwd: at } as never)
+
+  test('the folder of a landed milestone stays while the shell stands in it or below it, and goes at the next tick after it left (1.94.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await stand($, `${WT1}/src`)
+    await meet($, w)
+    await ticks(w, 3)
+    expect(w.adds.at(-1)).toContain(WT2)
+    expect(removed(w)).toEqual([])
+    await stand($, `${WT1}-beside`)
+    await ticks(w, 2)
+    expect(removed(w)).toEqual([WT1])
+  })
+
+  test('no landed folder is left when the run ends, wherever the shell stands, and each is removed once (1.94.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await stand($, WT1)
+    await meet($, w)
+    await ticks(w, 2)
+    await stand($, WT2)
+    await meet($, w)
+    await ticks(w, 4)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed')
+    expect(removed(w)).toEqual([WT1, WT2])
+  })
+
+  test('the next run takes over the folder its session still stands in (1.94.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w, PLAN, 'start')
+    await meet($, w)
+    await ticks(w, 1)
+    await stand($, WT2)
+    await meet($, w)
+    await ticks(w, 4)
+    expect(removed(w)).toEqual([WT1])
+    expect((await cmd($, 'status')).text).toContain('phase plan')
+    await stand($, '/repo')
+    await ticks(w, 2)
+    expect(removed(w)).toEqual([WT1, WT2])
+  })
+
   // #143 and #144 (claude-mod 2026-12-16 13:52, 14:04): their kickoffs came after the milestone went to wait.
   test('a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)

@@ -778,7 +778,20 @@ async function finalJobCleanup($: EngineInterface, r: AutoRecord): Promise<void>
   await run($, ['git', '-C', r.root, 'worktree', 'remove', '--force', `${r.root}/worktrees/auto-final`], r.root)
 }
 
+// Claude Code does not run a command whose folder is gone: it goes back to the session's own and says so.
+async function removeLanded($: EngineInterface, r: AutoRecord, which: 'left by the shell' | 'all'): Promise<AutoRecord> {
+  if ((r.landedFolders ?? []).length === 0) return r
+  const shell = await realPathOf($, shellCwd ?? (await $.session.cwd().catch(() => r.root)))
+  const kept: string[] = []
+  for (const path of r.landedFolders ?? []) {
+    if (which !== 'all' && isInside(shell, await realPathOf($, path))) kept.push(path)
+    else await run($, ['git', '-C', r.root, 'worktree', 'remove', path], r.root)
+  }
+  return { ...r, landedFolders: kept.length > 0 ? kept : undefined }
+}
+
 async function stopRun($: EngineInterface, r: AutoRecord, why: string, phase: 'stopped' | 'done' = 'stopped'): Promise<AutoRecord> {
+  r = await removeLanded($, r, 'all')
   await finalJobCleanup($, r)
   if (r.ships.some(s => s.checking !== undefined)) await dropCheckJob($, r.root)
   await setOutage($, undefined)
@@ -1439,9 +1452,8 @@ async function advance($: EngineInterface, r: AutoRecord, item: ShipItem): Promi
     if (landedClaim === 'held') return landedElsewhere($, r, item, !noChange)
     if (landedClaim === 'error') await tellFailOpen($, r, 'the record of landed milestones')
     // The milestone's worktrees go; a dirty one stays for a look.
-    for (const path of new Set([item.worktree, r.worktrees[item.headRef]].filter((p): p is string => p !== undefined))) {
-      await run($, ['git', '-C', r.root, 'worktree', 'remove', path], r.root)
-    }
+    const folders = [item.worktree, r.worktrees[item.headRef]].filter((p): p is string => p !== undefined)
+    r = await removeLanded($, { ...r, landedFolders: [...new Set([...(r.landedFolders ?? []), ...folders])] }, 'left by the shell')
     const landed = noChange ? `with no change (already met on ${r.defaultBranch}, no PR opened)` : item.pr !== undefined ? `PR #${item.pr}` : `into ${r.defaultBranch}`
     const mergedAt = await $.clock.now()
     let next: AutoRecord = {
@@ -2382,6 +2394,7 @@ function sourceNames(r: AutoRecord): string {
 // what the run remembers of it (and what it told the person).
 async function enterStandby($: EngineInterface, r: AutoRecord, why: string): Promise<AutoRecord> {
   const now = await $.clock.now()
+  r = await removeLanded($, r, 'all')
   const next: AutoRecord = {
     ...r,
     on: true,
@@ -2476,6 +2489,7 @@ async function continueRun($: EngineInterface, r: AutoRecord, why: string, resul
       baseSha: await headSha($, r),
       ...(r.mergeTimes !== undefined ? { mergeTimes: r.mergeTimes } : {}),
       ...(r.scanKnown !== undefined ? { scanKnown: r.scanKnown } : {}),
+      ...(r.landedFolders !== undefined ? { landedFolders: r.landedFolders } : {}),
       ...carryAgent(r.agent),
       ...(deploy === undefined ? {} : { deploy, deploys: 0 }),
     },
@@ -2717,6 +2731,9 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
       await stopRun($, r, '.claude/auto-claude.stop appeared')
       return
     }
+    const before = r.landedFolders?.length
+    r = await removeLanded($, r, 'left by the shell')
+    if (r.landedFolders?.length !== before) await writeRecord($, r)
     if (r.deployJob !== undefined && r.deploy !== undefined) {
       r = await deployAfter($, r, r.deploy, r.deployJob.landed)
       await writeRecord($, r)
