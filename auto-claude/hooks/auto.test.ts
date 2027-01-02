@@ -4,6 +4,7 @@ import type { HookStream, TurnStepChunk, TurnStepInput, TurnStepResult } from 'c
 
 import { deployMerged } from './deploy-run'
 import { cells } from './graph'
+import { endedForNobody, shellOwners } from './leftover'
 import { parseQueue } from './plan'
 
 type On = Parameters<TestBody>[1]
@@ -4927,6 +4928,43 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(((await $.tool.call({ tool: 'Write', file_path: `${WT1}/add.py`, content: 'x' } as never)) as { deny?: string }).deny).toBeUndefined()
   })
 
+  // 1.91.0: a background command a met milestone left behind has nobody to report to.
+  const jobEnded = (...ids: string[]) => ids.map(id => `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>`).join('\n')
+  const shell = (...ids: string[]) => ({ background_tasks: ids.map(id => ({ id, type: 'shell', status: 'running', description: id, command: 'sleep 9' })) })
+  const submitted = async ($: Engine, text: string, more: object = {}) => (await $.prompt.submit({ text, origin: { kind: 'task-notification' }, ...more } as never)) as { drop?: string }
+
+  test('a command that ends after the milestone that launched it is over opens no turn; every other one is heard (1.91.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await $.turn.start({ text: 'watch the log for me', turnId: 'person' } as never)
+    await $.classic.Stop({ ...STOP, ...shell('theirs') } as never)
+    await $.turn.start({ text: w.prompts.at(-1)!, turnId: 't1' } as never)
+    await $.classic.Stop({ ...STOP, ...shell('theirs', 'built') } as never)
+    expect((await submitted($, jobEnded('built'))).drop).toBeUndefined()
+    await meet($, w)
+    await turnEnd($)
+    expect((await submitted($, jobEnded('theirs'))).drop).toBeUndefined()
+    expect((await submitted($, jobEnded('unknown'))).drop).toBeUndefined()
+    expect((await submitted($, jobEnded('built', 'theirs'))).drop).toBeUndefined()
+    expect((await submitted($, jobEnded('built'), { turnId: 't9' })).drop).toBeUndefined()
+    expect((await submitted($, jobEnded('built'))).drop).toContain('after its milestone was over')
+    expect(w.files.get(LOG)).toContain('"event":"stale-job","jobs":["built"]')
+    await cmd($, 'stop')
+    expect((await submitted($, jobEnded('built'))).drop).toBeUndefined()
+  })
+
+  test('a command the run did not launch is heard, and so is one that ran before the load (1.91.0)', () => {
+    const first = shellOwners(undefined, shell('before').background_tasks, 1)
+    const then = shellOwners(shellOwners(first, shell('before', 'asked').background_tasks, undefined), shell('before', 'asked', 'built').background_tasks, 2)
+    expect([...then]).toEqual([['before', undefined], ['asked', undefined], ['built', 2]])
+    expect(endedForNobody(then, jobEnded('before'), 3)).toEqual([])
+    expect(endedForNobody(then, jobEnded('asked'), 3)).toEqual([])
+    expect(endedForNobody(then, jobEnded('built'), 2)).toEqual([])
+    expect(endedForNobody(then, jobEnded('built'), 3)).toEqual(['built'])
+    expect(endedForNobody(then, jobEnded('built'), undefined)).toEqual(['built'])
+    expect(endedForNobody(undefined, jobEnded('built'), undefined)).toEqual([])
+  })
+
   // #143 and #144 (claude-mod 2026-12-16 13:52, 14:04): their kickoffs came after the milestone went to wait.
   test('a kickoff that reaches the session after its milestone went to wait, with nothing current, is told so too (1.67.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
@@ -7636,6 +7674,102 @@ describe('plan review (1.27.0)', () => {
     expect(events.filter(e => e.event === 'plan-reviewed')).toHaveLength(1)
     // The count starts again from the review: one more merge would be due, none before.
     expect(reviewPrompts(w)).toHaveLength(1)
+  })
+
+  // 1.91.0: a review is made while the run only waits.
+  const GO = 'test -f /data/go'
+  const WAITS = `- [ ] add() returns a+b :: check: python3 -m unittest -q test_add\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub :: after: ${GO}\n- [ ] mul() returns a*b :: check: python3 -m unittest -q test_mul :: after: ${GO}2\n`
+  const hourly = { timeoutMs: 60_000, options: { planReviewMerges: 0, planReviewHours: 1 } }
+  async function inAWait($: Engine, w: W) {
+    w.cmdExit.set(GO, 1)
+    w.cmdExit.set(`${GO}2`, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set(PLAN_PATH, PLAN)
+    w.files.set(GOALS, WAITS)
+    await ready($)
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await turnEnd($)
+  }
+  const pass = async (w: W, ms: number) => {
+    for (let i = 0; i < ms; i += 30 * MIN) await w.clock.advance(Math.min(30 * MIN, ms - i))
+  }
+
+  test('a review that falls due while the run only waits is made then, and the milestone whose wait ends starts at once (1.91.0)', hourly, async ($, on) => {
+    const w = world(on)
+    await inAWait($, w)
+    await pass(w, 50 * MIN)
+    expect(reviewPrompts(w)).toHaveLength(0)
+    await pass(w, 12 * MIN)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    await pass(w, 2 * 60 * MIN)
+    w.cmdExit.set(GO, 0)
+    await w.clock.advance(TICK)
+    await w.clock.advance(200)
+    expect(w.adds.at(-1)).toContain(WT2)
+    expect(reviewPrompts(w)).toHaveLength(1)
+  })
+
+  test('a standstill has one review however long it lasts; the next one comes once something has ended (1.91.0)', hourly, async ($, on) => {
+    const w = world(on)
+    await inAWait($, w)
+    await pass(w, 62 * MIN)
+    await ready($)
+    await pass(w, 5 * 60 * MIN)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    w.cmdExit.set(GO, 0)
+    await w.clock.advance(TICK)
+    await w.clock.advance(1_200)
+    expect(w.adds.at(-1)).toContain(WT2)
+    await meet($, w)
+    await turnEnd($)
+    await pass(w, 60 * MIN)
+    expect(reviewPrompts(w)).toHaveLength(2)
+  })
+
+  test('a wait that ends during the review starts its milestone once the plan is accepted (1.91.0)', hourly, async ($, on) => {
+    const w = world(on)
+    await inAWait($, w)
+    await pass(w, 62 * MIN)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    w.cmdExit.set(GO, 0)
+    await w.clock.advance(2 * TICK)
+    expect(w.adds.some(a => a.includes(WT2))).toBe(false)
+    await ready($)
+    await w.clock.advance(1_200)
+    expect(w.adds.at(-1)).toContain(WT2)
+  })
+
+  test('a review in a wait comes only once no PR ships and a person in the session has been quiet for two minutes (1.91.0)', hourly, async ($, on) => {
+    const w = world(on)
+    w.github = true
+    w.checks = '[{"bucket":"pending"}]'
+    await inAWait($, w)
+    await pass(w, 80 * MIN)
+    expect(reviewPrompts(w)).toHaveLength(0)
+    await $.prompt.submit({ text: 'what does it wait for?', origin: { kind: 'composer' } } as never)
+    await turnStart($)
+    await turnEnd($)
+    w.checks = '[{"bucket":"pass"}]'
+    await w.clock.advance(TICK)
+    await w.clock.advance(TICK)
+    expect(w.merged).toHaveLength(1)
+    expect(reviewPrompts(w)).toHaveLength(0)
+    for (let i = 0; i < 4; i++) await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+  })
+
+  test('between milestones built back to back the review is asked for seconds after the turn, not two minutes (1.91.0)', { timeoutMs: 30_000, options: { planReviewMerges: 1, planReviewHours: 0 } }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    await turnEnd($)
+    await w.clock.advance(TICK)
+    await w.clock.advance(TICK)
+    expect(reviewPrompts(w)).toHaveLength(1)
+    expect(w.adds.some(a => a.includes(WT2))).toBe(false)
   })
 
   // artifact-meter, 2026-12-15 (~/.cache/auto-claude/problems-20261215/): the run began with this scan, which
