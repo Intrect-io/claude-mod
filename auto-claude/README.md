@@ -587,6 +587,16 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## A landed milestone's folder stays until the shell has left it (1.94.0)
+
+Claude Code keeps the shell where its last command left it, and that is the milestone's worktree. Once the milestone had landed, auto-claude removed that folder. The next command was then not run (`Working directory … no longer exists, so this command was not run`), and the builder had to send it again with its whole context. In the transcripts of one machine 98 commands were lost that way in eight days, beside 222 milestones met.
+
+- **Removed after the shell has left.** The folder goes at the first tick at which the shell stands neither in it nor below it. The first command of the next milestone goes to that one's worktree, so this is seconds later.
+- **None is left behind.** When the run ends, stops or begins to stand by, the remaining ones are removed wherever the shell stands. A next run of the same session takes the list with it.
+- A folder with uncommitted changes stays for a look, as before, also when the run ends. Measured the same way: a file written into the folder of a milestone after it was met is still there when the run has finished, and the three other folders are gone.
+
+Measured with real sessions, three runs of four milestones back to back, one in a path with spaces and one with a plan review between milestones: 9 commands not run with 1.92.0, none with 1.94.0, and no folder left in either.
+
 ## A plan is written to its end before the next milestone starts (1.93.0)
 
 A turn that plans, reviews the plan or looks into a wait often goes on after `auto_plan_ready` has accepted: it writes down what it decided, or tells the person. The next milestone started a moment after the acceptance, in the middle of that turn. From then on `.claude/auto-plan.md` takes edits on the person's word only, so the decision was refused. One review kept its decision in an empty commit, because no other place was left.

@@ -155,6 +155,7 @@ export type AutoRecord = {
   // Set while a plan review is planning: why it is due, and what it may not change.
   review?: { why: string; goal: string; finalCheck: string; kept: string[] }
   worktrees: Record<string, string>
+  landedFolders?: string[]
   ships: ShipItem[]
   // Fix goals by their queue condition, each naming the headRef it repairs.
   fixes: Record<string, string>

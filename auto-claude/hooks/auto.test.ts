@@ -68,6 +68,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // The job's process group is gone (killed from outside) while its exit file
     // was never written (1.72.0).
     finalJobDead: false,
+    // git as it is over a worktree with uncommitted changes: it refuses to remove one.
+    keepsFolders: false,
     dirty: '',
     verdicts: [] as string[],
     evaluations: 0,
@@ -418,6 +420,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.includes('rev-parse --verify')) return w.branchGone ? ok('', 1) : ok(`tip-of-${String(e.argv.at(-1)).replace(/\^\{commit\}$/, '')}\n`)
     if (a.includes(' rebase ')) w.rebases.push(a)
     if (a.includes(' rebase --onto') && w.rebaseFails) return ok('', 1, 'CONFLICT (content): Merge conflict in calc.py')
+    if (w.keepsFolders && /worktree remove \/repo\/worktrees\/goal-/.test(a)) return ok("fatal: contains modified or untracked files, use --force to delete it", 128)
     if (a.includes('worktree add') && !a.includes('--detach')) {
       w.adds.push(a)
       w.gone.delete(String(e.argv[5]))
@@ -5045,6 +5048,69 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(endedForNobody(then, jobEnded('built'), 3)).toEqual(['built'])
     expect(endedForNobody(then, jobEnded('built'), undefined)).toEqual(['built'])
     expect(endedForNobody(undefined, jobEnded('built'), undefined)).toEqual([])
+  })
+
+  // 1.94.0: Claude Code runs no command while the folder its shell stands in is gone.
+  const removed = (w: W) => w.runs.filter(r => /worktree remove \/repo\/worktrees\/goal-/.test(r)).map(r => r.split(' ').at(-1))
+  const stand = ($: Engine, at: string) => $.classic.CwdChanged({ new_cwd: at } as never)
+
+  test('the folder of a landed milestone stays while the shell stands in it or below it, and goes at the next tick after it left (1.94.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await stand($, `${WT1}/src`)
+    await meet($, w)
+    await ticks(w, 3)
+    expect(w.adds.at(-1)).toContain(WT2)
+    expect(removed(w)).toEqual([])
+    await stand($, `${WT1}-beside`)
+    await ticks(w, 2)
+    expect(removed(w)).toEqual([WT1])
+  })
+
+  test('no landed folder is left when the run ends, wherever the shell stands, and each is removed once (1.94.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await stand($, WT1)
+    await meet($, w)
+    await ticks(w, 2)
+    await stand($, WT2)
+    await meet($, w)
+    await ticks(w, 4)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed')
+    expect(removed(w)).toEqual([WT1, WT2])
+  })
+
+  test('a landed folder with uncommitted changes stays as before: git refuses it, nothing forces it, and it is not tried again (1.94.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    w.keepsFolders = true
+    await planned($, w)
+    await stand($, WT1)
+    await meet($, w)
+    await ticks(w, 2)
+    expect(removed(w)).toEqual([])
+    await stand($, WT2)
+    await ticks(w, 3)
+    expect(removed(w)).toEqual([WT1])
+    expect(w.runs.some(r => r.includes('worktree remove --force /repo/worktrees/goal-'))).toBe(false)
+    await meet($, w)
+    await ticks(w, 4)
+    expect(w.notifies.at(-1)).toContain('finished: the final check passed')
+    expect(removed(w)).toEqual([WT1, WT2])
+  })
+
+  test('the next run takes over the folder its session still stands in (1.94.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w, PLAN, 'start')
+    await meet($, w)
+    await ticks(w, 1)
+    await stand($, WT2)
+    await meet($, w)
+    await ticks(w, 4)
+    expect(removed(w)).toEqual([WT1])
+    expect((await cmd($, 'status')).text).toContain('phase plan')
+    await stand($, '/repo')
+    await ticks(w, 2)
+    expect(removed(w)).toEqual([WT1, WT2])
   })
 
   // #143 and #144 (claude-mod 2026-12-16 13:52, 14:04): their kickoffs came after the milestone went to wait.
