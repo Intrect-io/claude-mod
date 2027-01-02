@@ -2725,12 +2725,12 @@ async function leaveOutageOut($: EngineInterface, r: AutoRecord): Promise<AutoRe
 let unwritableTold = false
 async function canRecord($: EngineInterface, r: AutoRecord): Promise<boolean> {
   const got = await writeHeld($, r.root)
-  if ('why' in got) {
-    if (!unwritableTold) await tell($, r, `nothing can be written in ${r.root}/.claude (${got.why.slice(0, 160)}): no milestone starts or lands until it can; what the run has to record is kept`, 'attention')
+  if ('stillFails' in got) {
+    if (!unwritableTold) await tell($, r, `nothing can be written in ${r.root}/.claude (${got.stillFails.slice(0, 160)}): no milestone starts or lands until it can; what the run has to record is kept`, 'attention')
     unwritableTold = true
     return false
   }
-  if (unwritableTold) await tell($, r, `writing in ${r.root}/.claude works again: the run goes on${got.written > 0 ? `, and what it had to record is written (${got.written} file(s))` : ''}`)
+  if (unwritableTold) await tell($, r, `writing in ${r.root}/.claude works again: the run goes on${got.filesWritten > 0 ? `, and what it had to record is written (${got.filesWritten} file(s))` : ''}`)
   unwritableTold = false
   return true
 }

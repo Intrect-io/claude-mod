@@ -63,25 +63,24 @@ async function roomToWrite($: EngineInterface, root: string): Promise<string | u
   return undefined
 }
 
-// Writes what could not be written. `why`: writing still fails; `written`: how many files were put right.
-export async function writeHeld($: EngineInterface, root: string): Promise<{ why: string } | { written: number }> {
-  const why = await roomToWrite($, root)
-  if (why !== undefined) return { why }
+export async function writeHeld($: EngineInterface, root: string): Promise<{ stillFails: string } | { filesWritten: number }> {
+  const stillFails = await roomToWrite($, root)
+  if (stillFails !== undefined) return { stillFails }
   if (kept?.root !== root) {
     const stored = await $.store.get(KEY(root)).catch(() => undefined)
     kept = { root, held: stored !== null && typeof stored === 'object' ? { ...(stored as Held) } : {} }
   }
-  let written = 0
+  let filesWritten = 0
   for (const [path, held] of Object.entries(kept.held)) {
     const disk = (await readText($, path)) ?? ''
     try {
       await $.fs.write(path, path === LOG(root) ? mergeLog(disk, held) : mergeQueue(disk, held))
     } catch (error) {
-      return { why: String(error instanceof Error ? error.message : error) }
+      return { stillFails: String(error instanceof Error ? error.message : error) }
     }
     delete kept.held[path]
-    written++
+    filesWritten++
   }
-  if (written > 0) await $.store.set(KEY(root), null).catch(() => undefined)
-  return { written }
+  if (filesWritten > 0) await $.store.set(KEY(root), null).catch(() => undefined)
+  return { filesWritten }
 }
