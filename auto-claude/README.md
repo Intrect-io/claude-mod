@@ -587,6 +587,18 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## No line of goals.md is dropped in silence (1.92.0)
+
+`goals.md` is a checklist that people, editors and models write, and only one way of writing a line was read. A file saved with Windows line ends, a `+` or `1.` for the bullet or two spaces after the box left a milestone out, and the run finished without it and without a word.
+
+- **Read as it was meant.** Any line end, a byte order mark, other bullets (`*`, `+`, `•`, a dash, `1.`, `1)`), tabs, several or no spaces and no-break spaces, in front of a field (`:: check:`) too. A line is marked done where it stands: its box and its note change, and every other byte of the file stays.
+- **Refused by name.** A line that looks like a milestone and cannot be read is named by `auto_plan_ready` and keeps the plan from being accepted: another mark in the box (`- [-]`), a box without a bullet, a check without a box, and a milestone broken over two lines where the break shows. `--queue` does not start with one.
+- **Met later, it is asked about.** A run that finds such a line between milestones, before it finishes or while it stands by asks for it in a plan review. It asks once per line. If the review does not put it right, the run goes on, and says at its end which lines were not built.
+- **Added while the final check runs**, a line, readable or not, comes first, and the run finishes after it.
+- **Text stays text**: headings, notes, legends (`[ ] pending, [x] done`), links, comments and code spans.
+
+Measured: `shapes.ts` writes 400 queues the ways above. 1.91.0 reads 0 of them whole and drops 1,446 milestones in silence; 1.92.0 drops none, and its 400 files are right. The 3,229 lines of the 261 queue files on one machine read exactly as before, and none is refused. `bun scripts/queue-wraps.ts` breaks milestones over two lines at a random space: 1,691 of 2,000 are read whole or refused. The rest break inside a command that is complete without its end (`test -f a || test` and `-f b`), which looks the same as a note under the line.
+
 ## A review is made in the wait, not after it (1.91.0)
 
 A plan review was looked for only when the next milestone was about to start. In a run that waits for a job, that is the moment the job ends: the session had been idle for hours, and the milestone then waited for the review. In the runs of one machine 73 reviews in eleven days kept a ready milestone waiting 18.0 hours. Before reviews that make up 11.6 of those hours, the run had been idle for longer than the review took.

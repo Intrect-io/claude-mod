@@ -2,7 +2,7 @@
 // fixtures/linear-agent-v1 (bridge section). It imports under plain bun with no
 // engine; bridge.ts does the I/O with the linear-agent Worker.
 
-import { parseQueue } from './queue'
+import { parseQueue, replaceLine, splitItem } from './queue'
 
 export type PlanEntry = { content: string; status: 'pending' | 'inProgress' | 'completed' | 'canceled' }
 export type AgentEvent = {
@@ -230,9 +230,8 @@ export function decomposeTargets(queueText: string, sessionIdentifier: string): 
 // That raw line's leading tags replaced by the single tag [id] (added when it has none); every
 // other line byte for byte as it was.
 export function tagLine(queueText: string, line: number, id: string): string {
-  const lines = queueText.split('\n')
-  const raw = lines[line]
-  if (raw === undefined) return queueText
-  lines[line] = raw.replace(/^(\s*[-*] \[[ xX!]\] )((?:\[[A-Z][A-Z0-9]{0,9}-[0-9]+\]\s*)+)?/, `$1[${id}] `)
-  return lines.join('\n')
+  return replaceLine(queueText, line, raw => {
+    const item = splitItem(raw)
+    return item === undefined ? raw : `${item.head}[${id}] ${item.rest.replace(LEADING_TAGS, '')}`
+  })
 }

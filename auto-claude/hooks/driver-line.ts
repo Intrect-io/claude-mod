@@ -14,4 +14,4 @@ export function driverLine(condition: string): boolean {
   return repairLine(condition) || EVENTS.test(condition) || SESSION.test(condition) || (issuesOf(condition).length > 0 && LINEAR.test(condition))
 }
 
-export const inLine = (text: string): string => text.replace(/<!--|-->/g, ' ').replace(/(^|\s)::(?=\s|$)/g, '$1:').replace(/\s+/g, ' ').trim()
+export const inLine = (text: string): string => text.replace(/<!--|-->/g, ' ').replace(/(^|\s):{2,}(?=\s|$)|:{2,}(?=\s*(?:check|base|pr|after|alive|progress|within|every):)/gi, '$1:').replace(/\s+/g, ' ').trim()
