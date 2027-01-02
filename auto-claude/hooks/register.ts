@@ -2485,8 +2485,6 @@ async function continueRun($: EngineInterface, r: AutoRecord, why: string, resul
   return next
 }
 
-// The session is free for a wake: no turn now, and none for WAKE_QUIET_MS.
-// A plan is asked for as soon as the driver's own turn is over; WAKE_QUIET_MS is for a person in the session.
 const PERSON_STAYS_MS = 10 * 60_000
 const TURN_SETTLES_MS = 3_000
 let personSpokeAt: number | undefined
@@ -2497,6 +2495,7 @@ function nobodyTalks(now: number): boolean {
   return !watch.turnActive && !watch.judging && !backgroundBusy(now) && now - watch.lastTurnEndAt >= TURN_SETTLES_MS
 }
 
+// The session is free for a wake: no turn now, and none for WAKE_QUIET_MS.
 function sessionQuiet(now: number): boolean {
   return !watch.turnActive && !watch.judging && !backgroundBusy(now) && now - (watch.lastTurnEndAt ?? watch.loadedAt) >= WAKE_QUIET_MS
 }
