@@ -587,6 +587,16 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## A plan is written to its end before the next milestone starts (1.93.0)
+
+A turn that plans, reviews the plan or looks into a wait often goes on after `auto_plan_ready` has accepted: it writes down what it decided, or tells the person. The next milestone started a moment after the acceptance, in the middle of that turn. From then on `.claude/auto-plan.md` takes edits on the person's word only, so the decision was refused. One review kept its decision in an empty commit, because no other place was left.
+
+- **The turn first.** While a turn that auto-claude opened itself (`[auto-claude] …`), or one in which a plan was accepted, is open, no milestone and no final check starts. The run goes on 0.1 s after the turn has ended. Nothing is lost by that: the session could not have begun sooner.
+- **Not for good.** Where the end of such a turn was never seen, the run goes on 30 minutes after the last tool call in it.
+- A turn the person opened holds nothing back, and milestones built back to back start as before.
+
+Measured with real sessions that write a decision 5 to 12 s after the run may go on, in a planning turn, a review and a question about a wait, four times each: 1.92.0 keeps 1 of 12, 1.93.0 keeps all 12.
+
 ## No line of goals.md is dropped in silence (1.92.0)
 
 `goals.md` is a checklist that people, editors and models write, and only one way of writing a line was read. A file saved with Windows line ends, a `+` or `1.` for the bullet or two spaces after the box left a milestone out, and the run finished without it and without a word.
