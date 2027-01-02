@@ -2928,9 +2928,9 @@ async function readEvents($: EngineInterface, r: AutoRecord): Promise<AutoRecord
   return r
 }
 
-// Of the milestones that should be under way, those whose branch the log does not hold at all: it was cut or cleared.
 function startsGoneFromLog(r: AutoRecord, logText: string): string[] {
-  return Object.keys(r.worktrees).slice(r.finished - r.started).filter(b => !logText.includes(`"branch":${JSON.stringify(b)}`) && !r.ships.some(s => s.branch === b) && !(r.lost ?? []).includes(b))
+  const notCountedFinished = Object.keys(r.worktrees).slice(r.finished - r.started)
+  return notCountedFinished.filter(b => !logText.includes(`"branch":${JSON.stringify(b)}`) && !r.ships.some(s => s.branch === b) && !(r.lost ?? []).includes(b))
 }
 
 async function metFromMarks($: EngineInterface, r: AutoRecord, gone: readonly string[]): Promise<boolean> {
