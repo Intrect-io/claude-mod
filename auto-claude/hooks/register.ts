@@ -34,6 +34,7 @@ import { installedOf, manifestVersion, reloadDue } from './self'
 import type { Installed, Loaded } from './self'
 import { carry } from './carry'
 import { appendLog, blockCurrent, FLOOR_LINE, DEFER_TOOL, DEFER_TOOL_ID, deferCall, WAIT_TOOL, WAIT_TOOL_ID, waitCall, guardRefusal, currentPrompt, forgetTurn, kickoffWorktree, turnKickoff, noteTurnPrompt, staleTurn, staleWrite, LOOP_EXCLUDES, loopPolicy, loopView, DEFER_CATEGORIES, deferRule, setDeferAfter, onStop, readLoop, resumeLoop, setOnFinish, startNext, stopLoop, watch, writeLoop, AGENT_PARKS, backgroundBusy, commitBusy, noteBackground, setCommentPass, commentPassEnabled, commentPassText, drillFindings, PROBLEM_TOOL, PROBLEM_TOOL_ID, PROBLEM_KINDS, PROBLEM_RECORDED, problemInput, setPaceCaps, noteRunClock, waitAskHead, shipAskHead, lostAsks, lostShipAsk } from './loop'
+import { keepCopies, putBackDamaged, startCopying } from './copies'
 import { heldText, isRunFile, keepLogLine, keepUnwritten, writeHeld } from './unwritten'
 import { endedForNobody, shellOwners, type ShellOwners } from './leftover'
 import { adoptedOpen, awaitingHuman, nextStacked, capReached, endsStart, planTasks, planTasksBusy, planNudgeDue, planTurnOpen, planWorking, PLAN_NUDGE_MS, lostStarts, causeOf, ciAction, diagnose, stallOf, httpsOf, idleDue, inFlight, isWaiting, onlyWaiting, LOOP_WAKES, MAX_IDLE_NUDGES, MAX_RED, mergeable, noRequired, onlyCancelled, parseChecks, prNumber, progressSig, waitsOnLanding, bringsLanding, readLog, repoSlug, shipRemedy, startBase, requiredOf, requiredPending, summary, unfinished, unfinishedChecks, wakeDue } from './ship'
@@ -584,6 +585,7 @@ let pollEvery = 30_000
 const processGoneMs = () => Math.max(3 * pollEvery, 90_000)
 // Told once per process: this one stands aside for another.
 let asideTold: string | undefined
+let tookUpFrom: { lastSign: number } | undefined
 
 async function drives($: EngineInterface, r: AutoRecord): Promise<boolean> {
   const proc = await processToken($)
@@ -601,6 +603,7 @@ async function drives($: EngineInterface, r: AutoRecord): Promise<boolean> {
     return false
   }
   asideTold = undefined
+  if (by !== undefined) tookUpFrom = { lastSign: typeof beat?.at === 'number' ? beat.at : now }
   await $.store.set(BEAT(r.root), { sessionId: r.sessionId, at: now, process: proc, pid: await thisProcess($, r.root) })
   return true
 }
@@ -1936,10 +1939,11 @@ async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> 
   if (r.buildOnly === true || r.review !== undefined || r.started > r.finished) return false
   const unreadable = await newUnreadable($, r)
   const nothingHappenedSince = r.planEndings === endings(r)
-  if (nothingHappenedSince && unreadable.length === 0) return false
+  const gone = r.goneLines ?? []
+  if (nothingHappenedSince && unreadable.length + gone.length === 0) return false
   const now = await $.clock.now()
   const mergesSince = r.merges - (r.planMerges ?? 0)
-  const why = unreadable.length > 0 ? `${unreadable.length} line(s) of goals.md cannot be read` : reviewDue(reviewCfg, now, r.planAt ?? r.startedAt, mergesSince)
+  const why = gone.length > 0 ? `${gone.length} pending line(s) of goals.md are gone since the run broke off` : unreadable.length > 0 ? `${unreadable.length} line(s) of goals.md cannot be read` : reviewDue(reviewCfg, now, r.planAt ?? r.startedAt, mergesSince)
   if (why === undefined) return false
   if ((await readLoop($, r.root))?.current !== undefined) return false
   const f = FILES(r.root)
@@ -1948,7 +1952,7 @@ async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> 
   if (plan === undefined || queue === undefined) return false
   const merged = r.ships.filter(s => s.state === 'merged').slice(-Math.max(mergesSince, 0)).map(s => s.goal.slice(0, 80))
   const asked = unreadable.length > 0 ? { unreadableAsked: [...(r.unreadableAsked ?? []), ...unreadable].slice(-50) } : {}
-  const next: AutoRecord = { ...r, ...asked, phase: 'plan', review: { why, ...reviewSnapshot(plan, queue) }, kickoff: reviewText(why, mergesSince > 0 ? merged : [], refOf(r), undefined, unreadable), phaseAt: now, nudges: 0 }
+  const next: AutoRecord = { ...r, ...asked, goneLines: undefined, phase: 'plan', review: { why, ...reviewSnapshot(plan, queue) }, kickoff: reviewText(why, mergesSince > 0 ? merged : [], refOf(r), undefined, unreadable, gone), phaseAt: now, nudges: 0 }
   await noteQueuedDriverLines($, r.root)
   await writeRecord($, next)
   await appendLog($, r.root, { event: 'plan-review', run: r.startedAt, why, ...(unreadable.length > 0 ? { unreadable } : {}) })
@@ -1985,7 +1989,7 @@ async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Prom
   const building = (await readLoop($, r.root))?.current !== undefined
   // A PR awaiting a person is not done either: the final check needs what it brings.
   if (unfinished(r.ships).length === 0 && awaitingHuman(r.ships).length === 0 && adoptedOpen(r.ships).length === 0 && !adopting && !building && r.started <= r.finished) {
-    if ((await newUnreadable($, r)).length > 0 && (await startReview($, r))) return
+    if ((await newUnreadable($, r)).length + (r.goneLines ?? []).length > 0 && (await startReview($, r))) return
     // The run is not done while Linear has changes it has not queued.
     const synced = await linearSync($, r, true)
     if (synced.r.linear !== r.linear) await writeRecord($, synced.r)
@@ -2722,6 +2726,23 @@ async function leaveOutageOut($: EngineInterface, r: AutoRecord): Promise<AutoRe
   return { ...r, waitedMs: (r.waitedMs ?? 0) + more, movingWaitedMs: (r.movingWaitedMs ?? 0) + more, downTickAt: down ? now : undefined }
 }
 
+async function runFilesWhole($: EngineInterface, r: AutoRecord): Promise<AutoRecord> {
+  if (tookUpFrom !== undefined) {
+    for (const f of await putBackDamaged($, r.root, tookUpFrom.lastSign)) {
+      await appendLog($, r.root, { event: 'file-damaged', file: f.name, putBack: f.finding === 'damaged' })
+      await tell($, r, f.finding === 'damaged'
+        ? `.claude/${f.name} was left empty or cut short as the run broke off: it is put back as it last stood (what was left of it is in ${f.aside})`
+        : `.claude/${f.name} is shorter than it last stood, by someone's hand or because the run broke off: it is left as it is (as it stood: ${f.copy})${f.gone.length > 0 ? `; a plan review looks at the ${f.gone.length} pending line(s) that are gone` : ''}`, 'attention')
+      if (f.gone.length > 0) r = { ...r, goneLines: f.gone }
+    }
+    tookUpFrom = undefined
+    await writeRecord($, r)
+  }
+  await startCopying($, r.root)
+  await keepCopies($, r.root)
+  return r
+}
+
 let unwritableTold = false
 async function canRecord($: EngineInterface, r: AutoRecord): Promise<boolean> {
   const got = await writeHeld($, r.root)
@@ -2764,6 +2785,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
       return
     }
     if (!(await canRecord($, r))) return
+    r = await runFilesWhole($, r)
     const before = r.landedFolders?.length
     r = await removeLanded($, r, 'left by the shell')
     if (r.landedFolders?.length !== before) await writeRecord($, r)
@@ -2819,6 +2841,7 @@ async function tick($: EngineInterface, caps: Caps, pollMs: number): Promise<voi
     }
 
     await nextOrFinish($, r, caps)
+    await keepCopies($, r.root)
   } catch (error) {
     failed = true
     tickFails++
@@ -4218,7 +4241,10 @@ export const register: Register = (on, options) => {
     if (root === undefined || e.ifVersion !== undefined || !isRunFile(root, e.path) || !owns(await readRecord($, root).catch(() => undefined))) return next(e)
     try {
       const done = await next(e)
-      if (done === undefined || !('deny' in done)) return done
+      if (done === undefined || !('deny' in done)) {
+        await keepCopies($, root)
+        return done
+      }
     } catch {}
     await keepUnwritten($, root, e.path, e.text)
     return { value: undefined }

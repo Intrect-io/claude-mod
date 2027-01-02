@@ -152,6 +152,7 @@ export type AutoRecord = {
   planMerges?: number
   planEndings?: number
   unreadableAsked?: string[]
+  goneLines?: string[]
   // Set while a plan review is planning: why it is due, and what it may not change.
   review?: { why: string; goal: string; finalCheck: string; kept: string[] }
   worktrees: Record<string, string>

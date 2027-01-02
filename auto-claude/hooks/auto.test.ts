@@ -7,6 +7,7 @@ import { cells } from './graph'
 import { endedForNobody, shellOwners } from './leftover'
 import { parseQueue } from './plan'
 import { mergeLog, mergeQueue } from './unwritten'
+import { damageTo, wholeLog } from './copies'
 
 type On = Parameters<TestBody>[1]
 type Engine = Parameters<TestBody>[0]
@@ -72,6 +73,8 @@ function world(on: On, store: Record<string, unknown> = {}) {
     // Nothing can be written beside the run's files (1.96.0).
     diskFull: false,
     onAdd: undefined as (() => void) | undefined,
+    // When a file was last written, where that matters (1.97.0); else it was long ago.
+    mtimes: {} as Record<string, number>,
     // git as it is over a worktree with uncommitted changes: it refuses to remove one.
     keepsFolders: false,
     dirty: '',
@@ -273,6 +276,7 @@ function world(on: On, store: Record<string, unknown> = {}) {
     const t = w.files.get(e.path)
     return t === undefined ? { deny: `ENOENT ${e.path}` } : { value: t }
   })
+  on('fs.stat', (_, e) => (w.files.has(e.path) ? ({ value: { kind: 'file', size: 1, mtimeMs: w.mtimes[e.path] ?? -1e9, isLink: false, realPath: e.path } } as never) : { deny: `ENOENT ${e.path}` }))
   on('fs.exists', (_, e) => ({ value: exists(e.path) }))
   on('fs.write', (_, e) => {
     if (w.diskFull && e.path.startsWith('/repo/.claude/')) return { deny: `ENOSPC: no space left on device, write ${e.path}` }
@@ -419,6 +423,12 @@ function world(on: On, store: Record<string, unknown> = {}) {
     if (a.startsWith('gh run list')) return w.runListFails ? ok('', 1, 'HTTP 502') : ok(w.runList)
     if (a.startsWith('gh issue list')) return ok(w.issueList)
     if (e.argv[0] === 'find') return ok(w.findOut)
+    if (/^(?:mv -f|rm -f) \/repo\/\.git\/auto-claude\/copies\//.test(a)) {
+      const [, , from, to] = e.argv.map(String)
+      if (to !== undefined) w.files.set(to, w.files.get(from!)!)
+      w.files.delete(from!)
+      return ok('')
+    }
     const says = e.argv[0] === 'git' ? w.gitSays.find(([words]) => a.includes(words)) : undefined
     if (says !== undefined) return ok(says[1], says[2] ?? 0)
     // What carry() asks of git (1.86.0): the merge gives the files the rebase gives, or a conflict.
@@ -5139,6 +5149,103 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(endedForNobody(then, jobEnded('built'), 3)).toEqual(['built'])
     expect(endedForNobody(then, jobEnded('built'), undefined)).toEqual(['built'])
     expect(endedForNobody(undefined, jobEnded('built'), undefined)).toEqual([])
+  })
+
+  // 1.97.0: a power cut leaves files that were just written empty or cut short.
+  const COPIES = '/repo/.git/auto-claude/copies'
+  const HAD = '- [x] add() returns a+b :: check: python3 -m unittest -q test_add <!-- done -->\n- [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub\n'
+  const logLine = (e: object) => `${JSON.stringify({ ts: '2027-01-02T00:00:00Z', ...e })}\n`
+  const LOGGED = logLine({ event: 'start', goal: 'add() returns a+b', branch: BR1, worktree: WT1 }) + logLine({ event: 'met', goal: 'add() returns a+b', branch: BR1 })
+  async function reopened($: Engine, on: On, files: Record<string, string>, mtimes: Record<string, number> = {}) {
+    const run = { on: true, phase: 'run', root: '/repo', sessionId: 'me', hint: '', round: 1, startedAt: 0, beatAt: 0, remote: 'origin', defaultBranch: 'main', ciMode: 'local', logOffset: 2, started: 1, finished: 1, worktrees: { [BR1]: WT1 }, ships: [{ goal: 'add() returns a+b', headRef: BR1, branch: BR1, state: 'merged', red: 0, since: 0 }], fixes: {}, merges: 1, held: 0, queueEmpty: false }
+    const w = world(on, { 'auto:/repo': run, 'loop:/repo': { repoRoot: '/repo', seq: 1, retries: 0 }, 'beat:/repo': { sessionId: 'me', at: 0, process: 'p0', pid: '200 7' } })
+    w.processes = { self: '100 5' }
+    w.mtimes = mtimes
+    const stood: Record<string, string> = { 'goals.md': HAD, 'auto-plan.md': PLAN, 'goal-loop.log': LOGGED }
+    for (const [name, text] of Object.entries(stood)) {
+      w.files.set(`${COPIES}/${name}`, text)
+      w.files.set(`/repo/.claude/${name}`, files[name] ?? text)
+    }
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await ticks(w, 2)
+    return { w, now: (name: string) => w.files.get(`/repo/.claude/${name}`) ?? '', told: w.notifies.filter(n => n.includes('last stood')) }
+  }
+
+  test('files left empty or cut short are put back as they last stood, what was left is kept aside, and the run goes on (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const { w, now, told } = await reopened($, on, { 'goals.md': HAD.slice(0, 20), 'auto-plan.md': '', 'goal-loop.log': '' })
+    expect(now('goals.md')).toContain(HAD)
+    expect(now('auto-plan.md')).toBe(PLAN)
+    expect(now('goal-loop.log')).toContain(LOGGED)
+    expect(told).toHaveLength(3)
+    expect(told[0]).toContain(`${COPIES}/goals.md.damaged`)
+    expect(w.files.get(`${COPIES}/goals.md.damaged`)).toBe(HAD.slice(0, 20))
+    expect(w.adds.at(-1)).toContain('sub-returns-a-b')
+    expect(w.notifies.some(n => n.includes('finished:'))).toBe(false)
+  })
+
+  for (const [what, text, at] of [
+    ['a queue the person cut down after the run broke off', '- [ ] mul() returns a*b :: check: true\n', 10 * MIN],
+    ['a line the person changed just before', HAD.replace('sub() returns a-b', 'sub() returns b-a'), 0],
+  ] as const) {
+    test(`${what}: left as it is (1.97.0)`, { timeoutMs: 60_000 }, async ($, on) => {
+      const r = await reopened($, on, { 'goals.md': text }, { [GOALS]: at })
+      expect(r.now('goals.md')).toBe(text)
+      expect(r.told).toHaveLength(0)
+    })
+  }
+
+  test('a file that was not written since it was copied lost its last lines to the cut, and gets them back (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const { now, told } = await reopened($, on, { 'goals.md': HAD.slice(0, HAD.indexOf('\n') + 1) }, { [GOALS]: 1_000, [`${COPIES}/goals.md`]: 2_000 })
+    expect(now('goals.md')).toContain(HAD)
+    expect(told).toHaveLength(1)
+  })
+
+  test('pending lines that the person may have taken out, or a cut may have, are left out and asked about in a plan review before the run ends (1.97.0)', { timeoutMs: 60_000, options: { planReviewMerges: 0, planReviewHours: 0 } }, async ($, on) => {
+    const kept = HAD.slice(0, HAD.indexOf('\n') + 1)
+    const { w, now, told } = await reopened($, on, { 'goals.md': kept })
+    await ticks(w, 6)
+    expect(now('goals.md')).toBe(kept)
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain(`it is left as it is (as it stood: ${COPIES}/goals.md); a plan review looks at the 1 pending line(s) that are gone`)
+    const asked = w.prompts.filter(p => p.includes('[auto-claude] Plan review'))
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('> - [ ] sub() returns a-b :: check: python3 -m unittest -q test_sub')
+    expect(w.notifies.some(n => n.includes('finished:'))).toBe(false)
+    expect(String((await ready($)).result)).toContain('Plan review accepted')
+    await ticks(w, 4)
+    expect(w.notifies.some(n => n.includes('the final check passed after 1 round(s)'))).toBe(true)
+    expect(w.prompts.filter(p => p.includes('[auto-claude] Plan review'))).toHaveLength(1)
+  })
+
+  test('a run that goes on copies each change to the disk, a milestone\'s end at once, and a queue the person empties meanwhile stays empty (1.97.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await ticks(w, 1)
+    expect(w.files.get(`${COPIES}/goals.md`)).toBe(QUEUE)
+    expect(w.files.get(`${COPIES}/auto-plan.md`)).toBe(PLAN)
+    w.verdicts.push('{"clauses": [{"clause": "the goal", "evidence": "tests pass", "met": true}], "met": true, "reason": "tests pass"}')
+    await $.classic.Stop(STOP)
+    expect(w.files.get(`${COPIES}/goals.md`)).toContain('- [x] add() returns a+b')
+    expect(w.files.get(`${COPIES}/goal-loop.log`)).toContain('"event":"met"')
+    w.files.set(GOALS, '')
+    await ticks(w, 2)
+    expect(w.files.get(GOALS)).toBe('')
+    expect(w.files.get(`${COPIES}/goals.md`)).toBe('')
+    const synced = w.runs.findIndex(r => r.startsWith('sync ') && r.includes('copies/goals.md.new'))
+    expect(synced).toBeGreaterThanOrEqual(0)
+    expect(w.runs.slice(synced + 1).some(r => r.startsWith('mv -f') && r.includes('copies/goals.md.new'))).toBe(true)
+  })
+
+  test('what counts as damage, and a log made whole again (1.97.0)', () => {
+    const copy = 'one\ntwo\nthree\n'
+    const got = ['', 'on', 'one\ntw', 'one\n\0\0', 'one\n', 'one\ntwo\n', copy, 'one\n2\nthree\n', `${copy}four\n`, 'x', 'one\nTWO'].map(now => damageTo(copy, now))
+    expect(got).toEqual(['damaged', 'damaged', 'damaged', 'damaged', 'unclear', 'unclear', 'whole', 'whole', 'whole', 'unclear', 'unclear'])
+    expect(damageTo('', '')).toBe('whole')
+    expect(['one\n', 'one\n2\nthree\n', copy].map(now => damageTo(copy, now, true))).toEqual(['damaged', 'whole', 'whole'])
+    const [a, b, c] = ['{"n":1}', '{"n":2}', '{"n":3}']
+    expect(wholeLog(`${a}\n${b}\n`, '')).toBe(`${a}\n${b}\n`)
+    expect(wholeLog(`${a}\n${b}\n`, `${a}\n{"n"${c}\n${c}\n`)).toBe(`${a}\n${b}\n${c}\n`)
+    expect(wholeLog(`${a}\n${b}\n`, `${b}\n${c}\n`)).toBe(`${b}\n${c}\n`)
   })
 
   // 1.96.0: a full disk, a quota that is used up.

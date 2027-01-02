@@ -284,12 +284,13 @@ export function reviewChanges(snap: ReviewSnapshot, plan: string | undefined, qu
   return errors
 }
 
-export function reviewText(why: string, merged: readonly string[], defaultRef: string, advisor = advisorOn, unreadable: readonly string[] = []): string {
+export function reviewText(why: string, merged: readonly string[], defaultRef: string, advisor = advisorOn, unreadable: readonly string[] = [], gone: readonly string[] = []): string {
   return [
     `[auto-claude] Plan review: ${why}. Before the next milestone starts, check that the run still heads for its aim.`,
     `1. Read ## Goal and ## Decisions in .claude/auto-plan.md, .claude/goals.md, and what landed since (\`git log --oneline -20 ${defaultRef}\`).`,
     ...(merged.length > 0 ? [`   Merged since the last plan: ${merged.slice(-10).join('; ')}`] : []),
     ...(unreadable.length > 0 ? [`   These lines of goals.md look like milestones and cannot be read, so nothing would build them. Put each one right (${READABLE}), and say under ## Decisions how you read it:`, ...unreadable.map(l => `   > ${l.slice(0, 400)}`)] : []),
+    ...(gone.length > 0 ? ['   The run broke off, and these pending lines of goals.md are gone since: cut off with the file, or taken out by the person. Decide for each from ## Goal, ## Milestones and ## Decisions whether it still belongs; put back what does, and say under ## Decisions what you left out and why:', ...gone.map(l => `   > ${l.slice(0, 400)}`)] : []),
     '2. Attack the premise of the pending lines: do they still lead to the Goal? Did what merged change what the rest needs? Is a line drifting from the aim, now unneeded, or missing something the Goal needs?',
     '   Then climb: is a pending line aimed lower than the Goal\'s top rung, or below what the merged work showed is possible (read the "next rung" notes in the commit messages)? Raise it the way the plan climbed: name a case the Goal\'s own words imply and the command that runs it against the real thing, run that command on the default branch first, and raise the line\'s end state and check only for a case it fails (one the default branch already survives is no raise). Ask the same of the raised line, and stop only where the next rise needs the person, or after 3 candidates in a row failed. Higher means further toward the Goal, never features it did not ask for: those you remove as drift.',
     REVIEW_RULES,

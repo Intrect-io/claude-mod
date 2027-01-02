@@ -587,6 +587,16 @@ Claude Code reports a turn the model refused first as a failed one (`classic.Sto
 
 Measured on a simulated clock with the events of the real session, two hours each: declined from the start, declined after a 402, and a 402 that lasts as the control. 1.82.0 handles 1 of 3 (the control; the run never leaves the declined line), 1.83.0 3 of 3. With real `claude -p` sessions against the fake API, 1.82.0 calls the declined turn an outage in 3 of 3, and 1.83.0 logs it as declined with its reason in 6 of 6; the two events come some milliseconds apart, in either order.
 
+## A run goes on whole after a power cut (1.97.0)
+
+A host that loses power can leave a file that was just written empty or cut short. With an empty `goals.md` a run found nothing left to do and said it was finished, with half its milestones unbuilt. Without its plan it lost its decisions and stopped, and without its log it opened a repair milestone for work that was fine.
+
+- **A copy that survives.** `goals.md`, `auto-plan.md` and `goal-loop.log` are copied to `.git/auto-claude/copies/` at each tick that finds them changed, and at once when a milestone ends. A copy is written beside the old one, forced to the disk and then moved into place, so there is always a whole one.
+- **Put back.** A process that takes a run up after another one compares the files with the copies. One that is empty, ends in the middle of a line or holds NUL bytes is put back, what was left of it is kept beside the copy (`….damaged`), and the person is told. Log lines written since stay.
+- **Nobody's change is undone.** While a run goes on, whatever stands in the files is copied, an emptied queue too. After a break a file changed more than a minute after the run's last sign of life is someone's work and stays. Where whole lines are missing at the end of a file that was written after it was last copied, a cut and a person look the same: the file stays, and a plan review decides about the pending lines that are gone before the run can finish.
+
+Measured with real sessions that are killed in the middle of a milestone and opened again, with one of the three files empty or cut short: 1.95.0 goes on whole in 0 of 6, 1.97.0 in 6 of 6. With all three damaged at once, at a random moment of a milestone: 12 of 12.
+
 ## A run picks up by itself after nothing could be written (1.96.0)
 
 A full disk or a quota that is used up refuses every write for a while. The run lost what it had to record in that time: a milestone that was met stayed open in `goals.md` and had no end in the log, so the run stood still for good. Or a milestone was started, its start could not be marked, and the same one was started again on every tick.
