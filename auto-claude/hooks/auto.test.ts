@@ -4350,26 +4350,26 @@ describe('waits on compute (:: after:, wait_until)', () => {
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start --once')
     w.files.set('/repo/.claude/auto-plan.md', PLAN)
-    w.files.set(GOALS, `- [ ] ${LINE} :: check: true :: after: ${WAITING} :: within: 30m\n- [ ] build the index :: check: true :: after: ${NEXT}\n`)
+    w.files.set(GOALS, `- [ ] ${LINE} :: check: true :: after: ${WAITING} :: within: 1h\n- [ ] build the index :: check: true :: after: ${NEXT}\n`)
     await ready($)
     await w.clock.advance(1_200)
     // Nothing starts: both lines wait on their own commands.
     expect(w.adds).toHaveLength(0)
-    await w.clock.advance(36 * MIN)
+    await w.clock.advance(66 * MIN)
     const asked = w.prompts.filter(p => p.includes('A wait looks late'))
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain(LINE)
-    // The notice opens the turn; the milestone starts in it while the model works on it.
+    // The notice opens the turn; the milestone starts in it once one tool call has run for half an hour (1.93.0).
     await $.turn.start({ text: asked[0]!, turnId: 'ask' } as never)
     w.cmdExit.set(NEXT, 0)
-    await w.clock.advance(3 * MIN + TICK)
+    await w.clock.advance(31 * MIN)
     expect(w.adds.at(-1)).toBe(`git -C /repo worktree add ${WT} -b ${BR} origin/main`)
     const recorded = (await $.tool.call({ tool: 'mcp__auto-claude__wait_until', until: OWN, within: '1h', reason: 'the first second of a file, measured on vela' } as never)) as { deny?: string; result?: string }
     expect(recorded.deny).toBeUndefined()
     expect(recorded.result).toContain('Wait recorded')
     expect(recorded.result).toContain(BR)
     // The line the notice named keeps its own after: nothing was re-pointed at this job.
-    expect(lineOf(LINE)).toMatchObject({ mark: ' ', after: WAITING, withinMs: 30 * MIN })
+    expect(lineOf(LINE)).toMatchObject({ mark: ' ', after: WAITING, withinMs: 60 * MIN })
     expect(w.files.get(LOG)).not.toContain('"event":"repointed"')
     // The Stop puts the milestone's own line back to wait on its job, from its branch.
     expect((await $.classic.Stop(STOP)).block).toBeUndefined()
@@ -4582,6 +4582,7 @@ describe('waits on compute (:: after:, wait_until)', () => {
     expect(parseQueue(w.files.get(GOALS) ?? '').find(i => i.condition === 'record the cache')!.after).toBe(AFTER)
     const recorded = await call()
     expect(recorded.result).toContain('exits 0 already, so it starts from goal/09-record-the-cache at the next poll')
+    await turnEnd($)
     await w.clock.advance(3 * MIN + TICK)
     expect(w.adds.at(-1)).toBe('git -C /repo worktree add /repo/worktrees/goal-02-record-the-cache -b goal/02-record-the-cache goal/09-record-the-cache')
   })
@@ -4733,18 +4734,99 @@ describe('waits on compute (:: after:, wait_until)', () => {
   // defer_goal reads the current milestone the same way wait_until does (goal-loop.log 2026-12-15 05:35:52).
   const logCount = (w: W, event: string) => (w.files.get(LOG) ?? '').split(`"event":"${event}"`).length - 1
   const opens = ($: Engine, text: string, turnId: string) => $.turn.start({ text, turnId } as never)
-  // The first milestone starts while the planning turn goes on: its kickoff is queued behind that turn.
+  // The first milestone starts while a turn the person opened goes on: its kickoff is queued behind that turn.
   async function startedBehind($: Engine, w: W): Promise<string> {
     await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
     await cmd($, 'start --once')
     w.files.set('/repo/.claude/auto-plan.md', PLAN)
     w.files.set(GOALS, QUEUE)
-    await opens($, '[auto-claude] Plan this run.', 'plan')
     await ready($)
+    await opens($, 'how is it going?', 'person0')
     await w.clock.advance(1_200)
     expect(w.prompts.at(-1)).toContain('Milestone #1: add() returns a+b')
     return w.prompts.at(-1)!
   }
+
+  // 1.93.0: a turn of auto-claude's own may still write the plan after the driver has what it needs to go on.
+  const FRAMED = 'The auto-claude plugin sent a message:\n'
+  const note = ($: Engine) => $.tool.call({ tool: 'Edit', file_path: '/repo/.claude/auto-plan.md', old_string: '## Decisions\n', new_string: '## Decisions\n- late\n' } as never) as Promise<{ deny?: string }>
+  const ticks = async (w: W, n: number) => {
+    for (let i = 0; i < n; i++) await w.clock.advance(TICK)
+  }
+  async function acceptedIn($: Engine, w: W, opener: string) {
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE)
+    await opens($, opener, 'plan')
+    await ready($)
+  }
+
+  for (const opener of [`${FRAMED}[auto-claude] The person started an autonomous run`, 'plan it yourself and go']) {
+    test(`no milestone starts while the turn that planned goes on, so what it writes late is kept; the first one starts as it ends (1.93.0): ${opener.slice(-20)}`, { timeoutMs: 60_000 }, async ($, on) => {
+      const w = world(on)
+      await acceptedIn($, w, opener)
+      await ticks(w, 20)
+      expect(w.adds).toHaveLength(0)
+      expect((await note($)).deny).toBeUndefined()
+      await $.classic.Stop(STOP)
+      await turnEnd($)
+      await w.clock.advance(1_200)
+      expect(w.adds.at(-1)).toContain(WT1)
+      expect(w.prompts.at(-1)).toContain('Milestone #1')
+      expect(logCount(w, 'kickoff-unread')).toBe(0)
+    })
+  }
+
+  test('a planning turn whose end was never seen holds the run back for half an hour after its last sign of life, no longer (1.93.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await acceptedIn($, w, '[auto-claude] Plan this run.')
+    await ticks(w, 50)
+    await $.tool.call({ tool: 'Bash', command: 'git log -1' } as never)
+    await ticks(w, 50)
+    expect(w.adds).toHaveLength(0)
+    await ticks(w, 12)
+    expect(w.adds.at(-1)).toContain(WT1)
+  })
+
+  test('neither a milestone whose wait ends nor the final check starts under a turn that asks about a wait (1.93.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    const GO = 'test -f /data/go'
+    w.cmdExit.set(GO, 1)
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await cmd($, 'start --once')
+    w.files.set('/repo/.claude/auto-plan.md', PLAN)
+    w.files.set(GOALS, QUEUE.replace('test_sub', `test_sub :: after: ${GO}`))
+    await ready($)
+    await w.clock.advance(1_200)
+    await meet($, w)
+    await turnEnd($)
+    await ticks(w, 2)
+    await opens($, `${FRAMED}[auto-claude] A wait looks dead: "sub() returns a-b"`, 'ask')
+    w.cmdExit.set(GO, 0)
+    await ticks(w, 4)
+    expect(w.adds.some(a => a.includes(WT2))).toBe(false)
+    await turnEnd($)
+    await w.clock.advance(1_200)
+    expect(w.adds.at(-1)).toContain(WT2)
+    await opens($, `${FRAMED}[auto-claude] A wait looks late: "sub() returns a-b"`, 'ask2')
+    for (let i = 0; i < 3; i++) await $.classic.Stop(STOP)
+    await meet($, w)
+    await ticks(w, 6)
+    expect(w.finalJobStarts).toBe(0)
+    await turnEnd($)
+    await ticks(w, 3)
+    expect(w.finalJobStarts).toBe(1)
+  })
+
+  test('a turn the person opened holds no milestone back (1.93.0)', { timeoutMs: 60_000 }, async ($, on) => {
+    const w = world(on)
+    await planned($, w)
+    await meet($, w)
+    await opens($, 'how is it going?', 'person')
+    await ticks(w, 2)
+    expect(w.adds.at(-1)).toContain(WT2)
+  })
 
   test('a milestone started behind a turn that goes on is not judged at its Stop, and its kickoff opens one turn (1.85.0)', { timeoutMs: 180_000 }, async ($, on) => {
     const w = world(on)
@@ -4886,8 +4968,8 @@ describe('waits on compute (:: after:, wait_until)', () => {
     w.files.set(GOALS, ONE)
     // The milestone starts inside a turn that is no kickoff of its own; its kickoff queues behind
     // that turn, whose Stops build and meet it once three of them were passed over (1.85.0).
-    await $.turn.start({ text: '[auto-claude] Plan review: 17 h since the plan was last accepted.', turnId: 'review' } as never)
     await ready($)
+    await $.turn.start({ text: 'how is it going?', turnId: 'person' } as never)
     await w.clock.advance(1_200)
     const kickoff = w.prompts.at(-1)!
     expect(kickoff).toContain('Milestone #1: add() returns a+b')

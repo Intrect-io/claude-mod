@@ -1930,7 +1930,7 @@ async function startReview($: EngineInterface, r: AutoRecord): Promise<boolean> 
 // started even while another ships: stacked on its branch, so the session
 // keeps building through the CI (ship.ts startBase).
 async function nextOrFinish($: EngineInterface, r: AutoRecord, caps: Caps): Promise<void> {
-  if (r.phase !== 'run') return
+  if (r.phase !== 'run' || planIsBeingWritten(await $.clock.now())) return
   r = await adoptLines($, r)
   const items = parseQueue((await readText($, FILES(r.root).queue)) ?? '')
   // A pending `:: pr:` line adoptLines could not take yet (gh unreachable) keeps the run from finishing.
@@ -2502,6 +2502,15 @@ async function continueRun($: EngineInterface, r: AutoRecord, why: string, resul
     })
   }
   return next
+}
+
+const DRIVER_ASKS = /^(?:The [^\n]* plugin sent a message:\n)?\[auto-claude\] /
+const SILENT_TURN_MS = 30 * 60_000
+let turnWritesPlan = false
+let planAcceptedAt: number | undefined
+function planIsBeingWritten(now: number): boolean {
+  const heard = Math.max(watch.turnSince ?? 0, watch.lastToolAt ?? 0, planAcceptedAt ?? 0)
+  return turnWritesPlan && watch.turnActive && now - heard < SILENT_TURN_MS
 }
 
 const PERSON_STAYS_MS = 10 * 60_000
@@ -4024,6 +4033,7 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if ((e as { agentId?: string }).agentId === undefined) {
       noteTurnPrompt(e.text)
+      turnWritesPlan = DRIVER_ASKS.test(e.text)
       if (kickoffSent !== undefined && e.text !== '') kickoffSent = turnKickoff() === kickoffSent.seq ? undefined : { ...kickoffSent, behind: true }
       const rec = e.text !== '' && activeRoot !== undefined ? await readLoop($, activeRoot) : undefined
       if (rec !== undefined && rec.current === undefined && staleTurn(rec) !== undefined) await appendLog($, activeRoot!, { event: 'stale-turn', turn: turnKickoff(), current: 'none' })
@@ -4064,6 +4074,8 @@ export const register: Register = (on, options) => {
       turnDeclined = e.reason === 'refusal'
       watch.turnActive = false
       watch.turnSince = undefined
+      if (turnWritesPlan) $.clock.after(100, () => void tickNow?.())
+      turnWritesPlan = false
       said = said.filter(m => !wasRead(m, watch.lastMainToolAt))
       spokeAt = undefined
       watch.lastTurnEndAt = await $.clock.now()
@@ -4266,6 +4278,8 @@ export const register: Register = (on, options) => {
     const errors = [...(verdict.ok ? [] : verdict.errors), ...changed]
     if (!verdict.ok || errors.length > 0) return { result: `Not ready; fix and call ${READY_TOOL} again:\n- ${errors.join('\n- ')}` }
     const now = await $.clock.now()
+    turnWritesPlan = true
+    planAcceptedAt = now
     if (r.review !== undefined) {
       const kept: AutoRecord = { ...r, phase: 'run', movedAt: now, queueEmpty: false, review: undefined, kickoff: undefined, idleBlocks: 0, ...planTaken(r, now) }
       const { next: reviewed, note, changed: redeployed } = applyDeploy(r, kept, fixed, verdict.deploy)
