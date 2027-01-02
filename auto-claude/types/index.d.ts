@@ -155,7 +155,6 @@ export type AutoRecord = {
   // Set while a plan review is planning: why it is due, and what it may not change.
   review?: { why: string; goal: string; finalCheck: string; kept: string[] }
   worktrees: Record<string, string>
-  // Folders of landed milestones, still there because the session's shell stands in them.
   landedFolders?: string[]
   ships: ShipItem[]
   // Fix goals by their queue condition, each naming the headRef it repairs.
